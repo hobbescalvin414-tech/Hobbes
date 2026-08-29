@@ -28,6 +28,9 @@
 - Author annotations and AI-owned artifacts are separate domains. AI comments may become stale, hidden, or deleted; promotion creates a new author-owned annotation after explicit confirmation.
 - Plot-clue, character-relationship, and reader-understanding views are projections of shared evidence-backed understanding rather than independent truth stores.
 - Cruising modes are off, quiet, or companion. Background work is event-driven, delayed, coalesced, budgeted, and never allowed to interrupt writing or saving.
+- V0 includes a minimal, project-scoped AI working memory because Stuck? needs project-level author intent. Memory remains a revisable hypothesis, not a fixed instruction file or author-maintained specification.
+- Stuck? may automatically save memory derived from the author's explicit answer, with a low-attention notice and immediate undo. AI-only inference does not persist in V0.
+- Project memory is separate from author annotations. The Agent may read memory and propose updates, while application services own durable commits.
 
 ## Deferred
 
@@ -39,3 +42,4 @@
 - The exact implementation stack.
 - Pricing and business model.
 - Exact cruising idle thresholds, surfacing thresholds, retention rules, and monthly budget defaults.
+- Automated memory extraction, consolidation, rebuild, embeddings, and cross-project memory.
