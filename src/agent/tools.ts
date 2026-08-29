@@ -3,7 +3,17 @@ import { ToolRegistry, type ToolContext } from "./ToolRegistry";
 
 function nearbyText(context: ToolContext): string {
   const text = getDocumentText(context.document.content);
-  const quoteIndex = text.indexOf(context.anchor.quote);
+  let quoteIndex = text.indexOf(context.anchor.quote);
+  if (quoteIndex >= 0) {
+    const expectedIndex = Math.max(0, context.anchor.from - 1);
+    let nextIndex = text.indexOf(context.anchor.quote, quoteIndex + 1);
+    while (nextIndex >= 0) {
+      if (Math.abs(nextIndex - expectedIndex) < Math.abs(quoteIndex - expectedIndex)) {
+        quoteIndex = nextIndex;
+      }
+      nextIndex = text.indexOf(context.anchor.quote, nextIndex + 1);
+    }
+  }
   if (quoteIndex < 0) {
     return text.slice(0, 800);
   }

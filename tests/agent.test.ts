@@ -52,4 +52,37 @@ describe("AgentCore", () => {
       )
     ).toThrow("Tool permission is not allowed");
   });
+
+  it("uses the anchor position to disambiguate repeated selected text", () => {
+    const store = new MemoryStore();
+    const original = store.openProject().documents[0];
+    const firstContext = `FIRST-${"a".repeat(400)}重复句`;
+    const secondContext = `${"b".repeat(400)}SECOND-重复句-END`;
+    const text = `${firstContext}${secondContext}`;
+    const document = store.saveDocument(
+      original.id,
+      { schemaVersion: 1, value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] } },
+      original.revision
+    );
+    const secondIndex = text.lastIndexOf("重复句");
+    const result = createTools().run(
+      { id: "nearby", name: "readNearbyText", input: null },
+      ["readNearbyText"],
+      { readDocument: true, writeDocument: false },
+      {
+        store,
+        document,
+        anchor: {
+          documentId: document.id,
+          revision: document.revision,
+          from: secondIndex + 1,
+          to: secondIndex + 4,
+          quote: "重复句"
+        }
+      }
+    );
+
+    expect(result.output).toContain("SECOND");
+    expect(result.output).not.toContain("FIRST");
+  });
 });
