@@ -21,6 +21,35 @@ This ADR defines that target boundary. It does not authorize proactive AI, a kno
 
 ## Decision
 
+### Runtime terminology
+
+The runtime uses the following terms consistently:
+
+| Term | Meaning |
+|---|---|
+| Task | A reusable capability defined by a versioned Task Profile, such as Stuck? or chapter-comment extraction. |
+| Session | A product interaction that may contain multiple user-visible turns and multiple Agent invocations. The two-round Stuck? flow is one session. |
+| User-visible turn | One author input followed by one visible AI response. A short interaction may contain more than one turn. |
+| Job | An application scheduling record. One job attempt executes one Agent invocation. Interactive tasks may invoke the Agent without first persisting a Job. |
+| Agent invocation | One call to `AgentCore.run`. It owns one bounded internal model/tool loop and returns one validated result or failure. |
+| Model call | One request to a model Provider inside an Agent invocation. |
+| Tool call | One invocation of an allowlisted application tool inside an Agent invocation. |
+| Loop step | One model decision followed by zero or more requested tool calls, or by a final structured result. |
+
+One Agent invocation is explicitly **not** the same as one model call:
+
+```text
+Agent invocation
+  -> model call 1
+  -> tool call(s)
+  -> model call 2
+  -> more tool call(s), if needed
+  -> model call N
+  -> validated structured result
+```
+
+The Task Profile budget bounds the entire invocation: maximum loop steps/model calls, tool calls, tokens, wall time, and eventually cost. The Scheduler starts or cancels complete invocations; it does not control individual reasoning steps inside the loop.
+
 ### 1. Separate invocation, reasoning, persistence, and presentation
 
 The runtime has four distinct responsibilities:
@@ -44,7 +73,7 @@ The boundaries are intentional:
 - An application **commit policy** validates output, evidence, privacy, and freshness before writing AI-owned state or proposing an author-owned change.
 - A **Presentation View** renders stored or transient results. It is not a truth source.
 
-An internal Agent loop may make several model turns and tool calls to answer one task. Starting another task because the author paused, changed chapters, or saved is application scheduling and remains outside that loop. An Agent must never schedule itself recursively.
+An internal Agent loop may make several model calls and tool calls to produce one result. Starting another invocation because the author paused, changed chapters, or saved is application scheduling and remains outside that loop. An Agent must never schedule itself recursively.
 
 ### 2. Keep one small Agent Core
 
@@ -95,7 +124,7 @@ The exact TypeScript shape should be introduced only when a real task needs each
 - `id` and `version` identify prompt/output behavior for provenance and rebuilds;
 - `channel` supplies safe defaults but does not create separate cores;
 - `tools` grants named capabilities, not broad storage access;
-- `budget` covers model turns, tool calls, input/output tokens, wall time, and eventually estimated cost;
+- `budget` covers loop steps/model calls, tool calls, input/output tokens, wall time, and eventually estimated cost;
 - `privacy` declares the maximum data classes the task may send;
 - `freshness` states what input fingerprint must still match when a result is committed;
 - input and output are schema-validated and versioned.

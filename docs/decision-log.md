@@ -21,7 +21,7 @@
 - The core loop ends by saving author intent and returning attention to the manuscript.
 - Chat transcripts are not the primary durable artifact; clarified intentions are.
 - Hobbes uses a shared Agent Core. Individual tasks configure its prompt, tool allowlist, budgets, completion contract, and persistence policy.
-- Short user-visible interaction does not imply a single model call: the Agent may perform multiple internal read-only retrieval steps before replying.
+- Short user-visible interaction does not imply a single model call: one Agent invocation may perform multiple model calls and read-only tool calls inside a bounded loop before returning one validated result.
 - Direct manuscript writes remain outside the Agent's default authority; proposed annotations or text changes require user confirmation.
 - Interactive and background AI tasks share the Agent Core, tools, evidence, privacy, budget, and provenance contracts, while using different trigger, scheduling, persistence, and presentation policies.
 - Application Trigger Policies and a Job/Scheduler decide when background work may run; an Agent's internal model/tool loop does not schedule application work.
