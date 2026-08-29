@@ -258,7 +258,10 @@ describe("AgentCore", () => {
     expect(record).toMatchObject({
       errorKind: "validation",
       errorMessage: "Model could not produce a valid task result",
-      trace: [{ number: 1, mode: "explore", finishReason: "tool_calls", toolCalls: [] }]
+      trace: [
+        { number: 1, mode: "explore", finishReason: "tool_calls", toolCalls: [] },
+        { number: 2, mode: "complete", finishReason: "tool_calls", toolCalls: [] }
+      ]
     });
     expect(JSON.stringify(record)).not.toContain("unstructured text");
     expect(JSON.stringify(record)).not.toContain("must-not-be-recorded");
@@ -293,6 +296,42 @@ describe("AgentCore", () => {
     expect(calls).toBe(4);
     expect(result.output.recognition).toBe("这段建立了停顿。");
     expect(result.history.slice(2).map((step) => step.mode)).toEqual(["complete", "complete"]);
+  });
+
+  it("falls back to completion-only mode when the model keeps requesting an exhausted read tool", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    const offeredToolNames: string[][] = [];
+    let calls = 0;
+    const model: ModelGateway = {
+      async next(request): Promise<ModelStep> {
+        calls += 1;
+        offeredToolNames.push(request.tools.map((tool) => tool.name));
+        if (calls <= 4) {
+          return modelTools({ id: `memory-${calls}`, name: "readProjectMemory", input: {} });
+        }
+        return modelTools({
+          id: "complete",
+          name: "present_stuck_question",
+          input: { recognition: "这段把问题集中在主人公的判断上。", question: "你更想让读者相信他的判断，还是察觉他的误判？" }
+        });
+      }
+    };
+
+    const result = await new AgentCore(model, createTools()).run(
+      stuckProfile,
+      { stage: "start" },
+      agentContext(store, document)
+    );
+
+    expect(result.output.recognition).toContain("主人公的判断");
+    expect(result.history.map((step) => step.mode)).toEqual(["explore", "explore", "explore", "explore", "complete"]);
+    expect(offeredToolNames.at(-1)).toEqual(["present_stuck_question"]);
+    expect(result.history.slice(1, 4).flatMap((step) => step.toolCalls)).toEqual([
+      { name: "readProjectMemory", outcome: "rejected" },
+      { name: "readProjectMemory", outcome: "rejected" },
+      { name: "readProjectMemory", outcome: "rejected" }
+    ]);
   });
 
   it("enforces tool capabilities in addition to the allowlist", async () => {

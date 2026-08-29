@@ -140,15 +140,24 @@ export class AgentCore {
         history.push(currentStep);
 
         if (next.type === "done") {
-          const attempts = completionOnly ? completionRepairAttempts : explorationRepairAttempts;
-          const nextAttempts = this.requestRepair(
-            messages,
-            attempts,
-            profile.limits.maxRepairAttempts,
-            `Finish by calling ${profile.completionTool.name}; plain assistant text cannot complete this task.`
-          );
-          if (completionOnly) completionRepairAttempts = nextAttempts;
-          else explorationRepairAttempts = nextAttempts;
+          const message = `Finish by calling ${profile.completionTool.name}; plain assistant text cannot complete this task.`;
+          if (completionOnly) {
+            completionRepairAttempts = this.requestRepair(
+              messages,
+              completionRepairAttempts,
+              profile.limits.maxRepairAttempts,
+              message
+            );
+          } else {
+            explorationRepairAttempts = this.requestExplorationRepair(
+              messages,
+              explorationRepairAttempts,
+              message
+            );
+            if (explorationRepairAttempts > profile.limits.maxRepairAttempts) {
+              explorationSteps = profile.limits.maxExplorationSteps;
+            }
+          }
           continue;
         }
 
@@ -222,33 +231,46 @@ export class AgentCore {
             && (toolCallCounts.get(call.name) ?? 0) >= offeredTool.maxCalls;
           if (!offeredTool || callLimitReached) {
             this.setOutcome(currentStep, callIndex, "rejected");
-            const attempts = completionOnly ? completionRepairAttempts : explorationRepairAttempts;
-            const nextAttempts = this.pushToolError(
-              messages,
-              call.id,
-              call.name,
-              completionOnly
-                ? `Only ${profile.completionTool.name} is available now; finish the task.`
-                : profile.tools.includes(call.name)
-                  ? `${call.name} was already read and cannot be called again; use the existing result.`
-                  : `${call.name} is not available for this task.`,
-              attempts,
-              profile.limits.maxRepairAttempts
-            );
-            if (completionOnly) completionRepairAttempts = nextAttempts;
-            else explorationRepairAttempts = nextAttempts;
+            const message = completionOnly
+              ? `Only ${profile.completionTool.name} is available now; finish the task.`
+              : profile.tools.includes(call.name)
+                ? `${call.name} was already read and cannot be called again; use the existing result.`
+                : `${call.name} is not available for this task.`;
+            if (completionOnly) {
+              completionRepairAttempts = this.pushToolError(
+                messages,
+                call.id,
+                call.name,
+                message,
+                completionRepairAttempts,
+                profile.limits.maxRepairAttempts
+              );
+            } else {
+              explorationRepairAttempts = this.pushExplorationToolError(
+                messages,
+                call.id,
+                call.name,
+                message,
+                explorationRepairAttempts
+              );
+              if (explorationRepairAttempts > profile.limits.maxRepairAttempts) {
+                explorationSteps = profile.limits.maxExplorationSteps;
+              }
+            }
             continue;
           }
           if (call.inputError) {
             this.setOutcome(currentStep, callIndex, "rejected");
-            explorationRepairAttempts = this.pushToolError(
+            explorationRepairAttempts = this.pushExplorationToolError(
               messages,
               call.id,
               call.name,
               `Arguments are not valid JSON: ${call.inputError}`,
-              explorationRepairAttempts,
-              profile.limits.maxRepairAttempts
+              explorationRepairAttempts
             );
+            if (explorationRepairAttempts > profile.limits.maxRepairAttempts) {
+              explorationSteps = profile.limits.maxExplorationSteps;
+            }
             continue;
           }
           try {
@@ -265,14 +287,16 @@ export class AgentCore {
             const error = cause instanceof AgentError ? cause : new AgentError("tool", `Tool failed: ${call.name}`, false, { cause });
             if (error.kind === "deadline" || error.kind === "cancelled") throw error;
             this.setOutcome(currentStep, callIndex, "failed");
-            explorationRepairAttempts = this.pushToolError(
+            explorationRepairAttempts = this.pushExplorationToolError(
               messages,
               call.id,
               call.name,
               error.message,
-              explorationRepairAttempts,
-              profile.limits.maxRepairAttempts
+              explorationRepairAttempts
             );
+            if (explorationRepairAttempts > profile.limits.maxRepairAttempts) {
+              explorationSteps = profile.limits.maxExplorationSteps;
+            }
           }
         }
       }
@@ -342,6 +366,15 @@ export class AgentCore {
     return next;
   }
 
+  private requestExplorationRepair(
+    messages: ModelMessage[],
+    attempts: number,
+    message: string
+  ): number {
+    messages.push({ role: "user", content: message });
+    return attempts + 1;
+  }
+
   private pushToolError(
     messages: ModelMessage[],
     callId: string,
@@ -360,6 +393,23 @@ export class AgentCore {
     });
     if (next > maxAttempts) throw new AgentError("validation", "Model could not repair invalid tool input");
     return next;
+  }
+
+  private pushExplorationToolError(
+    messages: ModelMessage[],
+    callId: string,
+    name: string,
+    message: string,
+    attempts: number
+  ): number {
+    messages.push({
+      role: "tool",
+      callId,
+      name,
+      content: { code: "invalid_tool_input", message },
+      isError: true
+    });
+    return attempts + 1;
   }
 
   private validationMessage(cause: unknown): string {
