@@ -14,6 +14,7 @@ Desktop first.
 - manuscript, author annotations, and inspiration cards;
 - optional first-project alignment that records existing intent without inventing the story;
 - background project understanding;
+- a shared Agent Core configured by task-specific prompts, tools, budgets, and completion rules;
 - on-demand inspection and correction of AI understanding;
 - comment-like AI annotations anchored to text;
 - a fixed **Stuck?** interaction with short, bounded exchanges;
@@ -31,6 +32,7 @@ Desktop first.
 - complex manual world-building databases;
 - multiple AI personalities inside one project;
 - open-ended chat as the primary interface;
+- shell access, arbitrary file tools, MCP, or sub-agents;
 - gamified word-count pressure;
 - cross-project user profiling.
 
@@ -57,4 +59,3 @@ The MVP is not trying to:
 - prove its intelligence on import;
 - grade the manuscript;
 - guarantee publishable prose.
-

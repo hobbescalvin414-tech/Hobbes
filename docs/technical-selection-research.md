@@ -7,7 +7,7 @@
 
 ## 1. 执行摘要
 
-Hobbes 的技术中心不应是聊天，也不应是通用 Agent，而应是一个可追溯、可校正、以正文为中心的本地写作系统。所有关键设计都应服务于既有产品闭环：
+Hobbes 的技术中心不应是聊天，而应是一个可追溯、可校正、以正文为中心的本地写作系统。系统内部需要一个类似 coding agent 的通用 Agent Core，以便模型能够主动寻找所需上下文；用户可见交互仍应服务于既有产品闭环：
 
 ```text
 理解正文 → 准确回应 → 聚焦关键选择 → 与作者对齐
@@ -21,7 +21,7 @@ Hobbes 的技术中心不应是聊天，也不应是通用 Agent，而应是一�
 - 数据：**SQLite 是项目事实的主存储**；正文以带 `schema_version` 的 ProseMirror JSON 保存；附件是文件；Markdown、HTML、DOCX 都只是导入导出格式。
 - SQLite 接入：Electron 主进程或 utility process 内使用 **better-sqlite3 + 显式 SQL migration**。renderer 不直接访问数据库或文件系统。
 - 版本：组合使用 **编辑器内 undo/redo + 短期 edit batch + 周期/语义快照 + 显式轻量分支**。不把 Git、CRDT 或无限操作日志当作产品版本模型。
-- AI：使用 **有限状态 workflow + 严格结构化输出**；通过 Hobbes 自有 `ModelGateway` 包裹 Vercel AI SDK Core/官方 Provider SDK。一次“Stuck?”默认最多两轮、每轮最多一次生成，不开放任意工具循环。
+- AI：使用 **通用 Agent Core + 任务 Profile + 严格结构化输出**。不同任务组装不同 prompt、工具、预算、完成条件和持久化策略；通过 Hobbes 自有 `ModelGateway` 包裹 Vercel AI SDK Core/官方 Provider SDK。一次“Stuck?”的用户可见交流默认保持简短，但内部允许 Agent 在预算内多步读取和检索。
 - 长期理解：把作者意图、正文证据、读者当前理解、AI 推断分层保存；对变更块做增量失效和重算。摘要是派生缓存，不是真相源。
 - 隐私：编辑、版本、搜索、理解缓存默认本地；云模型调用必须显示发送范围，Provider 策略逐项声明。密钥进入 OS 凭据存储，不进入项目文件或 SQLite 明文。
 
@@ -37,7 +37,7 @@ Hobbes 的技术中心不应是聊天，也不应是通用 Agent，而应是一�
 - 不以 Milkdown 的 Markdown 作为 canonical model：Markdown 无法无损承载范围批注、AI provenance、读者认知和分支元数据；Milkdown 还增加了 remark ↔ ProseMirror 的转换层。
 - 不以 Slate 作为 MVP 主选：官方仍明确标注 beta、API 可能继续破坏性变化，高级能力依赖应用自行维护。
 - 不购买 Tiptap Comments/AI Toolkit 作为产品基础：Comments 需要 Start 计划、Document server 和私有 registry，AI Toolkit 是付费 add-on；这会把 local-first、数据模型和成本边界交给外部服务。
-- 不迁移 MiniCode 的 Java AgentLoop、32-step 工具循环、聊天 transcript 压缩和 Markdown Memory；它们解决的是 coding agent 的任务持续性，不是作品理解与作者注意力保护。
+- 不原样迁移 MiniCode 的 Java AgentLoop、固定 32-step 策略、聊天 transcript 压缩和 Markdown Memory；复用 Agent Core 的循环、工具编排、取消、预算和事件协议思想，并围绕作品理解重新实现。
 - MVP 不引入 CRDT、向量数据库、微服务、Git 仓库或服务端会话状态。
 
 ## 2. 从产品文档推导出的硬约束
@@ -45,7 +45,7 @@ Hobbes 的技术中心不应是聊天，也不应是通用 Agent，而应是一�
 本调研完整阅读了 `docs/` 下现有六份产品文档。以下不是新产品定义，而是技术选型必须满足的约束：
 
 1. **正文优先**：打开项目立即进入正文；AI UI 必须是附属层，不能让聊天时间线成为首页或事实源。
-2. **交互短而有界**：`Stuck?` 的默认路径约两轮，技术上要有确定状态机、步数和 token 上限。
+2. **用户交互短而有界**：`Stuck?` 的默认可见路径约两轮；内部 Agent 可以多步检索，但必须有任务级工具白名单、时间、步数、token 和费用上限。
 3. **先证明理解，再给建议**：模型输出必须携带正文证据和不确定性，不能只返回一段自由文本。
 4. **沉淀的是意图，不是聊天**：成功结果应事务性地转为作者批注、AI 批注或灵感卡片；原始对话可短期保留，但不承担长期记忆职责。
 5. **真相有层级**：作者明确意图 > 正文事实 > AI 推断；“读者在某阅读位置知道什么”还要与作者隐藏真相分离。
@@ -181,13 +181,13 @@ Tauri 保持为架构级备选：renderer 不依赖 Electron API，领域命令�
 ### 5.2 不应迁移的部分
 
 1. **Java sidecar**：Hobbes 当前没有 JVM 资产；它增加安装体积、启动、签名和进程协议复杂度。TypeScript 主进程/utility process 足够。
-2. **开放式 AgentLoop**：默认 `maxSteps=32`，围绕模型调用工具、失败后继续和子 agent 设计。Hobbes 的默认交互必须短、可解释、可关闭。
+2. **MiniCode AgentLoop 的原始策略**：其默认 `maxSteps=32`，围绕文件修改、命令执行、失败恢复和子 agent 设计，不能原样迁移。Hobbes 应保留通用循环能力，但重新定义工具集、任务预算、完成条件和写入权限。
 3. **所谓“流式回复”实现**：桌面协议能流式发出步骤事件，但两个 HTTP transport 都用 `BodyHandlers.ofString()` 阻塞读取完整响应，并非 token/SSE 流。协议形状可借鉴，实现不可直接复用。
 4. **聊天作为会话真相**：MiniCode 的 JSONL session、resume/fork 对 coding task 合理；Hobbes 的长期真相是正文、意图和带证据的理解，聊天最多是短期审计材料。
 5. **通用会话压缩**：`CompactService` 把旧消息总结为一段 continuation summary，并保留最近 8 条/约 8k tokens。小说中“谁知道什么、作者隐藏什么、证据出现在哪一章”不能压成一段无类型文本。
 6. **Markdown Project Memory**：文件可读性很好，但缺少实体关系、证据锚点、有效版本区间、冲突和查询能力，不适合作品理解主库。
 7. **明文 settings 密钥**：MiniCode 支持 home `settings.json` 保存 apiKey。Hobbes 应改用 OS 凭据存储；项目目录不得包含密钥。
-8. **coding tools/permissions/MCP/sub-agent**：文件写入、shell、MCP 和授权卡片不属于 MVP 核心，扩大攻击面并诱导产品滑向 Agent。
+8. **coding 专用 tools/MCP/sub-agent**：shell、任意文件写入、MCP 和子 agent 不属于 MVP 核心。Hobbes 的 Agent Core 首先只需要作品读取、搜索、记忆和候选产物工具。
 
 ### 5.3 可复用的不是代码，而是接口边界
 
@@ -280,9 +280,34 @@ Hobbes 需要四种时间尺度，不应强迫一种机制承担全部职责：
 
 ## 8. AI 架构
 
-### 8.1 有界 workflow，而非 Coding Agent
+### 8.1 通用 Agent Core + 任务 Profile
 
-推荐定义以下独立 workflow：
+Hobbes 需要一个可复用的 Agent Core。它与 coding agent 一样能够根据当前任务主动选择工具、补充上下文、观察结果并继续推理；不同之处在于，它没有默认的 shell 和任意写权限，最终目标也不是持续执行，而是用尽可能短的用户可见输出帮助作者返回正文。
+
+Agent Core 负责：
+
+- model/tool 循环与消息状态；
+- 工具注册、调用和结果回填；
+- 取消、超时、重试和错误归一化；
+- step、token、费用和 wall-clock 预算；
+- 结构化完成结果与语义事件流；
+- AI 私有工作记忆的按需读取和维护；
+- provenance、trace 和输入 revision 校验。
+
+每个任务通过 `TaskProfile` 组装：
+
+```text
+TaskProfile
+  system prompt / output contract
+  allowed tools
+  context bootstrap policy
+  step / token / time / cost budget
+  write capability policy
+  completion and close conditions
+  persistence policy
+```
+
+推荐定义以下任务 Profile：
 
 ```text
 StuckWorkflow
@@ -295,7 +320,18 @@ StuckWorkflow
     → CLOSED
 ```
 
-硬限制：默认两轮、每轮一次模型调用、无通用工具、可随时取消、输出长度上限、状态可恢复。更深讨论必须由用户明确触发另一个 workflow。
+`Stuck?` 默认约束的是用户可见交流轮数和最终输出长度，不把一次回复限制为一次模型调用。Agent 可在单次回复前多步使用只读工具，例如读取选区、搜索全文、读取相关章节、作者标注和 AI 私有记忆。默认不允许直接修改正文；保存作者标注或采用候选文本必须由用户确认。所有任务可随时取消、状态可恢复，并受 Profile 预算约束。
+
+MVP 工具集建议：
+
+- `read_selection` / `read_surrounding_text`
+- `read_chapter`
+- `search_manuscript`
+- `read_author_annotations`
+- `read_ai_memory` / `update_ai_memory`
+- `query_project_structure`
+- `query_current_revision`
+- `propose_annotation` / `propose_text_patch`（只产生候选，不直接写入）
 
 其他 workflow：
 
@@ -483,7 +519,7 @@ flowchart LR
 6. OpenAI 与 mock provider 两个 adapter；真实调用 `store:false`，支持取消、超时、usage 记录。
 7. macOS 签名外的本地包与 Windows CI 包至少各产出一次；进行强杀恢复测试。
 
-明确不做：完整样式系统、DOCX 高保真、云同步、实时协作、通用聊天、Agent tools、向量数据库、自动合并分支。
+明确不做：完整样式系统、DOCX 高保真、云同步、实时协作、通用聊天、coding 专用工具、MCP、子 agent、向量数据库、自动合并分支。
 
 ### 11.2 建议日程
 
@@ -507,7 +543,7 @@ flowchart LR
 - 20 类锚点编辑用例中，常规插删/拆合/撤销恢复率 ≥ 95%；其余必须标成 ambiguous/orphaned，错误静默重挂为 0。
 - 连续 50 次随机时刻强杀后数据库均可打开，已确认保存的数据不丢；自动保存窗口内最大可接受损失 ≤ 2 秒。
 - AI 输出 schema 校验成功率 ≥ 99%；失败时正文与长期理解不发生写入。
-- `Stuck?` 默认最多两轮、每轮一次模型请求；保存后焦点返回正文，不自动续问。
+- `Stuck?` 默认最多两轮用户可见交流；内部工具/模型步骤不超过 Task Profile 预算；保存后焦点返回正文，不自动续问。
 - 网络抓取日志证明只发送声明范围；密钥不出现在 renderer、项目文件、日志和 crash report。
 - reader-understanding 的每条结论都能打开证据；作者修正后旧推断不再作为当前事实出现。
 
@@ -553,8 +589,8 @@ flowchart LR
    规定 ambiguous/orphaned 语义和测试矩阵。
 6. **ADR-006 Versioning：undo + edit batches + snapshots + explicit alternatives**  
    明确拒绝 Git/CRDT 作为 MVP 用户模型。
-7. **ADR-007 AI runtime：bounded workflows, no general agent loop**  
-   每个 workflow 固定状态、最大请求数、schema 和关闭条件。
+7. **ADR-007 AI runtime：shared Agent Core with bounded Task Profiles**  
+   Agent Core 提供适应性循环；每个任务限制 prompt、工具、权限、预算、schema、完成条件和持久化策略。用户可见交互有界，不等于内部只能单次模型调用。
 8. **ADR-008 Model integration：Hobbes ModelGateway wrapping AI SDK providers**  
    Provider 能力与隐私策略显式化，不把第三方 event/type 泄漏到领域层。
 9. **ADR-009 Memory：authority-aware claims with evidence**  

@@ -20,6 +20,9 @@
 - Recognition before advice is valuable when it precisely identifies what the text already accomplishes.
 - The core loop ends by saving author intent and returning attention to the manuscript.
 - Chat transcripts are not the primary durable artifact; clarified intentions are.
+- Hobbes uses a shared Agent Core. Individual tasks configure its prompt, tool allowlist, budgets, completion contract, and persistence policy.
+- Short user-visible interaction does not imply a single model call: the Agent may perform multiple internal read-only retrieval steps before replying.
+- Direct manuscript writes remain outside the Agent's default authority; proposed annotations or text changes require user confirmation.
 
 ## Deferred
 
