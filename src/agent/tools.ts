@@ -1,0 +1,38 @@
+import { getDocumentText } from "../domain/document";
+import { ToolRegistry, type ToolContext } from "./ToolRegistry";
+
+function nearbyText(context: ToolContext): string {
+  const text = getDocumentText(context.document.content);
+  const quoteIndex = text.indexOf(context.anchor.quote);
+  if (quoteIndex < 0) {
+    return text.slice(0, 800);
+  }
+  const start = Math.max(0, quoteIndex - 320);
+  const end = Math.min(text.length, quoteIndex + context.anchor.quote.length + 320);
+  return text.slice(start, end);
+}
+
+export function createTools(): ToolRegistry {
+  const tools = new ToolRegistry();
+  tools.add({
+    name: "readSelection",
+    run: (_input, context) => context.anchor.quote
+  });
+  tools.add({
+    name: "readNearbyText",
+    run: (_input, context) => nearbyText(context)
+  });
+  tools.add({
+    name: "readDocument",
+    run: (_input, context) => getDocumentText(context.document.content)
+  });
+  tools.add({
+    name: "readAuthorNotes",
+    run: (_input, context) =>
+      context.store
+        .listAnnotations(context.document.id)
+        .filter((item) => item.kind === "author-intent" || item.kind === "author-note")
+        .map((item) => item.text)
+  });
+  return tools;
+}

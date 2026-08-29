@@ -2,9 +2,14 @@
 .idea/
 .vscode/
 node_modules/
+out/
 dist/
 build/
+release/
+*.log
 .env
 .env.*
 !.env.example
-
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

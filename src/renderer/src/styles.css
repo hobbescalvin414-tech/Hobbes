@@ -1,0 +1,52 @@
+:root {
+  color: #2b2925;
+  background: #f6f2e9;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 960px; min-height: 100vh; }
+button, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: 0.45; }
+
+.app-shell {
+  display: grid;
+  grid-template-columns: 220px minmax(520px, 1fr) 300px;
+  min-height: 100vh;
+}
+
+.chapters {
+  padding: 36px 20px;
+  border-right: 1px solid #ded8cc;
+  background: #eee8dd;
+}
+.chapters h1 { margin: 0 0 36px; font-family: Georgia, serif; font-size: 22px; }
+.nav-label, .eyebrow, .label { color: #7c756a; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+.chapter { width: 100%; padding: 10px 12px; border: 0; border-radius: 7px; text-align: left; background: transparent; color: inherit; }
+.chapter.active { background: #fffaf0; }
+
+.writing-space { padding: 54px clamp(40px, 7vw, 100px); background: #fffdf8; }
+.document-header { display: flex; align-items: end; justify-content: space-between; max-width: 760px; margin: 0 auto 28px; }
+.document-header h2 { margin: 4px 0 0; font-family: Georgia, "Songti SC", serif; font-size: 28px; font-weight: 500; }
+.eyebrow { margin: 0; }
+.save-state { color: #81796d; font-size: 12px; }
+.save-state.error { color: #a33b32; }
+.manuscript { max-width: 760px; min-height: 520px; margin: 0 auto; outline: none; font-family: Georgia, "Songti SC", serif; font-size: 19px; line-height: 1.95; }
+.manuscript p { margin: 0 0 1em; }
+.manuscript ::selection { background: #eadfb8; }
+
+.stuck-panel { padding: 36px 24px; border-left: 1px solid #ded8cc; background: #f3eee4; }
+.quiet-panel { color: #766f64; font-size: 14px; }
+.stuck-panel button { padding: 9px 14px; border: 1px solid #514a40; border-radius: 7px; background: #514a40; color: white; }
+.stuck-panel button.secondary { background: transparent; color: #514a40; }
+.recognition { line-height: 1.6; color: #5f594f; }
+.question { margin: 26px 0 14px; font-family: Georgia, "Songti SC", serif; font-size: 18px; line-height: 1.55; }
+.stuck-panel textarea { width: 100%; resize: vertical; padding: 10px; border: 1px solid #cfc6b8; border-radius: 7px; background: #fffdf8; line-height: 1.5; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.intent-draft, .saved-intents p { padding: 12px 14px; border-left: 3px solid #a49368; background: #fffaf0; line-height: 1.6; }
+.trace { margin-top: 22px; color: #91897d; font-size: 11px; line-height: 1.5; }
+.error { color: #a33b32; font-size: 13px; }
+.saved-intents { max-width: 760px; margin: 48px auto 0; }
+.loading { display: grid; min-height: 100vh; place-items: center; color: #766f64; }

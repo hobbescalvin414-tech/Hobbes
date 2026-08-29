@@ -1,0 +1,56 @@
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import type { DocumentService } from "../app/documentService";
+import type { ProjectService } from "../app/projectService";
+import type { StuckService } from "../app/stuckService";
+import { channels } from "../shared/channels";
+import {
+  replyStuckSchema,
+  saveDocumentSchema,
+  sessionSchema,
+  startStuckSchema
+} from "../shared/ipc";
+
+type Services = {
+  project: ProjectService;
+  document: DocumentService;
+  stuck: StuckService;
+};
+
+function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
+  if (event.sender.id !== window.webContents.id) {
+    throw new Error("IPC sender is not allowed");
+  }
+}
+
+export function registerIpc(window: BrowserWindow, services: Services): void {
+  ipcMain.handle(channels.openProject, (event) => {
+    assertSender(event, window);
+    return services.project.open();
+  });
+  ipcMain.handle(channels.saveDocument, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = saveDocumentSchema.parse(value);
+    return services.document.save(input.id, input.content);
+  });
+  ipcMain.handle(channels.startStuck, async (event, value: unknown) => {
+    assertSender(event, window);
+    return services.stuck.start(startStuckSchema.parse(value));
+  });
+  ipcMain.handle(channels.replyStuck, async (event, value: unknown) => {
+    assertSender(event, window);
+    const input = replyStuckSchema.parse(value);
+    return services.stuck.reply(input.sessionId, input.text);
+  });
+  ipcMain.handle(channels.saveStuck, (event, value: unknown) => {
+    assertSender(event, window);
+    return services.stuck.save(sessionSchema.parse(value).sessionId);
+  });
+  ipcMain.handle(channels.discardStuck, (event, value: unknown) => {
+    assertSender(event, window);
+    services.stuck.discard(sessionSchema.parse(value).sessionId);
+  });
+}
+
+export function clearIpc(): void {
+  Object.values(channels).forEach((channel) => ipcMain.removeHandler(channel));
+}
