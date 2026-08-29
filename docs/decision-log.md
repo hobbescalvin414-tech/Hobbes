@@ -17,6 +17,9 @@
 - One project uses one stable companion persona.
 - Completing an imperfect manuscript counts as success.
 - AI prose generation may exist but is off by default and requires provenance-aware versioning.
+- Recognition before advice is valuable when it precisely identifies what the text already accomplishes.
+- The core loop ends by saving author intent and returning attention to the manuscript.
+- Chat transcripts are not the primary durable artifact; clarified intentions are.
 
 ## Deferred
 
@@ -27,4 +30,3 @@
 - A separate author-truth relationship graph.
 - The exact implementation stack.
 - Pricing and business model.
-

@@ -32,6 +32,8 @@ A typical exchange is intentionally short:
 
 After roughly two rounds, the interface should encourage closure. A deeper discussion remains possible through a separate, intentional action rather than infinite scrolling.
 
+When possible, the response begins by naming what the selected passage already accomplishes. This must be specific and grounded in the text, not generic praise. Recognition demonstrates understanding and can provide companionship without distracting from the work.
+
 ### Review
 
 The author explicitly requests a broader view of characters, clues, structure, reader understanding, or inconsistencies.
@@ -84,6 +86,8 @@ A short interaction may be discarded, saved as an author annotation, saved as an
 
 Labels such as `clue`, `background needed`, or `motivation` classify artifacts but do not replace them.
 
+The preferred successful ending is not another question from the AI. It is a saved decision followed by the AI quietly withdrawing so the author can resume writing.
+
 ## Truth and uncertainty
 
 Hobbes distinguishes:
@@ -106,4 +110,3 @@ The initial relationship visualization should prioritize what a reader may curre
 ## Persona
 
 One project has one stable companion persona so the relationship can accumulate over time. Reader, editor, teacher, and sharp critic are temporary lenses used by that companion, not separate personalities.
-
