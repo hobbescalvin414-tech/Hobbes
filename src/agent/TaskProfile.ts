@@ -1,7 +1,7 @@
 import type { JsonObject, JsonValue } from "../shared/json";
 
 export type TaskLimits = {
-  maxSteps: number;
+  maxExplorationSteps: number;
   maxToolCalls: number;
   maxRepairAttempts: number;
   maxTimeMs: number;

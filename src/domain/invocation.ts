@@ -2,6 +2,15 @@ import type { AgentErrorKind } from "../agent/AgentError";
 
 export type InvocationStatus = "succeeded" | "cancelled" | "deadline" | "failed";
 
+export type InvocationToolOutcome = "completed" | "succeeded" | "rejected" | "failed";
+
+export type InvocationStep = {
+  number: number;
+  mode: "explore" | "complete";
+  finishReason: string;
+  toolCalls: { name: string; outcome: InvocationToolOutcome }[];
+};
+
 export type InvocationRecord = {
   id: string;
   projectId: string;
@@ -20,6 +29,8 @@ export type InvocationRecord = {
   inputRevision?: number;
   status: InvocationStatus;
   errorKind?: AgentErrorKind;
+  errorMessage?: string;
+  trace: InvocationStep[];
   startedAt: string;
   finishedAt: string;
 };

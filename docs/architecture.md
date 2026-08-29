@@ -48,10 +48,10 @@ SQLite is the canonical source; Markdown, HTML, DOCX, project bundles, backups, 
 
 - prompt and one schema-validated completion tool;
 - named tool allowlist and capability grants;
-- maximum steps, tool calls, input/output size, and wall time;
+- maximum exploration steps, repair attempts, tool calls, input/output size, and wall time;
 - parsing and validation rules.
 
-One Agent invocation may contain several provider calls and read-only tool calls. It maintains full model/tool message history inside the invocation, propagates cancellation and deadlines, validates the final result, and returns normalized usage and provenance. A task finishes only through its completion tool; plain assistant text is not accepted as a structured result.
+One Agent invocation may contain several provider calls and read-only tool calls. It maintains full model/tool message history inside the invocation, propagates cancellation and deadlines, validates the final result, and returns normalized usage and provenance. Read tools declare bounded call counts and disappear after successful use, preventing a model from spending the whole budget rereading identical context. Exploration and completion repair have separate budgets: after bounded exploration, only the completion tool remains available. A task finishes only through its completion tool; plain assistant text is not accepted as a structured result.
 
 The Core does not schedule background work, own UI session state, confirm author decisions, or write manuscript/author data. `StuckService` owns the two visible turns, revision checks, intent draft, and explicit save. Tools receive only scoped context and cannot mutate manuscript text.
 
@@ -92,7 +92,8 @@ Every invocation attempts to record:
 - provider and model;
 - model-loop count, provider-request count, and tool names;
 - input, output, and total token usage;
-- input revision, status, normalized error kind, and timestamps.
+- input revision, status, normalized error kind/message, and timestamps;
+- a content-free per-step trace recording exploration/completion mode, finish reason, tool name, and outcome.
 
 Audit persistence is best-effort and cannot block writing or change task authority. Records exclude prompts, manuscript text, annotations, memory statements, model responses, API keys, and provider response bodies.
 

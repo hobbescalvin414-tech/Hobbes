@@ -159,6 +159,12 @@ describe("SqliteStore", () => {
       totalTokens: 140,
       inputRevision: document.revision,
       status: "succeeded",
+      trace: [{
+        number: 1,
+        mode: "explore",
+        finishReason: "tool_calls",
+        toolCalls: [{ name: "readSelection", outcome: "succeeded" }]
+      }],
       startedAt: "2026-08-29T00:00:00.000Z",
       finishedAt: "2026-08-29T00:00:01.000Z"
     });
@@ -175,7 +181,8 @@ describe("SqliteStore", () => {
         providerRequests: 3,
         loopCalls: 2,
         status: "succeeded",
-        toolNames: ["readSelection", "readProjectMemory"]
+        toolNames: ["readSelection", "readProjectMemory"],
+        trace: [expect.objectContaining({ number: 1, mode: "explore" })]
       })
     ]);
     expect(JSON.stringify(reopened.listInvocations(opened.project.id))).not.toContain("从这里开始");
@@ -273,6 +280,7 @@ describe("SqliteStore", () => {
       outputTokens: 1,
       totalTokens: 2,
       status: "succeeded" as const,
+      trace: [],
       startedAt: "2026-08-29T00:00:00.000Z",
       finishedAt: "2026-08-29T00:00:01.000Z"
     });

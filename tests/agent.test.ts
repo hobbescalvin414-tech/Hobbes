@@ -179,6 +179,91 @@ describe("AgentCore", () => {
     expect((repair as { content?: string }).content).toContain("present_stuck_question");
   });
 
+  it("reserves a completion-only call after the exploration budget is exhausted", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    const offeredToolNames: string[][] = [];
+    const model: ModelGateway = {
+      async next(request): Promise<ModelStep> {
+        const names = request.tools.map((tool) => tool.name);
+        offeredToolNames.push(names);
+        const readTool = request.tools.find((tool) => tool.name !== "present_stuck_question");
+        if (readTool) return modelTools({ id: `read-${offeredToolNames.length}`, name: readTool.name, input: {} });
+        return modelTools({
+          id: "complete",
+          name: "present_stuck_question",
+          input: { recognition: "这段建立了停顿。", question: "这个停顿要隐藏什么？" }
+        });
+      }
+    };
+
+    const result = await new AgentCore(model, createTools(), store).run(
+      stuckProfile,
+      { stage: "start" },
+      agentContext(store, document)
+    );
+
+    expect(result.steps).toBe(6);
+    expect(offeredToolNames.at(-1)).toEqual(["present_stuck_question"]);
+    expect(result.history.at(-1)).toMatchObject({
+      mode: "complete",
+      toolCalls: [{ name: "present_stuck_question", outcome: "completed" }]
+    });
+  });
+
+  it("removes a bounded read tool after it succeeds", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    let calls = 0;
+    let secondRequest: ModelRequest | undefined;
+    const model: ModelGateway = {
+      async next(request): Promise<ModelStep> {
+        calls += 1;
+        if (calls === 1) return modelTools({ id: "read", name: "readSelection", input: {} });
+        secondRequest = request;
+        return modelTools({
+          id: "complete",
+          name: "present_stuck_question",
+          input: { recognition: "这段建立了停顿。", question: "这个停顿要隐藏什么？" }
+        });
+      }
+    };
+
+    await new AgentCore(model, createTools()).run(stuckProfile, { stage: "start" }, agentContext(store, document));
+
+    expect(secondRequest?.tools.map((tool) => tool.name)).not.toContain("readSelection");
+  });
+
+  it("records a content-free step trace and final error for failed invocations", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    const model: ModelGateway = {
+      async next(): Promise<ModelStep> {
+        return {
+          ...modelBase(),
+          type: "done",
+          output: "unstructured text",
+          message: { role: "assistant", content: "unstructured text", toolCalls: [] }
+        };
+      }
+    };
+
+    await expect(new AgentCore(model, createTools(), store).run(
+      { ...stuckProfile, limits: { ...stuckProfile.limits, maxRepairAttempts: 0 } },
+      { stage: "start", secret: "must-not-be-recorded" },
+      agentContext(store, document)
+    )).rejects.toMatchObject({ kind: "validation" });
+
+    const [record] = store.listInvocations(document.projectId);
+    expect(record).toMatchObject({
+      errorKind: "validation",
+      errorMessage: "Model could not produce a valid task result",
+      trace: [{ number: 1, mode: "explore", finishReason: "tool_calls", toolCalls: [] }]
+    });
+    expect(JSON.stringify(record)).not.toContain("unstructured text");
+    expect(JSON.stringify(record)).not.toContain("must-not-be-recorded");
+  });
+
   it("enforces tool capabilities in addition to the allowlist", async () => {
     const store = new MemoryStore();
     const document = store.openProject().documents[0];

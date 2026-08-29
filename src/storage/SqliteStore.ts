@@ -68,6 +68,8 @@ type InvocationRow = {
   input_revision: number | null;
   status: InvocationRecord["status"];
   error_kind: InvocationRecord["errorKind"] | null;
+  error_message: string | null;
+  trace_json: string;
   started_at: string;
   finished_at: string;
 };
@@ -272,13 +274,14 @@ export class SqliteStore implements Store {
       `INSERT INTO invocations (
         id, project_id, task_id, task_version, prompt_version, schema_version, provider, model,
         loop_calls, provider_requests, tool_names_json, input_tokens, output_tokens,
-        total_tokens, input_revision, status, error_kind, started_at, finished_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        total_tokens, input_revision, status, error_kind, error_message, trace_json, started_at, finished_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       record.id, record.projectId, record.taskId, record.taskVersion, record.promptVersion, record.schemaVersion,
       record.provider, record.model, record.loopCalls, record.providerRequests, JSON.stringify(record.toolNames),
       record.inputTokens, record.outputTokens, record.totalTokens, record.inputRevision ?? null,
-      record.status, record.errorKind ?? null, record.startedAt, record.finishedAt
+      record.status, record.errorKind ?? null, record.errorMessage ?? null, JSON.stringify(record.trace),
+      record.startedAt, record.finishedAt
     );
   }
 
@@ -303,6 +306,8 @@ export class SqliteStore implements Store {
       inputRevision: row.input_revision ?? undefined,
       status: row.status,
       errorKind: row.error_kind ?? undefined,
+      errorMessage: row.error_message ?? undefined,
+      trace: JSON.parse(row.trace_json) as InvocationRecord["trace"],
       startedAt: row.started_at,
       finishedAt: row.finished_at
     }));

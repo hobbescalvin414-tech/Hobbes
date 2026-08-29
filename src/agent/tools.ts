@@ -47,6 +47,7 @@ export function createTools(): ToolRegistry {
     name: "readSelection",
     description: "Read the exact manuscript text selected by the author.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    maxCalls: 1,
     capability: "manuscript:read",
     parseInput: parseEmptyInput,
     run: (_input, context) => context.anchor.quote
@@ -55,6 +56,7 @@ export function createTools(): ToolRegistry {
     name: "readNearbyText",
     description: "Read a bounded window of manuscript text around the selected passage.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    maxCalls: 1,
     capability: "manuscript:read",
     parseInput: parseEmptyInput,
     run: (_input, context) => nearbyText(context)
@@ -63,6 +65,7 @@ export function createTools(): ToolRegistry {
     name: "readDocument",
     description: "Read the current saved chapter when local context is insufficient.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    maxCalls: 1,
     capability: "manuscript:read",
     parseInput: parseEmptyInput,
     run: (_input, context) => getDocumentText(context.document.content)
@@ -71,6 +74,7 @@ export function createTools(): ToolRegistry {
     name: "readAuthorNotes",
     description: "Read author-owned notes and confirmed intentions for the current chapter.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    maxCalls: 1,
     capability: "author-annotations:read",
     parseInput: parseEmptyInput,
     run: (_input, context) =>
@@ -90,6 +94,7 @@ export function createTools(): ToolRegistry {
       },
       additionalProperties: false
     },
+    maxCalls: 1,
     capability: "project-memory:read",
     parseInput: parseMemoryInput,
     run: (input, context) => {

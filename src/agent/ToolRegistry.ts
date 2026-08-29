@@ -32,6 +32,7 @@ export type ToolDefinition = {
   name: string;
   description: string;
   inputSchema: JsonObject;
+  maxCalls?: number;
 };
 
 export type Tool = ToolDefinition & {
@@ -53,7 +54,12 @@ export class ToolRegistry {
   definitions(allowed: string[], capabilities: string[]): ToolDefinition[] {
     return allowed.map((name) => {
       const tool = this.getAllowed(name, allowed, capabilities);
-      return { name: tool.name, description: tool.description, inputSchema: tool.inputSchema };
+      return {
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        maxCalls: tool.maxCalls
+      };
     });
   }
 

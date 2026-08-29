@@ -160,5 +160,12 @@ export const migrations: Migration[] = [
       DROP TABLE invocations_v3;
       CREATE INDEX invocations_by_project ON invocations(project_id, started_at);
     `
+  },
+  {
+    version: 5,
+    sql: `
+      ALTER TABLE invocations ADD COLUMN error_message TEXT;
+      ALTER TABLE invocations ADD COLUMN trace_json TEXT NOT NULL DEFAULT '[]';
+    `
   }
 ];

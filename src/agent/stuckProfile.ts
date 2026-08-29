@@ -41,7 +41,7 @@ export type StuckIntentOutput = z.infer<typeof intentSchema>;
 const sharedTools = ["readSelection", "readNearbyText", "readDocument", "readAuthorNotes", "readProjectMemory"];
 const sharedCapabilities = ["manuscript:read", "author-annotations:read", "project-memory:read"];
 const sharedLimits = {
-  maxSteps: 5,
+  maxExplorationSteps: 5,
   maxToolCalls: 10,
   maxRepairAttempts: 2,
   maxTimeMs: 30_000,

@@ -5,12 +5,18 @@ import type { ModelGateway, ModelMessage, ModelProvenance, ModelUsage } from "./
 import type { TaskProfile } from "./TaskProfile";
 import type { ToolContext, ToolRegistry } from "./ToolRegistry";
 import type { JsonValue } from "../shared/json";
-import type { InvocationRecord, InvocationSink, InvocationStatus } from "../domain/invocation";
+import type {
+  InvocationRecord,
+  InvocationSink,
+  InvocationStatus,
+  InvocationToolOutcome
+} from "../domain/invocation";
 
 export type AgentStep = {
   number: number;
+  mode: "explore" | "complete";
   finishReason: string;
-  toolCalls: { id: string; name: string }[];
+  toolCalls: { name: string; outcome: InvocationToolOutcome }[];
 };
 
 export type AgentSummary = {
@@ -75,13 +81,27 @@ export class AgentCore {
     const history: AgentStep[] = [];
     const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0, loopCalls: 0 };
     const provenances: ModelProvenance[] = [];
+    const toolCallCounts = new Map<string, number>();
     let repairAttempts = 0;
+    let explorationSteps = 0;
+    let step = 0;
 
     try {
       this.checkInputBudget(messages, profile.limits.maxInputTokens);
-      for (let step = 1; step <= profile.limits.maxSteps; step += 1) {
+      for (;;) {
         if (controller.signal.aborted) throw abortError(controller.signal);
         this.checkInputBudget(messages, profile.limits.maxInputTokens);
+        const readTools = this.tools
+          .definitions(profile.tools, profile.capabilities)
+          .filter((tool) => tool.maxCalls === undefined || (toolCallCounts.get(tool.name) ?? 0) < tool.maxCalls);
+        const completionOnly = explorationSteps >= profile.limits.maxExplorationSteps || readTools.length === 0;
+        const maxLoopCalls = profile.limits.maxExplorationSteps + profile.limits.maxRepairAttempts + 1;
+        if (step >= maxLoopCalls) {
+          throw new AgentError("validation", `Model did not call ${profile.completionTool.name} after bounded exploration and repair`);
+        }
+        step += 1;
+        if (!completionOnly) explorationSteps += 1;
+        const offeredTools = completionOnly ? [] : readTools;
         const next = await this.model.next({
           task: {
             id: profile.id,
@@ -91,7 +111,7 @@ export class AgentCore {
           },
           messages,
           tools: [
-            ...this.tools.definitions(profile.tools, profile.capabilities),
+            ...offeredTools,
             {
               name: profile.completionTool.name,
               description: profile.completionTool.description,
@@ -110,11 +130,13 @@ export class AgentCore {
         usage.loopCalls += 1;
         provenances.push(next.provenance);
         messages.push(next.message);
-        history.push({
+        const currentStep: AgentStep = {
           number: step,
+          mode: completionOnly ? "complete" : "explore",
           finishReason: next.finishReason,
-          toolCalls: next.type === "tools" ? next.calls.map(({ id, name }) => ({ id, name })) : []
-        });
+          toolCalls: next.type === "tools" ? next.calls.map(({ name }) => ({ name, outcome: "rejected" })) : []
+        };
+        history.push(currentStep);
 
         if (next.type === "done") {
           repairAttempts = this.requestRepair(
@@ -129,10 +151,11 @@ export class AgentCore {
         if (usedTools.length + next.calls.length > profile.limits.maxToolCalls) {
           throw new AgentError("budget", "Task reached its tool call limit");
         }
-        for (const call of next.calls) {
+        for (const [callIndex, call] of next.calls.entries()) {
           usedTools.push(call.name);
           if (call.name === profile.completionTool.name) {
             if (next.calls.length !== 1) {
+              this.setOutcome(currentStep, callIndex, "rejected");
               repairAttempts = this.pushToolError(
                 messages,
                 call.id,
@@ -144,6 +167,7 @@ export class AgentCore {
               continue;
             }
             if (call.inputError) {
+              this.setOutcome(currentStep, callIndex, "rejected");
               repairAttempts = this.pushToolError(
                 messages,
                 call.id,
@@ -158,6 +182,7 @@ export class AgentCore {
             try {
               output = profile.completionTool.parseInput(call.input);
             } catch (cause) {
+              this.setOutcome(currentStep, callIndex, "rejected");
               repairAttempts = this.pushToolError(
                 messages,
                 call.id,
@@ -171,6 +196,7 @@ export class AgentCore {
             if (this.countTokens(call.input) > profile.limits.maxOutputTokens) {
               throw new AgentError("budget", "Task output is too large");
             }
+            this.setOutcome(currentStep, callIndex, "completed");
             return this.succeed(
               output,
               step,
@@ -187,7 +213,27 @@ export class AgentCore {
               provenances
             );
           }
+          const offeredTool = offeredTools.find((tool) => tool.name === call.name);
+          const callLimitReached = offeredTool?.maxCalls !== undefined
+            && (toolCallCounts.get(call.name) ?? 0) >= offeredTool.maxCalls;
+          if (!offeredTool || callLimitReached) {
+            this.setOutcome(currentStep, callIndex, "rejected");
+            repairAttempts = this.pushToolError(
+              messages,
+              call.id,
+              call.name,
+              completionOnly
+                ? `Only ${profile.completionTool.name} is available now; finish the task.`
+                : profile.tools.includes(call.name)
+                  ? `${call.name} was already read and cannot be called again; use the existing result.`
+                  : `${call.name} is not available for this task.`,
+              repairAttempts,
+              profile.limits.maxRepairAttempts
+            );
+            continue;
+          }
           if (call.inputError) {
+            this.setOutcome(currentStep, callIndex, "rejected");
             repairAttempts = this.pushToolError(
               messages,
               call.id,
@@ -204,11 +250,14 @@ export class AgentCore {
               signal: controller.signal,
               deadline
             });
+            toolCallCounts.set(call.name, (toolCallCounts.get(call.name) ?? 0) + 1);
+            this.setOutcome(currentStep, callIndex, "succeeded");
             messages.push({ role: "tool", callId: result.id, name: result.name, content: result.output });
           } catch (cause) {
             if (controller.signal.aborted) throw abortError(controller.signal);
             const error = cause instanceof AgentError ? cause : new AgentError("tool", `Tool failed: ${call.name}`, false, { cause });
             if (error.kind === "deadline" || error.kind === "cancelled") throw error;
+            this.setOutcome(currentStep, callIndex, "failed");
             repairAttempts = this.pushToolError(
               messages,
               call.id,
@@ -220,7 +269,6 @@ export class AgentCore {
           }
         }
       }
-      throw new AgentError("budget", "Task reached its step limit");
     } catch (cause) {
       const error = controller.signal.aborted
         ? abortError(controller.signal)
@@ -252,6 +300,8 @@ export class AgentCore {
         inputRevision: options.inputRevision,
         status: this.invocationStatus(error),
         errorKind: error.kind,
+        errorMessage: error.message,
+        trace: history,
         startedAt: new Date(startedAtMs).toISOString(),
         finishedAt: new Date().toISOString()
       });
@@ -260,6 +310,11 @@ export class AgentCore {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", cancel);
     }
+  }
+
+  private setOutcome(step: AgentStep, callIndex: number, outcome: InvocationToolOutcome): void {
+    const call = step.toolCalls[callIndex];
+    if (call) call.outcome = outcome;
   }
 
   private checkInputBudget(messages: ModelMessage[], maxTokens: number): void {
@@ -365,6 +420,7 @@ export class AgentCore {
       totalTokens: usage.totalTokens,
       inputRevision: options.inputRevision,
       status: "succeeded",
+      trace: history,
       startedAt: result.summary.startedAt,
       finishedAt: result.summary.finishedAt
     });
