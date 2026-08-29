@@ -60,14 +60,11 @@ Initial kinds are limited to:
 
 - `intent`
 - `constraint`
-- `character`
-- `plot`
-- `style`
 - `open-question`
 
 Items remain short natural-language statements. V0 does not model arbitrary subject-predicate-object claims, relationship graphs, block-level validity intervals, or embeddings.
 
-`status` begins with `active | needs-review | superseded`. Updating the same topic creates a new item and supersedes the old item instead of overwriting history.
+`status` begins with `active | superseded`. Updating the same topic creates a new item and supersedes the old item instead of overwriting history. Character, plot, and style kinds, along with a distinct `needs-review` lifecycle state, are deferred until real usage demonstrates that they are necessary.
 
 ### 3. Give the Agent read and propose capabilities only
 
@@ -125,7 +122,7 @@ A full rebuild workflow is deferred. V0 may offer a simple empty-state explanati
 
 Memory stores `confirmed | likely | tentative` certainty. Only explicit author confirmation updates `lastConfirmedAt`.
 
-If referenced manuscript revisions change, affected manuscript-derived or inferred items can become `needs-review`. Author-stated intent is not silently invalidated, but Hobbes may ask whether it still applies.
+V0 rejects late candidates when their source manuscript revision or memory generation has changed. A future version may add a `needs-review` state for already-persisted items affected by later manuscript changes. Author-stated intent is not silently invalidated, but Hobbes may ask whether it still applies.
 
 Late candidates whose input revision or memory generation no longer matches cannot commit.
 

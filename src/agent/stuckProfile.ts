@@ -57,7 +57,7 @@ export const stuckProfile: TaskProfile<StuckOutput> = {
     "Do not force a false either-or when the author's goals can coexist; help establish hierarchy instead.",
     "At the reply stage, use the original difficulty, prior recognition, prior question, and author's answer to return one short, revisable author-intent draft.",
     "Project memory is an older, revisable working hypothesis. Current author statements, current manuscript, and author annotations override it; surface conflicts instead of silently resolving them.",
-    "Set memoryCandidate only when authorReply explicitly states reusable project intent, a constraint, or an open question. Copy a short exact authorQuote that proves the source. Never persist your own inference as memory.",
+    "Set memoryCandidate only when authorReply explicitly states reusable project intent, a constraint, or an open question. statement and authorQuote must contain the same sufficiently complete verbatim passage from authorReply; do not paraphrase it. Never persist your own inference as memory.",
     "Do not rewrite or propose manuscript prose unless the author explicitly asks. Never write or replace manuscript text."
   ].join(" "),
   tools: ["readSelection", "readNearbyText", "readDocument", "readAuthorNotes", "readProjectMemory"],

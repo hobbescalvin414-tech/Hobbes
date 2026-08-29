@@ -155,11 +155,13 @@ export class MemoryStore implements Store {
   }
 
   recordInvocation(record: InvocationRecord): void {
+    if (record.projectId !== this.project.id) throw new Error("Project not found");
     this.invocations.push(structuredClone(record));
   }
 
-  listInvocations(): InvocationRecord[] {
-    return structuredClone(this.invocations);
+  listInvocations(projectId: string): InvocationRecord[] {
+    if (projectId !== this.project.id) throw new Error("Project not found");
+    return structuredClone(this.invocations.filter((record) => record.projectId === projectId));
   }
 
   private saveAnnotation(

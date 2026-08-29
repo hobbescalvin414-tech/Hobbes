@@ -23,6 +23,6 @@ export interface Store {
   clearProjectMemory(projectId: string, expectedGeneration: number): ProjectMemorySnapshot;
   undoProjectMemory(projectId: string, id: string): ProjectMemorySnapshot;
   recordInvocation(record: InvocationRecord): void;
-  listInvocations(): InvocationRecord[];
+  listInvocations(projectId: string): InvocationRecord[];
   close(): void;
 }

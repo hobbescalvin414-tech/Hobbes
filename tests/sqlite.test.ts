@@ -144,6 +144,7 @@ describe("SqliteStore", () => {
     const restored = store.undoProjectMemory(opened.project.id, corrected.items[0].id);
     store.recordInvocation({
       id: "invocation-1",
+      projectId: opened.project.id,
       taskId: "stuck",
       taskVersion: 2,
       promptVersion: "stuck-v3",
@@ -168,7 +169,7 @@ describe("SqliteStore", () => {
       expect.objectContaining({ statement: "最后一节才揭示璇的结局。", status: "active" })
     ]);
     expect(restored.items[0].statement).toBe("最后一节才揭示璇的结局。");
-    expect(reopened.listInvocations()).toEqual([
+    expect(reopened.listInvocations(opened.project.id)).toEqual([
       expect.objectContaining({
         id: "invocation-1",
         providerRequests: 3,
@@ -177,8 +178,8 @@ describe("SqliteStore", () => {
         toolNames: ["readSelection", "readProjectMemory"]
       })
     ]);
-    expect(JSON.stringify(reopened.listInvocations())).not.toContain("从这里开始");
-    expect(JSON.stringify(reopened.listInvocations())).not.toContain("apiKey");
+    expect(JSON.stringify(reopened.listInvocations(opened.project.id))).not.toContain("从这里开始");
+    expect(JSON.stringify(reopened.listInvocations(opened.project.id))).not.toContain("apiKey");
     reopened.close();
   });
 
@@ -212,6 +213,57 @@ describe("SqliteStore", () => {
       expectedGeneration: 0
     })).toThrow("memory changed");
     expect(store.listAnnotations(document.id)).toHaveLength(before);
+    store.close();
+  });
+
+  it("keeps memory unchanged when a transactional correction fails", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
+    paths.push(folder);
+    const store = new SqliteStore(join(folder, "project.sqlite"));
+    const opened = store.openProject();
+    const before = store.getProjectMemory(opened.project.id);
+
+    expect(() => store.correctProjectMemory(opened.project.id, "missing", "修正", before.generation)).toThrow("not found");
+    expect(store.getProjectMemory(opened.project.id)).toEqual(before);
+    store.close();
+  });
+
+  it("isolates invocation records by project", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const seeded = new SqliteStore(path);
+    const firstProject = seeded.openProject().project.id;
+    seeded.close();
+    const database = new DatabaseSync(path);
+    database.prepare("INSERT INTO projects (id, title, created_at) VALUES (?, ?, ?)")
+      .run("second-project", "Second", new Date().toISOString());
+    database.close();
+    const store = new SqliteStore(path);
+    const record = (id: string, projectId: string) => ({
+      id,
+      projectId,
+      taskId: "stuck",
+      taskVersion: 2,
+      promptVersion: "stuck-v3",
+      schemaVersion: "stuck-output-v2",
+      provider: "deepseek",
+      model: "deepseek-chat",
+      loopCalls: 1,
+      providerRequests: 1,
+      toolNames: [] as string[],
+      inputTokens: 1,
+      outputTokens: 1,
+      totalTokens: 2,
+      status: "succeeded" as const,
+      startedAt: "2026-08-29T00:00:00.000Z",
+      finishedAt: "2026-08-29T00:00:01.000Z"
+    });
+    store.recordInvocation(record("first-invocation", firstProject));
+    store.recordInvocation(record("second-invocation", "second-project"));
+
+    expect(store.listInvocations(firstProject).map((item) => item.id)).toEqual(["first-invocation"]);
+    expect(store.listInvocations("second-project").map((item) => item.id)).toEqual(["second-invocation"]);
     store.close();
   });
 });

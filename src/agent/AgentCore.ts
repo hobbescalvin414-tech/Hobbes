@@ -143,6 +143,7 @@ export class AgentCore {
           };
           this.recordInvocation({
             id: invocationId,
+            projectId: context.document.projectId,
             taskId: profile.id,
             taskVersion: profile.version,
             promptVersion: profile.promptVersion,
@@ -192,6 +193,7 @@ export class AgentCore {
       const provenance = provenances.at(-1) ?? this.model.identity ?? { provider: "unknown", model: "unknown" };
       this.recordInvocation({
         id: invocationId,
+        projectId: context.document.projectId,
         taskId: profile.id,
         taskVersion: profile.version,
         promptVersion: profile.promptVersion,

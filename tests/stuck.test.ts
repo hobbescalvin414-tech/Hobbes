@@ -221,7 +221,7 @@ describe("StuckService", () => {
   });
 
   it("persists memory only when the candidate cites the author's current reply", async () => {
-    const run = async (authorQuote: string) => {
+    const run = async (authorQuote: string, statement = "直到最后一节才揭示璇的结局。") => {
       const store = new MemoryStore();
       const document = store.openProject().documents[0];
       const mock = new MockModel();
@@ -240,7 +240,7 @@ describe("StuckService", () => {
             memoryCandidate: {
               topicKey: "ending-reveal",
               kind: "constraint",
-              statement: "直到最后一节才揭示璇的结局。",
+              statement,
               certainty: "likely",
               authorQuote
             }
@@ -263,11 +263,11 @@ describe("StuckService", () => {
         quote: "从这里开始",
         difficulty: "我想控制信息披露"
       });
-      const draft = await service.reply(question.sessionId, "我想直到最后一节才揭示璇的结局");
+      const draft = await service.reply(question.sessionId, "我想直到最后一节才揭示璇的结局。");
       return { store, document, saved: service.save(question.sessionId, draft.draftId), draft };
     };
 
-    const explicit = await run("最后一节才揭示璇的结局");
+    const explicit = await run("直到最后一节才揭示璇的结局。");
     expect(explicit.draft.memoryCandidate).toMatchObject({ certainty: "confirmed", sourceRevision: explicit.document.revision });
     expect(explicit.saved.memory.items).toHaveLength(1);
     expect(explicit.saved.memoryUpdate?.item.source).toBe("stuck-author");
@@ -275,5 +275,13 @@ describe("StuckService", () => {
     const inferred = await run("作者没有说过的隐藏意图");
     expect(inferred.draft.memoryCandidate).toBeNull();
     expect(inferred.saved.memory.items).toEqual([]);
+
+    const forgedWithShortQuote = await run("最后", "模型擅自改写成的全局结局安排");
+    expect(forgedWithShortQuote.draft.memoryCandidate).toBeNull();
+    expect(forgedWithShortQuote.saved.memory.items).toEqual([]);
+
+    const shortVerbatim = await run("我", "我");
+    expect(shortVerbatim.draft.memoryCandidate).toBeNull();
+    expect(shortVerbatim.saved.memory.items).toEqual([]);
   });
 });

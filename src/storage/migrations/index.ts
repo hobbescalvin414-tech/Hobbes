@@ -96,6 +96,7 @@ export const migrations: Migration[] = [
 
       CREATE TABLE invocations (
         id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         task_id TEXT NOT NULL,
         task_version INTEGER NOT NULL,
         prompt_version TEXT NOT NULL,

@@ -52,6 +52,7 @@ type MemoryRow = {
 };
 type InvocationRow = {
   id: string;
+  project_id: string;
   task_id: string;
   task_version: number;
   prompt_version: string;
@@ -144,6 +145,7 @@ export class SqliteStore implements Store {
     draft: IntentDraft,
     candidate: ProjectMemoryCandidate | null
   ): { intent: AuthorIntent; memoryUpdate?: ProjectMemoryUpdate; memory: ProjectMemorySnapshot } {
+    let saved!: { intent: AuthorIntent; memoryUpdate?: ProjectMemoryUpdate; memory: ProjectMemorySnapshot };
     this.database.exec("BEGIN IMMEDIATE;");
     try {
       const document = this.getDocument(draft.anchor.documentId);
@@ -155,12 +157,13 @@ export class SqliteStore implements Store {
       }
       const intent = this.saveAnnotation(projectId, draft, "author-intent") as AuthorIntent;
       const memoryUpdate = candidate ? this.insertMemory(projectId, candidate) : undefined;
+      saved = { intent, memoryUpdate, memory: this.getProjectMemory(projectId) };
       this.database.exec("COMMIT;");
-      return { intent, memoryUpdate, memory: this.getProjectMemory(projectId) };
     } catch (error) {
       this.database.exec("ROLLBACK;");
       throw error;
     }
+    return saved;
   }
 
   saveTag(projectId: string, draft: TagDraft): AuthorTag {
@@ -180,6 +183,7 @@ export class SqliteStore implements Store {
   }
 
   correctProjectMemory(projectId: string, id: string, statement: string, expectedGeneration: number): ProjectMemorySnapshot {
+    let snapshot!: ProjectMemorySnapshot;
     this.database.exec("BEGIN IMMEDIATE;");
     try {
       this.checkMemoryGeneration(projectId, expectedGeneration);
@@ -195,15 +199,17 @@ export class SqliteStore implements Store {
         sourceRevision: previous.source_revision ?? 0,
         expectedGeneration
       }, "author-correction");
+      snapshot = this.getProjectMemory(projectId);
       this.database.exec("COMMIT;");
-      return this.getProjectMemory(projectId);
     } catch (error) {
       this.database.exec("ROLLBACK;");
       throw error;
     }
+    return snapshot;
   }
 
   forgetProjectMemory(projectId: string, id: string, expectedGeneration: number): ProjectMemorySnapshot {
+    let snapshot!: ProjectMemorySnapshot;
     this.database.exec("BEGIN IMMEDIATE;");
     try {
       this.checkMemoryGeneration(projectId, expectedGeneration);
@@ -211,15 +217,17 @@ export class SqliteStore implements Store {
       const now = new Date().toISOString();
       this.database.prepare("UPDATE project_memory_items SET status = 'superseded', updated_at = ? WHERE id = ?").run(now, id);
       this.setMemoryGeneration(projectId, expectedGeneration + 1);
+      snapshot = this.getProjectMemory(projectId);
       this.database.exec("COMMIT;");
-      return this.getProjectMemory(projectId);
     } catch (error) {
       this.database.exec("ROLLBACK;");
       throw error;
     }
+    return snapshot;
   }
 
   clearProjectMemory(projectId: string, expectedGeneration: number): ProjectMemorySnapshot {
+    let snapshot!: ProjectMemorySnapshot;
     this.database.exec("BEGIN IMMEDIATE;");
     try {
       this.checkMemoryGeneration(projectId, expectedGeneration);
@@ -227,15 +235,17 @@ export class SqliteStore implements Store {
         .prepare("UPDATE project_memory_items SET status = 'superseded', updated_at = ? WHERE project_id = ? AND status = 'active'")
         .run(new Date().toISOString(), projectId);
       this.setMemoryGeneration(projectId, expectedGeneration + 1);
+      snapshot = this.getProjectMemory(projectId);
       this.database.exec("COMMIT;");
-      return this.getProjectMemory(projectId);
     } catch (error) {
       this.database.exec("ROLLBACK;");
       throw error;
     }
+    return snapshot;
   }
 
   undoProjectMemory(projectId: string, id: string): ProjectMemorySnapshot {
+    let snapshot!: ProjectMemorySnapshot;
     this.database.exec("BEGIN IMMEDIATE;");
     try {
       const row = this.database.prepare("SELECT * FROM project_memory_items WHERE id = ? AND project_id = ?").get(id, projectId) as MemoryRow | undefined;
@@ -248,33 +258,36 @@ export class SqliteStore implements Store {
           .run(now, row.supersedes_id, row.id);
       }
       this.setMemoryGeneration(projectId, this.memoryGeneration(projectId) + 1);
+      snapshot = this.getProjectMemory(projectId);
       this.database.exec("COMMIT;");
-      return this.getProjectMemory(projectId);
     } catch (error) {
       this.database.exec("ROLLBACK;");
       throw error;
     }
+    return snapshot;
   }
 
   recordInvocation(record: InvocationRecord): void {
     this.database.prepare(
       `INSERT INTO invocations (
-        id, task_id, task_version, prompt_version, schema_version, provider, model,
+        id, project_id, task_id, task_version, prompt_version, schema_version, provider, model,
         loop_calls, provider_requests, tool_names_json, input_tokens, output_tokens,
         total_tokens, input_revision, status, error_kind, started_at, finished_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
-      record.id, record.taskId, record.taskVersion, record.promptVersion, record.schemaVersion,
+      record.id, record.projectId, record.taskId, record.taskVersion, record.promptVersion, record.schemaVersion,
       record.provider, record.model, record.loopCalls, record.providerRequests, JSON.stringify(record.toolNames),
       record.inputTokens, record.outputTokens, record.totalTokens, record.inputRevision ?? null,
       record.status, record.errorKind ?? null, record.startedAt, record.finishedAt
     );
   }
 
-  listInvocations(): InvocationRecord[] {
-    const rows = this.database.prepare("SELECT * FROM invocations ORDER BY started_at").all() as unknown as InvocationRow[];
+  listInvocations(projectId: string): InvocationRecord[] {
+    this.assertProject(projectId);
+    const rows = this.database.prepare("SELECT * FROM invocations WHERE project_id = ? ORDER BY started_at").all(projectId) as unknown as InvocationRow[];
     return rows.map((row) => ({
       id: row.id,
+      projectId: row.project_id,
       taskId: row.task_id,
       taskVersion: row.task_version,
       promptVersion: row.prompt_version,

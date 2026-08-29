@@ -48,7 +48,7 @@ describe("AgentCore", () => {
       finishReason: "stop",
       usage: { providerRequests: 2, loopCalls: 2 }
     });
-    expect(store.listInvocations()).toEqual([
+    expect(store.listInvocations(document.projectId)).toEqual([
       expect.objectContaining({
         taskId: "stuck",
         promptVersion: "stuck-v3",
@@ -62,7 +62,7 @@ describe("AgentCore", () => {
         inputRevision: document.revision
       })
     ]);
-    expect(JSON.stringify(store.listInvocations())).not.toContain("从这里开始");
+    expect(JSON.stringify(store.listInvocations(document.projectId))).not.toContain("从这里开始");
   });
 
   it("enforces tool capabilities in addition to the allowlist", async () => {
@@ -152,7 +152,7 @@ describe("AgentCore", () => {
     controller.abort();
 
     await expect(run).rejects.toMatchObject({ kind: "cancelled" });
-    expect(store.listInvocations()).toEqual([
+    expect(store.listInvocations(document.projectId)).toEqual([
       expect.objectContaining({ status: "cancelled", errorKind: "cancelled" })
     ]);
   });
@@ -176,7 +176,7 @@ describe("AgentCore", () => {
     );
 
     await expect(run).rejects.toMatchObject({ kind: "deadline" });
-    expect(store.listInvocations()).toEqual([
+    expect(store.listInvocations(document.projectId)).toEqual([
       expect.objectContaining({ status: "deadline", errorKind: "deadline" })
     ]);
   });
@@ -201,7 +201,7 @@ describe("AgentCore", () => {
       }
     )).rejects.toMatchObject({ kind: "rate-limit" });
 
-    expect(store.listInvocations()).toEqual([
+    expect(store.listInvocations(document.projectId)).toEqual([
       expect.objectContaining({
         provider: "deepseek",
         model: "deepseek-chat",
@@ -211,6 +211,6 @@ describe("AgentCore", () => {
         errorKind: "rate-limit"
       })
     ]);
-    expect(JSON.stringify(store.listInvocations())).not.toContain("must-not-be-recorded");
+    expect(JSON.stringify(store.listInvocations(document.projectId))).not.toContain("must-not-be-recorded");
   });
 });

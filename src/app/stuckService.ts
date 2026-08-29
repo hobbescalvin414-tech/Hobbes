@@ -205,12 +205,14 @@ export class StuckService {
     session: StuckSession
   ): ProjectMemoryCandidate | null {
     if (!candidate) return null;
-    const quote = candidate.authorQuote.trim();
-    if (!quote || !authorReply.includes(quote)) return null;
+    const quote = this.normalizeAuthorText(candidate.authorQuote);
+    const statement = this.normalizeAuthorText(candidate.statement);
+    const reply = this.normalizeAuthorText(authorReply);
+    if (quote.length < 8 || statement !== quote || !reply.includes(quote)) return null;
     return {
       topicKey: candidate.topicKey.trim(),
       kind: candidate.kind,
-      statement: candidate.statement.trim(),
+      statement: quote,
       certainty: "confirmed",
       authorQuote: quote,
       sourceSessionId: sessionId,
@@ -218,5 +220,9 @@ export class StuckService {
       sourceRevision: session.anchor.revision,
       expectedGeneration: session.memoryGeneration
     };
+  }
+
+  private normalizeAuthorText(value: string): string {
+    return value.trim().replace(/\s+/g, " ");
   }
 }

@@ -4,6 +4,7 @@ export type InvocationStatus = "succeeded" | "cancelled" | "deadline" | "failed"
 
 export type InvocationRecord = {
   id: string;
+  projectId: string;
   taskId: string;
   taskVersion: number;
   promptVersion: string;
