@@ -23,6 +23,11 @@
 - Hobbes uses a shared Agent Core. Individual tasks configure its prompt, tool allowlist, budgets, completion contract, and persistence policy.
 - Short user-visible interaction does not imply a single model call: the Agent may perform multiple internal read-only retrieval steps before replying.
 - Direct manuscript writes remain outside the Agent's default authority; proposed annotations or text changes require user confirmation.
+- Interactive and background AI tasks share the Agent Core, tools, evidence, privacy, budget, and provenance contracts, while using different trigger, scheduling, persistence, and presentation policies.
+- Application Trigger Policies and a Job/Scheduler decide when background work may run; an Agent's internal model/tool loop does not schedule application work.
+- Author annotations and AI-owned artifacts are separate domains. AI comments may become stale, hidden, or deleted; promotion creates a new author-owned annotation after explicit confirmation.
+- Plot-clue, character-relationship, and reader-understanding views are projections of shared evidence-backed understanding rather than independent truth stores.
+- Cruising modes are off, quiet, or companion. Background work is event-driven, delayed, coalesced, budgeted, and never allowed to interrupt writing or saving.
 
 ## Deferred
 
@@ -33,3 +38,4 @@
 - A separate author-truth relationship graph.
 - The exact implementation stack.
 - Pricing and business model.
+- Exact cruising idle thresholds, surfacing thresholds, retention rules, and monthly budget defaults.
