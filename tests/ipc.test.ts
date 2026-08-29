@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addTagSchema, startStuckSchema } from "../src/shared/ipc";
+import { addTagSchema, saveDocumentSchema, startStuckSchema } from "../src/shared/ipc";
 
 describe("IPC schemas", () => {
   it("rejects an empty selection", () => {
@@ -21,5 +21,14 @@ describe("IPC schemas", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+
+  it("requires the client's expected document revision when saving", () => {
+    expect(
+      saveDocumentSchema.safeParse({
+        id: "chapter-1",
+        content: { schemaVersion: 1, value: { type: "doc" } }
+      }).success
+    ).toBe(false);
   });
 });

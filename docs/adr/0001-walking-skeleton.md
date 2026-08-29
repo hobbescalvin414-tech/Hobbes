@@ -32,13 +32,13 @@ The main window uses context isolation, no Node integration, and the Chromium sa
 
 ### Content and storage
 
-`DocumentContent` contains versioned editor JSON. Tiptap JSON is the first value stored, but the domain type remains editor-neutral. SQLite stores projects, documents, annotations, and migration history. The first run creates one project and one chapter. Project bundles, backups, import, export, and version chains are deferred.
+`DocumentContent` contains versioned editor JSON. Tiptap JSON is the first value stored, but the domain type remains editor-neutral. SQLite stores projects, documents, annotations, and migration history. Document saves use an expected revision and fail on conflict. Renderer saves are serialized per document and flushed before switching chapters, starting Stuck?, and closing the window. The first run creates one project and one chapter. Project bundles, backups, import, export, and version chains are deferred.
 
 ### Agent
 
 `AgentCore` runs a bounded loop configured by a `TaskProfile`. It uses a `ToolRegistry` and a `ModelGateway`. The first model is deterministic and local, but it must use the same tool loop and structured result contract as a future provider.
 
-The Stuck task can read the selected text, nearby text, the document, and author notes. It cannot write the manuscript. Its only durable output is an `IntentDraft` explicitly confirmed by the author and then saved as an `author-intent` annotation. The short exchange itself is not long-term memory.
+The Stuck task can read the selected text, nearby text, the document, and author notes. It cannot write the manuscript. Its only durable output is an `IntentDraft` explicitly confirmed by the author and then saved as an `author-intent` annotation. Persistent annotations are author-owned (`author-intent` or `author-note`); AI observations and guesses remain non-persistent candidates. The short exchange itself is not long-term memory.
 
 ### Annotation lane and assistant panel
 

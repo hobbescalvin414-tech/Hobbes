@@ -43,7 +43,7 @@ describe("StuckService", () => {
     });
     const draft = await service.reply(question.sessionId, "保留这个停顿");
 
-    store.saveDocument(document.id, document.content);
+    store.saveDocument(document.id, document.content, document.revision);
 
     expect(() => service.save(draft.sessionId)).toThrow("Document changed");
     expect(store.listAnnotations(document.id)).toEqual([]);

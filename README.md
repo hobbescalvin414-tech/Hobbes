@@ -14,6 +14,8 @@ Hobbes is an author-first desktop writing environment. The current code is a wal
 - Saved annotations live in a separate collapsible lane beside the manuscript.
 - The collapsible Hobbes panel stays fixed while the manuscript scrolls.
 - Saving an intent never changes manuscript text.
+- Autosave is serialized per chapter, flushed at workflow/window boundaries, and protected by revision conflicts.
+- Persistent annotations are author-owned; AI guesses are not stored as visible tags.
 
 The first launch creates one local project and one chapter. The database is stored in Electron's application data directory.
 

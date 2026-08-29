@@ -6,7 +6,15 @@ export type TextAnchor = {
   quote: string;
 };
 
-export type AnnotationKind = "author-intent" | "author-note" | "ai-note";
+export type AnnotationKind = "author-intent" | "author-note";
+
+// AI observations remain transient candidates until the author chooses a
+// durable, author-owned artifact. They are deliberately not AnnotationKind.
+export type AnnotationCandidate = {
+  source: "ai";
+  text: string;
+  anchor: TextAnchor;
+};
 
 export type Annotation = {
   id: string;

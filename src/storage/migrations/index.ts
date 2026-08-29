@@ -39,5 +39,27 @@ export const migrations: Migration[] = [
         applied_at TEXT NOT NULL
       );
     `
+  },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE annotations_v2 (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('author-intent', 'author-note')),
+        text TEXT NOT NULL,
+        anchor_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      INSERT INTO annotations_v2
+      SELECT id, project_id, document_id, kind, text, anchor_json, created_at
+      FROM annotations
+      WHERE kind IN ('author-intent', 'author-note');
+
+      DROP TABLE annotations;
+      ALTER TABLE annotations_v2 RENAME TO annotations;
+    `
   }
 ];

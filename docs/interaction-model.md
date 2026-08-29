@@ -72,9 +72,9 @@ Character, world, and timeline records may be edited manually or inferred from t
 
 ## AI outputs
 
-### AI annotation
+### AI observation candidate
 
-An observation, inference, uncertainty, or suggestion anchored to text. It must be visually and semantically distinct from an author annotation.
+An observation, inference, uncertainty, or suggestion anchored to text. It remains in local AI-private working state and is not persisted as a user-visible annotation. The author may explicitly turn a useful result into an author annotation.
 
 ### Project understanding
 
@@ -82,7 +82,7 @@ An on-demand view of what AI currently believes about characters, events, clues,
 
 ### Saved discussion result
 
-A short interaction may be discarded, saved as an author annotation, saved as an AI annotation, or converted into an inspiration card.
+A short interaction may be discarded, saved as an author annotation, or converted into an inspiration card.
 
 Labels such as `clue`, `background needed`, or `motivation` classify artifacts but do not replace them.
 

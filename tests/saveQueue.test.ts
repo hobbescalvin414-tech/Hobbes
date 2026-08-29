@@ -1,0 +1,107 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Document, DocumentContent } from "../src/domain/document";
+import { DocumentSaveQueue } from "../src/renderer/src/saveQueue";
+
+function content(text: string): DocumentContent {
+  return { schemaVersion: 1, value: { type: "doc", content: [{ type: "text", text }] } };
+}
+
+function document(): Document {
+  return {
+    id: "chapter-1",
+    projectId: "project-1",
+    kind: "chapter",
+    title: "第一章",
+    order: 0,
+    content: content("initial"),
+    revision: 1,
+    updatedAt: "2026-08-29T00:00:00.000Z"
+  };
+}
+
+describe("DocumentSaveQueue", () => {
+  it("serializes saves and never lets an older response replace newer content", async () => {
+    let releaseFirst: ((value: Document) => void) | undefined;
+    const calls: Array<{ content: DocumentContent; expectedRevision: number }> = [];
+    const savedContent: DocumentContent[] = [];
+    const save = vi.fn(({ content: next, expectedRevision }) => {
+      calls.push({ content: next, expectedRevision });
+      if (calls.length === 1) {
+        return new Promise<Document>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return Promise.resolve({ ...document(), content: next, revision: expectedRevision + 1 });
+    });
+    const queue = new DocumentSaveQueue(save, (_saved, latest) => savedContent.push(latest), () => undefined, 60_000);
+    queue.track(document());
+    queue.change("chapter-1", content("first"));
+    const flushing = queue.flush("chapter-1");
+
+    queue.change("chapter-1", content("second"));
+    expect(save).toHaveBeenCalledTimes(1);
+    releaseFirst?.({ ...document(), content: content("first"), revision: 2 });
+    await flushing;
+
+    expect(calls).toEqual([
+      { content: content("first"), expectedRevision: 1 },
+      { content: content("second"), expectedRevision: 2 }
+    ]);
+    expect(savedContent.at(-1)).toEqual(content("second"));
+  });
+
+  it("flushes a pending debounced edit before a boundary action", async () => {
+    const events: string[] = [];
+    const save = vi.fn(async ({ content: next, expectedRevision }) => {
+      events.push("save");
+      return { ...document(), content: next, revision: expectedRevision + 1 };
+    });
+    const queue = new DocumentSaveQueue(save, () => undefined, () => undefined, 60_000);
+    queue.track(document());
+    queue.change("chapter-1", content("last input"));
+
+    await queue.flushAll();
+    events.push("start-stuck");
+
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0]?.[0]).toMatchObject({ expectedRevision: 1, content: content("last input") });
+    expect(events).toEqual(["save", "start-stuck"]);
+  });
+
+  it("exposes revision conflicts and keeps the edit pending for retry", async () => {
+    const states: string[] = [];
+    const save = vi.fn().mockRejectedValueOnce(new Error("Document revision conflict"));
+    const queue = new DocumentSaveQueue(save, () => undefined, (_id, status) => states.push(status.state), 60_000);
+    queue.track(document());
+    queue.change("chapter-1", content("local edit"));
+
+    await expect(queue.flush("chapter-1")).rejects.toThrow("revision conflict");
+    expect(states.at(-1)).toBe("error");
+  });
+
+  it("waits for the latest queued edit before allowing a window close", async () => {
+    let releaseFirst: ((value: Document) => void) | undefined;
+    const writes: string[] = [];
+    const save = vi.fn(({ content: next, expectedRevision }) => {
+      const text = String((next.value as { content: Array<{ text: string }> }).content[0]?.text);
+      writes.push(text);
+      if (writes.length === 1) {
+        return new Promise<Document>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return Promise.resolve({ ...document(), content: next, revision: expectedRevision + 1 });
+    });
+    const queue = new DocumentSaveQueue(save, () => undefined, () => undefined, 60_000);
+    queue.track(document());
+    queue.change("chapter-1", content("first"));
+    const closing = queue.flushAll().then(() => writes.push("close"));
+    queue.change("chapter-1", content("last"));
+
+    expect(writes).toEqual(["first"]);
+    releaseFirst?.({ ...document(), content: content("first"), revision: 2 });
+    await closing;
+
+    expect(writes).toEqual(["first", "last", "close"]);
+  });
+});

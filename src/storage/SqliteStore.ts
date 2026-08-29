@@ -64,13 +64,19 @@ export class SqliteStore implements Store {
     return row ? this.toDocument(row) : null;
   }
 
-  saveDocument(id: string, content: DocumentContent): Document {
+  saveDocument(id: string, content: DocumentContent, expectedRevision: number): Document {
     const now = new Date().toISOString();
     const result = this.database
-      .prepare("UPDATE documents SET content_json = ?, revision = revision + 1, updated_at = ? WHERE id = ?")
-      .run(JSON.stringify(content), now, id);
+      .prepare(
+        "UPDATE documents SET content_json = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?"
+      )
+      .run(JSON.stringify(content), now, id, expectedRevision);
     if (result.changes !== 1) {
-      throw new Error("Document not found");
+      const current = this.getDocument(id);
+      if (!current) {
+        throw new Error("Document not found");
+      }
+      throw new Error(`Document revision conflict: expected ${expectedRevision}, current ${current.revision}`);
     }
     const document = this.getDocument(id);
     if (!document) {
@@ -105,11 +111,15 @@ export class SqliteStore implements Store {
   ): Annotation {
     const id = randomUUID();
     const now = new Date().toISOString();
-    this.database
+    const result = this.database
       .prepare(
-        "INSERT INTO annotations (id, project_id, document_id, kind, text, anchor_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        `INSERT INTO annotations (id, project_id, document_id, kind, text, anchor_json, created_at)
+         SELECT ?, ?, id, ?, ?, ?, ? FROM documents WHERE id = ? AND project_id = ?`
       )
-      .run(id, projectId, draft.anchor.documentId, kind, draft.text, JSON.stringify(draft.anchor), now);
+      .run(id, projectId, kind, draft.text, JSON.stringify(draft.anchor), now, draft.anchor.documentId, projectId);
+    if (result.changes !== 1) {
+      throw new Error("Document not found in project");
+    }
     return {
       id,
       projectId,
@@ -184,6 +194,9 @@ export class SqliteStore implements Store {
   }
 
   private toAnnotation(row: AnnotationRow): Annotation {
+    if (row.kind !== "author-intent" && row.kind !== "author-note") {
+      throw new Error(`Unsupported persisted annotation kind: ${String(row.kind)}`);
+    }
     return {
       id: row.id,
       projectId: row.project_id,

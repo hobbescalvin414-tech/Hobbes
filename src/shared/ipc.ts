@@ -17,7 +17,8 @@ export const documentContentSchema: z.ZodType<DocumentContent> = z.object({
 
 export const saveDocumentSchema = z.object({
   id: z.string().min(1),
-  content: documentContentSchema
+  content: documentContentSchema,
+  expectedRevision: z.number().int().positive()
 });
 
 const selectionSchema = z
@@ -57,6 +58,8 @@ export const sessionSchema = z.object({
 export interface HobbesApi {
   openProject(): Promise<ProjectData>;
   saveDocument(input: z.input<typeof saveDocumentSchema>): Promise<Document>;
+  onCloseRequested(callback: () => void): () => void;
+  closeReady(): Promise<void>;
   addTag(input: z.input<typeof addTagSchema>): Promise<AuthorTag>;
   deleteTag(input: z.input<typeof deleteTagSchema>): Promise<void>;
   startStuck(input: z.input<typeof startStuckSchema>): Promise<StuckQuestion>;

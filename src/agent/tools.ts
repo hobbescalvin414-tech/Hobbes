@@ -16,18 +16,22 @@ export function createTools(): ToolRegistry {
   const tools = new ToolRegistry();
   tools.add({
     name: "readSelection",
+    permission: "readDocument",
     run: (_input, context) => context.anchor.quote
   });
   tools.add({
     name: "readNearbyText",
+    permission: "readDocument",
     run: (_input, context) => nearbyText(context)
   });
   tools.add({
     name: "readDocument",
+    permission: "readDocument",
     run: (_input, context) => getDocumentText(context.document.content)
   });
   tools.add({
     name: "readAuthorNotes",
+    permission: "readDocument",
     run: (_input, context) =>
       context.store
         .listAnnotations(context.document.id)

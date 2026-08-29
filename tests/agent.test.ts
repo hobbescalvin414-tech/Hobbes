@@ -3,6 +3,7 @@ import { AgentCore } from "../src/agent/AgentCore";
 import { MockModel } from "../src/agent/mockModel";
 import { stuckProfile } from "../src/agent/stuckProfile";
 import { createTools } from "../src/agent/tools";
+import { ToolRegistry } from "../src/agent/ToolRegistry";
 import { MemoryStore } from "../src/storage/MemoryStore";
 
 describe("AgentCore", () => {
@@ -30,5 +31,25 @@ describe("AgentCore", () => {
     expect(result.tools).toEqual(["readSelection", "readNearbyText", "readAuthorNotes"]);
     expect(result.output.question).toContain("最需要确定");
     expect(stuckProfile.permissions.writeDocument).toBe(false);
+  });
+
+  it("enforces tool permissions in addition to the allowlist", () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    const tools = new ToolRegistry();
+    tools.add({ name: "write", permission: "writeDocument", run: () => null });
+
+    expect(() =>
+      tools.run(
+        { id: "write-1", name: "write", input: null },
+        ["write"],
+        { readDocument: true, writeDocument: false },
+        {
+          store,
+          document,
+          anchor: { documentId: document.id, revision: 1, from: 1, to: 2, quote: "从" }
+        }
+      )
+    ).toThrow("Tool permission is not allowed");
   });
 });

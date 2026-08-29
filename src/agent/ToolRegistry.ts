@@ -1,6 +1,7 @@
 import type { Document } from "../domain/document";
 import type { TextAnchor } from "../domain/annotation";
 import type { Store } from "../storage/Store";
+import type { TaskProfile } from "./TaskProfile";
 import type { JsonValue } from "../shared/json";
 
 export type ToolCall = {
@@ -16,13 +17,14 @@ export type ToolResult = {
 };
 
 export type ToolContext = {
-  store: Store;
+  store: Pick<Store, "listAnnotations">;
   document: Document;
   anchor: TextAnchor;
 };
 
 export type Tool = {
   name: string;
+  permission: keyof TaskProfile<unknown>["permissions"];
   run(input: JsonValue, context: ToolContext): JsonValue;
 };
 
@@ -36,13 +38,21 @@ export class ToolRegistry {
     this.tools.set(tool.name, tool);
   }
 
-  run(call: ToolCall, allowed: string[], context: ToolContext): ToolResult {
+  run(
+    call: ToolCall,
+    allowed: string[],
+    permissions: TaskProfile<unknown>["permissions"],
+    context: ToolContext
+  ): ToolResult {
     if (!allowed.includes(call.name)) {
       throw new Error(`Tool is not allowed: ${call.name}`);
     }
     const tool = this.tools.get(call.name);
     if (!tool) {
       throw new Error(`Tool not found: ${call.name}`);
+    }
+    if (!permissions[tool.permission]) {
+      throw new Error(`Tool permission is not allowed: ${tool.permission}`);
     }
     return { id: call.id, name: call.name, output: tool.run(call.input, context) };
   }

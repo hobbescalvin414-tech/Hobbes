@@ -39,10 +39,13 @@ export class MemoryStore implements Store {
     return document ? structuredClone(document) : null;
   }
 
-  saveDocument(id: string, content: DocumentContent): Document {
+  saveDocument(id: string, content: DocumentContent, expectedRevision: number): Document {
     const document = this.documents.find((item) => item.id === id);
     if (!document) {
       throw new Error("Document not found");
+    }
+    if (document.revision !== expectedRevision) {
+      throw new Error(`Document revision conflict: expected ${expectedRevision}, current ${document.revision}`);
     }
     document.content = structuredClone(content);
     document.revision += 1;

@@ -4,7 +4,7 @@ import type { Store } from "../storage/Store";
 export class DocumentService {
   constructor(private readonly store: Store) {}
 
-  save(id: string, content: DocumentContent): Document {
-    return this.store.saveDocument(id, content);
+  save(id: string, content: DocumentContent, expectedRevision: number): Document {
+    return this.store.saveDocument(id, content, expectedRevision);
   }
 }

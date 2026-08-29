@@ -16,7 +16,7 @@ Desktop first.
 - background project understanding;
 - a shared Agent Core configured by task-specific prompts, tools, budgets, and completion rules;
 - on-demand inspection and correction of AI understanding;
-- comment-like AI annotations anchored to text;
+- non-persistent, comment-like AI observation candidates anchored to text;
 - a fixed **Stuck?** interaction with short, bounded exchanges;
 - low-attention indicators for proactive observations;
 - basic version history and provenance for user and AI text;

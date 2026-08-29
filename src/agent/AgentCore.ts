@@ -52,7 +52,7 @@ export class AgentCore {
         };
       }
       for (const call of next.calls) {
-        const result = this.tools.run(call, profile.tools, context);
+        const result = this.tools.run(call, profile.tools, profile.permissions, context);
         toolResults.push(result);
         usedTools.push(call.name);
       }

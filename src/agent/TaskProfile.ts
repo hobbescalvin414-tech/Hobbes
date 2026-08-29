@@ -13,8 +13,8 @@ export type TaskProfile<Output> = {
   tools: string[];
   limits: TaskLimits;
   permissions: {
-    readDocument: true;
-    writeDocument: false;
+    readDocument: boolean;
+    writeDocument: boolean;
   };
   save: "confirmed-intent-only";
   parseOutput(value: JsonValue): Output;

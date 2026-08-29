@@ -21,12 +21,12 @@ type Services = {
 };
 
 function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
-  if (event.sender.id !== window.webContents.id) {
+  if (event.sender.id !== window.webContents.id || event.senderFrame !== event.sender.mainFrame) {
     throw new Error("IPC sender is not allowed");
   }
 }
 
-export function registerIpc(window: BrowserWindow, services: Services): void {
+export function registerIpc(window: BrowserWindow, services: Services, closeWindow: () => void): void {
   ipcMain.handle(channels.openProject, (event) => {
     assertSender(event, window);
     return services.project.open();
@@ -34,7 +34,11 @@ export function registerIpc(window: BrowserWindow, services: Services): void {
   ipcMain.handle(channels.saveDocument, (event, value: unknown) => {
     assertSender(event, window);
     const input = saveDocumentSchema.parse(value);
-    return services.document.save(input.id, input.content);
+    return services.document.save(input.id, input.content, input.expectedRevision);
+  });
+  ipcMain.handle(channels.closeReady, (event) => {
+    assertSender(event, window);
+    closeWindow();
   });
   ipcMain.handle(channels.addTag, (event, value: unknown) => {
     assertSender(event, window);

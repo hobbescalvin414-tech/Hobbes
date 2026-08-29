@@ -5,6 +5,12 @@ import type { HobbesApi } from "../shared/ipc";
 const api: HobbesApi = {
   openProject: () => ipcRenderer.invoke(channels.openProject),
   saveDocument: (input) => ipcRenderer.invoke(channels.saveDocument, input),
+  onCloseRequested: (callback) => {
+    const listener = (): void => callback();
+    ipcRenderer.on(channels.closeRequested, listener);
+    return () => ipcRenderer.removeListener(channels.closeRequested, listener);
+  },
+  closeReady: () => ipcRenderer.invoke(channels.closeReady),
   addTag: (input) => ipcRenderer.invoke(channels.addTag, input),
   deleteTag: (input) => ipcRenderer.invoke(channels.deleteTag, input),
   startStuck: (input) => ipcRenderer.invoke(channels.startStuck, input),

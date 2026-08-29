@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AuthorIntent } from "../../../domain/annotation";
 import type { StuckDraft, StuckQuestion } from "../../../shared/stuck";
 import type { Selection } from "../editor/Editor";
@@ -16,12 +16,19 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const session = useRef<string | null>(null);
 
   useEffect(() => {
     setQuestion(null);
     setDraft(null);
     setAnswer("");
     setError(null);
+    return () => {
+      if (session.current) {
+        void window.hobbes.discardStuck({ sessionId: session.current });
+        session.current = null;
+      }
+    };
   }, [documentId]);
 
   const start = async (): Promise<void> => {
@@ -29,7 +36,9 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
     setBusy(true);
     setError(null);
     try {
-      setQuestion(await onStart(selection));
+      const started = await onStart(selection);
+      session.current = started.sessionId;
+      setQuestion(started);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "无法启动 Stuck? 任务");
     } finally {
@@ -69,6 +78,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
     if (sessionId) {
       void window.hobbes.discardStuck({ sessionId });
     }
+    session.current = null;
     setQuestion(null);
     setDraft(null);
     setAnswer("");

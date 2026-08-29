@@ -7,6 +7,7 @@ import { DocumentService } from "../app/documentService";
 import { ProjectService } from "../app/projectService";
 import { StuckService } from "../app/stuckService";
 import { TagService } from "../app/tagService";
+import { channels } from "../shared/channels";
 import { SqliteStore } from "../storage/SqliteStore";
 import { clearIpc, registerIpc } from "./ipc";
 import { createWindow } from "./window";
@@ -26,7 +27,16 @@ app.whenReady().then(() => {
   const openWindow = (): void => {
     clearIpc();
     const window = createWindow();
-    registerIpc(window, services);
+    let closeAllowed = false;
+    window.on("close", (event) => {
+      if (closeAllowed || window.webContents.isDestroyed()) return;
+      event.preventDefault();
+      window.webContents.send(channels.closeRequested);
+    });
+    registerIpc(window, services, () => {
+      closeAllowed = true;
+      window.close();
+    });
   };
   openWindow();
 
@@ -37,7 +47,7 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("before-quit", () => {
+app.on("will-quit", () => {
   clearIpc();
   closeStore?.();
   closeStore = null;
