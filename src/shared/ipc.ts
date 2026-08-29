@@ -1,8 +1,9 @@
 import { z } from "zod";
-import type { AuthorIntent, AuthorTag } from "../domain/annotation";
+import type { AuthorTag } from "../domain/annotation";
+import type { ProjectMemorySnapshot } from "../domain/memory";
 import type { Document, DocumentContent } from "../domain/document";
 import type { ProjectData } from "../domain/project";
-import type { StuckDraft, StuckQuestion } from "./stuck";
+import type { StuckDraft, StuckQuestion, StuckSaveResult } from "./stuck";
 import type { JsonValue } from "./json";
 export { channels } from "./channels";
 
@@ -67,6 +68,28 @@ export const saveStuckSchema = sessionSchema.extend({
   draftId: z.string().min(1)
 });
 
+const memoryMutationSchema = z.object({
+  projectId: z.string().min(1),
+  id: z.string().min(1),
+  expectedGeneration: z.number().int().nonnegative()
+});
+
+export const correctMemorySchema = memoryMutationSchema.extend({
+  statement: z.string().trim().min(1).max(500)
+});
+
+export const forgetMemorySchema = memoryMutationSchema;
+
+export const clearMemorySchema = z.object({
+  projectId: z.string().min(1),
+  expectedGeneration: z.number().int().nonnegative()
+});
+
+export const undoMemorySchema = z.object({
+  projectId: z.string().min(1),
+  id: z.string().min(1)
+});
+
 export interface HobbesApi {
   openProject(): Promise<ProjectData>;
   saveDocument(input: z.input<typeof saveDocumentSchema>): Promise<Document>;
@@ -77,6 +100,10 @@ export interface HobbesApi {
   startStuck(input: z.input<typeof startStuckSchema>): Promise<StuckQuestion>;
   replyStuck(input: z.input<typeof replyStuckSchema>): Promise<StuckDraft>;
   cancelStuck(input: z.input<typeof cancelStuckSchema>): Promise<void>;
-  saveStuck(input: z.input<typeof saveStuckSchema>): Promise<AuthorIntent>;
+  saveStuck(input: z.input<typeof saveStuckSchema>): Promise<StuckSaveResult>;
   discardStuck(input: z.input<typeof sessionSchema>): Promise<void>;
+  correctMemory(input: z.input<typeof correctMemorySchema>): Promise<ProjectMemorySnapshot>;
+  forgetMemory(input: z.input<typeof forgetMemorySchema>): Promise<ProjectMemorySnapshot>;
+  clearMemory(input: z.input<typeof clearMemorySchema>): Promise<ProjectMemorySnapshot>;
+  undoMemory(input: z.input<typeof undoMemorySchema>): Promise<ProjectMemorySnapshot>;
 }

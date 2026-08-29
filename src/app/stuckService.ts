@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { AgentCore, AgentSummary } from "../agent/AgentCore";
 import { abortError } from "../agent/AgentError";
 import { stuckProfile } from "../agent/stuckProfile";
-import type { AuthorIntent, IntentDraft, TextAnchor } from "../domain/annotation";
+import type { IntentDraft, TextAnchor } from "../domain/annotation";
 import { getDocumentText } from "../domain/document";
 import type { Store } from "../storage/Store";
 import type { StuckDraft, StuckQuestion } from "../shared/stuck";
+import type { StuckSaveResult } from "../shared/stuck";
+import type { ProjectMemoryCandidate } from "../domain/memory";
+import { buildMemoryDigest } from "./projectMemory";
 
 type StuckSession = {
   projectId: string;
@@ -13,8 +16,9 @@ type StuckSession = {
   difficulty: string;
   recognition: string;
   question: string;
+  memoryGeneration: number;
   state: "question-ready" | "replying" | "draft-ready";
-  draft: { id: string; value: IntentDraft } | null;
+  draft: { id: string; value: IntentDraft; memoryCandidate: ProjectMemoryCandidate | null } | null;
 };
 
 export class StuckService {
@@ -48,9 +52,10 @@ export class StuckService {
       if (!getDocumentText(document.content).includes(anchor.quote)) {
         throw new Error("Selection does not match the saved document");
       }
+      const memory = this.store.getProjectMemory(document.projectId);
       const result = await this.agent.run(
         stuckProfile,
-        { stage: "start", authorDifficulty: input.difficulty.trim() },
+        { stage: "start", authorDifficulty: input.difficulty.trim(), projectMemory: buildMemoryDigest(memory) },
         { store: this.store, document, anchor },
         { signal, inputRevision: document.revision }
       );
@@ -68,6 +73,7 @@ export class StuckService {
         difficulty: input.difficulty.trim(),
         recognition: result.output.recognition,
         question: result.output.question,
+        memoryGeneration: memory.generation,
         state: "question-ready",
         draft: null
       });
@@ -106,7 +112,8 @@ export class StuckService {
           authorDifficulty: session.difficulty,
           recognition: session.recognition,
           question: session.question,
-          authorReply: reply.trim()
+          authorReply: reply.trim(),
+          projectMemory: buildMemoryDigest(this.store.getProjectMemory(session.projectId))
         },
         { store: this.store, document, anchor: session.anchor },
         { signal, inputRevision: document.revision }
@@ -124,13 +131,15 @@ export class StuckService {
       }
       const draftId = randomUUID();
       const draft: IntentDraft = { text: result.output.intent, anchor: session.anchor };
-      session.draft = { id: draftId, value: draft };
+      const memoryCandidate = this.memoryCandidate(result.output.memoryCandidate, reply, sessionId, session);
+      session.draft = { id: draftId, value: draft, memoryCandidate };
       session.state = "draft-ready";
       return {
         sessionId,
         draftId,
         recognition: session.recognition,
         draft,
+        memoryCandidate,
         steps: result.steps,
         tools: result.tools,
         provenance: this.provenance(result.summary),
@@ -144,7 +153,7 @@ export class StuckService {
     }
   }
 
-  save(sessionId: string, draftId: string): AuthorIntent {
+  save(sessionId: string, draftId: string): StuckSaveResult {
     const session = this.getSession(sessionId);
     if (session.state !== "draft-ready" || !session.draft) {
       throw new Error("No intent draft to save");
@@ -154,9 +163,9 @@ export class StuckService {
     if (!document || document.revision !== session.anchor.revision) {
       throw new Error("Document changed while Stuck? was open");
     }
-    const intent = this.store.saveIntent(session.projectId, session.draft.value);
+    const result = this.store.saveIntentWithMemory(session.projectId, session.draft.value, session.draft.memoryCandidate);
     this.sessions.delete(sessionId);
-    return intent;
+    return result;
   }
 
   discard(sessionId: string): void {
@@ -186,6 +195,28 @@ export class StuckService {
       schemaVersion: summary.schemaVersion,
       finishReason: summary.finishReason,
       inputRevision: summary.inputRevision
+    };
+  }
+
+  private memoryCandidate(
+    candidate: { topicKey: string; kind: "intent" | "constraint" | "open-question"; statement: string; certainty: "confirmed" | "likely" | "tentative"; authorQuote: string } | null,
+    authorReply: string,
+    sessionId: string,
+    session: StuckSession
+  ): ProjectMemoryCandidate | null {
+    if (!candidate) return null;
+    const quote = candidate.authorQuote.trim();
+    if (!quote || !authorReply.includes(quote)) return null;
+    return {
+      topicKey: candidate.topicKey.trim(),
+      kind: candidate.kind,
+      statement: candidate.statement.trim(),
+      certainty: "confirmed",
+      authorQuote: quote,
+      sourceSessionId: sessionId,
+      sourceDocumentId: session.anchor.documentId,
+      sourceRevision: session.anchor.revision,
+      expectedGeneration: session.memoryGeneration
     };
   }
 }

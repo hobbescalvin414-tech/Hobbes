@@ -3,16 +3,21 @@ import type { DocumentService } from "../app/documentService";
 import type { ProjectService } from "../app/projectService";
 import type { StuckService } from "../app/stuckService";
 import type { TagService } from "../app/tagService";
+import type { ProjectMemoryService } from "../app/projectMemory";
 import { channels } from "../shared/channels";
 import {
   addTagSchema,
   cancelStuckSchema,
+  clearMemorySchema,
+  correctMemorySchema,
   deleteTagSchema,
+  forgetMemorySchema,
   replyStuckSchema,
   saveDocumentSchema,
   saveStuckSchema,
   sessionSchema,
-  startStuckSchema
+  startStuckSchema,
+  undoMemorySchema
 } from "../shared/ipc";
 
 type Services = {
@@ -20,6 +25,7 @@ type Services = {
   document: DocumentService;
   stuck: StuckService;
   tag: TagService;
+  memory: ProjectMemoryService;
 };
 
 function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
@@ -86,6 +92,26 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.discardStuck, (event, value: unknown) => {
     assertSender(event, window);
     services.stuck.discard(sessionSchema.parse(value).sessionId);
+  });
+  ipcMain.handle(channels.correctMemory, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = correctMemorySchema.parse(value);
+    return services.memory.correct(input.projectId, input.id, input.statement, input.expectedGeneration);
+  });
+  ipcMain.handle(channels.forgetMemory, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = forgetMemorySchema.parse(value);
+    return services.memory.forget(input.projectId, input.id, input.expectedGeneration);
+  });
+  ipcMain.handle(channels.clearMemory, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = clearMemorySchema.parse(value);
+    return services.memory.clear(input.projectId, input.expectedGeneration);
+  });
+  ipcMain.handle(channels.undoMemory, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = undoMemorySchema.parse(value);
+    return services.memory.undo(input.projectId, input.id);
   });
   window.once("closed", () => {
     for (const active of activeStuck.values()) active.controller.abort();

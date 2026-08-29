@@ -46,5 +46,6 @@ export type ModelStep =
   | (ModelStepBase & { type: "done"; output: JsonValue });
 
 export interface ModelGateway {
+  readonly identity?: { provider: string; model: string };
   next(request: ModelRequest): Promise<ModelStep>;
 }

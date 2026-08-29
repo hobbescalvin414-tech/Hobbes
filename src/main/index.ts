@@ -6,6 +6,7 @@ import { DocumentService } from "../app/documentService";
 import { ProjectService } from "../app/projectService";
 import { StuckService } from "../app/stuckService";
 import { TagService } from "../app/tagService";
+import { ProjectMemoryService } from "../app/projectMemory";
 import { channels } from "../shared/channels";
 import { SqliteStore } from "../storage/SqliteStore";
 import { clearIpc, registerIpc } from "./ipc";
@@ -18,12 +19,13 @@ app.whenReady().then(async () => {
   const store = new SqliteStore(join(app.getPath("userData"), "hobbes.sqlite"));
   closeStore = () => store.close();
   const model = await createConfiguredModel(new FileModelConfigSource(join(app.getPath("userData"), "config.json")));
-  const agent = new AgentCore(model, createTools());
+  const agent = new AgentCore(model, createTools(), store);
   const services = {
     project: new ProjectService(store),
     document: new DocumentService(store),
     stuck: new StuckService(store, agent),
-    tag: new TagService(store)
+    tag: new TagService(store),
+    memory: new ProjectMemoryService(store)
   };
   const openWindow = (): void => {
     clearIpc();

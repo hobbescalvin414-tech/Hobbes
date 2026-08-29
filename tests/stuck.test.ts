@@ -28,7 +28,7 @@ describe("StuckService", () => {
 
     const intent = service.save(question.sessionId, draft.draftId);
 
-    expect(intent.kind).toBe("author-intent");
+    expect(intent.intent.kind).toBe("author-intent");
     expect(store.listAnnotations(document.id)).toHaveLength(1);
     expect(store.getDocument(document.id)?.content).toEqual(originalContent);
   });
@@ -113,7 +113,7 @@ describe("StuckService", () => {
     const draft = await first;
     expect(() => service.save(draft.sessionId, "another-draft")).toThrow("does not match");
     expect(store.listAnnotations(document.id)).toEqual([]);
-    expect(service.save(draft.sessionId, draft.draftId).kind).toBe("author-intent");
+    expect(service.save(draft.sessionId, draft.draftId).intent.kind).toBe("author-intent");
   });
 
   it("does not leave a draft when a session is discarded during a reply", async () => {
@@ -218,5 +218,62 @@ describe("StuckService", () => {
 
     await rejected;
     expect(() => service.save(question.sessionId, "missing")).toThrow("not found");
+  });
+
+  it("persists memory only when the candidate cites the author's current reply", async () => {
+    const run = async (authorQuote: string) => {
+      const store = new MemoryStore();
+      const document = store.openProject().documents[0];
+      const mock = new MockModel();
+      const model: ModelGateway = {
+        async next(request): Promise<ModelStep> {
+          const user = request.messages.find((message) => message.role === "user");
+          const input = user?.role === "user" ? JSON.parse(user.content) as { stage?: string } : {};
+          if (input.stage !== "reply" || !request.messages.some((message) => message.role === "tool")) {
+            return mock.next(request);
+          }
+          const output = {
+            recognition: "这段已经建立了回忆的明亮质感。",
+            question: null,
+            intent: "将死亡信息留到最后一节揭示。",
+            done: true,
+            memoryCandidate: {
+              topicKey: "ending-reveal",
+              kind: "constraint",
+              statement: "直到最后一节才揭示璇的结局。",
+              certainty: "likely",
+              authorQuote
+            }
+          };
+          return {
+            type: "done",
+            output,
+            message: { role: "assistant", content: JSON.stringify(output), toolCalls: [] },
+            usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15, providerRequests: 1 },
+            provenance: { provider: "test", model: "test" },
+            finishReason: "stop"
+          };
+        }
+      };
+      const service = new StuckService(store, new AgentCore(model, createTools()));
+      const question = await service.start({
+        documentId: document.id,
+        from: 1,
+        to: 6,
+        quote: "从这里开始",
+        difficulty: "我想控制信息披露"
+      });
+      const draft = await service.reply(question.sessionId, "我想直到最后一节才揭示璇的结局");
+      return { store, document, saved: service.save(question.sessionId, draft.draftId), draft };
+    };
+
+    const explicit = await run("最后一节才揭示璇的结局");
+    expect(explicit.draft.memoryCandidate).toMatchObject({ certainty: "confirmed", sourceRevision: explicit.document.revision });
+    expect(explicit.saved.memory.items).toHaveLength(1);
+    expect(explicit.saved.memoryUpdate?.item.source).toBe("stuck-author");
+
+    const inferred = await run("作者没有说过的隐藏意图");
+    expect(inferred.draft.memoryCandidate).toBeNull();
+    expect(inferred.saved.memory.items).toEqual([]);
   });
 });

@@ -1,4 +1,6 @@
 import type { IntentDraft } from "../domain/annotation";
+import type { ProjectMemoryCandidate, ProjectMemorySnapshot, ProjectMemoryUpdate } from "../domain/memory";
+import type { AuthorIntent } from "../domain/annotation";
 
 export type StuckTrace = {
   steps: number;
@@ -33,4 +35,11 @@ export type StuckDraft = StuckTrace & {
   draftId: string;
   recognition: string;
   draft: IntentDraft;
+  memoryCandidate: ProjectMemoryCandidate | null;
+};
+
+export type StuckSaveResult = {
+  intent: AuthorIntent;
+  memoryUpdate?: ProjectMemoryUpdate;
+  memory: ProjectMemorySnapshot;
 };

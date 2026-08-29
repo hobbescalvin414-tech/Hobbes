@@ -1,6 +1,6 @@
 # ADR-0003: Minimal evolving project memory in V0
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-08-29
 - Scope: the smallest cross-session project memory required by the real-model Stuck? milestone
 
@@ -177,4 +177,3 @@ Deferred:
 - Should a directly edited item remain AI-owned memory or optionally create an author annotation? The default is memory only.
 - Which memory kinds prove useful in real writing, and which should be removed rather than expanded?
 - How many active items and digest tokens are sufficient for the first complete short story?
-

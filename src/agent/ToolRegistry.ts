@@ -17,7 +17,7 @@ export type ToolResult = {
 };
 
 export type ToolContext = {
-  store: Pick<Store, "listAnnotations">;
+  store: Pick<Store, "listAnnotations" | "getProjectMemory">;
   document: Document;
   anchor: TextAnchor;
 };

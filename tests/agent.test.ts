@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AgentCore } from "../src/agent/AgentCore";
+import { AgentError } from "../src/agent/AgentError";
 import type { ModelGateway } from "../src/agent/ModelGateway";
 import { MockModel } from "../src/agent/mockModel";
 import { stuckProfile } from "../src/agent/stuckProfile";
@@ -11,7 +12,7 @@ describe("AgentCore", () => {
   it("uses only the Stuck task read tools before returning a question", async () => {
     const store = new MemoryStore();
     const document = store.openProject().documents[0];
-    const agent = new AgentCore(new MockModel(), createTools());
+    const agent = new AgentCore(new MockModel(), createTools(), store);
     const result = await agent.run(
       stuckProfile,
       { stage: "start" },
@@ -25,7 +26,8 @@ describe("AgentCore", () => {
           to: 5,
           quote: "从这里开始"
         }
-      }
+      },
+      { inputRevision: document.revision }
     );
 
     expect(result.steps).toBe(2);
@@ -40,12 +42,27 @@ describe("AgentCore", () => {
     ]);
     expect(result.summary).toMatchObject({
       taskId: "stuck",
-      taskVersion: 1,
+      taskVersion: 2,
       provider: "mock",
       model: "deterministic",
       finishReason: "stop",
       usage: { providerRequests: 2, loopCalls: 2 }
     });
+    expect(store.listInvocations()).toEqual([
+      expect.objectContaining({
+        taskId: "stuck",
+        promptVersion: "stuck-v3",
+        schemaVersion: "stuck-output-v2",
+        provider: "mock",
+        model: "deterministic",
+        loopCalls: 2,
+        providerRequests: 2,
+        toolNames: ["readSelection", "readNearbyText", "readAuthorNotes"],
+        status: "succeeded",
+        inputRevision: document.revision
+      })
+    ]);
+    expect(JSON.stringify(store.listInvocations())).not.toContain("从这里开始");
   });
 
   it("enforces tool capabilities in addition to the allowlist", async () => {
@@ -121,7 +138,7 @@ describe("AgentCore", () => {
     const store = new MemoryStore();
     const document = store.openProject().documents[0];
     const controller = new AbortController();
-    const run = new AgentCore(model, createTools()).run(
+    const run = new AgentCore(model, createTools(), store).run(
       stuckProfile,
       { stage: "start" },
       {
@@ -135,6 +152,9 @@ describe("AgentCore", () => {
     controller.abort();
 
     await expect(run).rejects.toMatchObject({ kind: "cancelled" });
+    expect(store.listInvocations()).toEqual([
+      expect.objectContaining({ status: "cancelled", errorKind: "cancelled" })
+    ]);
   });
 
   it("aborts the provider when the invocation deadline expires", async () => {
@@ -145,7 +165,7 @@ describe("AgentCore", () => {
     };
     const store = new MemoryStore();
     const document = store.openProject().documents[0];
-    const run = new AgentCore(model, createTools()).run(
+    const run = new AgentCore(model, createTools(), store).run(
       { ...stuckProfile, limits: { ...stuckProfile.limits, maxTimeMs: 5 } },
       { stage: "start" },
       {
@@ -156,5 +176,41 @@ describe("AgentCore", () => {
     );
 
     await expect(run).rejects.toMatchObject({ kind: "deadline" });
+    expect(store.listInvocations()).toEqual([
+      expect.objectContaining({ status: "deadline", errorKind: "deadline" })
+    ]);
+  });
+
+  it("records provider attempts for failed invocations without storing prompt content", async () => {
+    const model: ModelGateway = {
+      identity: { provider: "deepseek", model: "deepseek-chat" },
+      next: async () => {
+        throw new AgentError("rate-limit", "limited", true).withProviderUsage(2, 11, 0, 11);
+      }
+    };
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+
+    await expect(new AgentCore(model, createTools(), store).run(
+      stuckProfile,
+      { stage: "start", secret: "must-not-be-recorded" },
+      {
+        store,
+        document,
+        anchor: { documentId: document.id, revision: 1, from: 1, to: 6, quote: "从这里开始" }
+      }
+    )).rejects.toMatchObject({ kind: "rate-limit" });
+
+    expect(store.listInvocations()).toEqual([
+      expect.objectContaining({
+        provider: "deepseek",
+        model: "deepseek-chat",
+        providerRequests: 2,
+        inputTokens: 11,
+        status: "failed",
+        errorKind: "rate-limit"
+      })
+    ]);
+    expect(JSON.stringify(store.listInvocations())).not.toContain("must-not-be-recorded");
   });
 });

@@ -23,6 +23,8 @@ function base() {
 }
 
 export class MockModel implements ModelGateway {
+  readonly identity = { provider: "mock", model: "deterministic" };
+
   async next(request: ModelRequest): Promise<ModelStep> {
     if (request.task.id !== "stuck") {
       throw new Error(`Unknown task: ${request.task.id}`);
@@ -60,11 +62,12 @@ export class MockModel implements ModelGateway {
           recognition: priorRecognition,
           question: null,
           intent: `这里的写作意图是：${reply}`,
-          done: true
+          done: true,
+          memoryCandidate: null
         },
         message: {
           role: "assistant",
-          content: JSON.stringify({ recognition: priorRecognition, question: null, intent: `这里的写作意图是：${reply}`, done: true }),
+          content: JSON.stringify({ recognition: priorRecognition, question: null, intent: `这里的写作意图是：${reply}`, done: true, memoryCandidate: null }),
           toolCalls: []
         }
       };
@@ -76,12 +79,13 @@ export class MockModel implements ModelGateway {
       output: {
         recognition,
         question: "你现在最需要确定的是人物接下来想做什么，还是这一段该如何过渡？",
-        intent: null,
-        done: false
+      intent: null,
+      done: false,
+      memoryCandidate: null
       },
       message: {
         role: "assistant",
-        content: JSON.stringify({ recognition, question: "你现在最需要确定的是人物接下来想做什么，还是这一段该如何过渡？", intent: null, done: false }),
+        content: JSON.stringify({ recognition, question: "你现在最需要确定的是人物接下来想做什么，还是这一段该如何过渡？", intent: null, done: false, memoryCandidate: null }),
         toolCalls: []
       }
     };

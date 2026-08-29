@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import type { AuthorIntent } from "../../../domain/annotation";
+import type { ProjectMemorySnapshot, ProjectMemoryUpdate } from "../../../domain/memory";
 import type { StuckDraft, StuckQuestion } from "../../../shared/stuck";
+import type { StuckSaveResult } from "../../../shared/stuck";
 import type { Selection } from "../editor/Editor";
 
 type Props = {
   documentId: string;
   selection: Selection | null;
   onStart(selection: Selection, difficulty: string, requestId: string, sessionId: string): Promise<StuckQuestion>;
-  onSaved(intent: AuthorIntent): void;
+  onSaved(result: StuckSaveResult): void;
+  onMemoryChanged(memory: ProjectMemorySnapshot): void;
 };
 
 export function resolveStuckSessionId(
@@ -18,13 +20,14 @@ export function resolveStuckSessionId(
   return draft?.sessionId ?? question?.sessionId ?? pending;
 }
 
-export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): React.JSX.Element {
+export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryChanged }: Props): React.JSX.Element {
   const [question, setQuestion] = useState<StuckQuestion | null>(null);
   const [draft, setDraft] = useState<StuckDraft | null>(null);
   const [difficulty, setDifficulty] = useState("");
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [memoryUpdate, setMemoryUpdate] = useState<ProjectMemoryUpdate | null>(null);
   const session = useRef<string | null>(null);
   const activeRequest = useRef<string | null>(null);
 
@@ -97,8 +100,9 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
     if (!draft) return;
     setBusy(true);
     try {
-      const intent = await window.hobbes.saveStuck({ sessionId: draft.sessionId, draftId: draft.draftId });
-      onSaved(intent);
+      const result = await window.hobbes.saveStuck({ sessionId: draft.sessionId, draftId: draft.draftId });
+      onSaved(result);
+      setMemoryUpdate(result.memoryUpdate ?? null);
       close();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "无法保存作者意图");
@@ -128,6 +132,18 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
   if (!question) {
     return (
       <section className="stuck-panel quiet-panel">
+        {memoryUpdate && (
+          <p className="memory-notice">
+            Hobbes 更新了项目理解。
+            <button className="text-button" onClick={() => void window.hobbes.undoMemory({
+              projectId: memoryUpdate.item.projectId,
+              id: memoryUpdate.item.id
+            }).then((memory) => {
+              onMemoryChanged(memory);
+              setMemoryUpdate(null);
+            }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "无法撤销项目理解"))}>撤销</button>
+          </p>
+        )}
         <p>选择一段正文，告诉 Hobbes 你卡在哪里。</p>
         <textarea
           value={difficulty}
@@ -137,7 +153,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
           disabled={busy}
         />
         <p className="privacy-note">
-          继续后，所选正文、附近上下文、这段描述，以及模型按需读取的本章正文和作者批注可能发送给已配置的模型服务。
+          继续后，所选正文、附近上下文、这段描述、项目理解摘要，以及模型按需读取的本章正文、作者批注和更多项目理解可能发送给已配置的模型服务。
         </p>
         <div className="actions">
           {busy && <button className="secondary" onClick={close}>取消</button>}

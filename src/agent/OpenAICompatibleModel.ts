@@ -17,12 +17,14 @@ class EmptyModelContentError extends Error {}
 
 export class OpenAICompatibleModel implements ModelGateway {
   private readonly maxRetries: number;
+  readonly identity: { provider: string; model: string };
 
   constructor(
     private readonly config: OpenAICompatibleConfig,
     private readonly request: Fetch = fetch
   ) {
     this.maxRetries = Math.max(0, Math.min(config.maxRetries ?? 2, 2));
+    this.identity = { provider: config.provider, model: config.model };
   }
 
   async next(request: ModelRequest): Promise<ModelStep> {
@@ -48,8 +50,8 @@ export class OpenAICompatibleModel implements ModelGateway {
     const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
     for (;;) {
-      if (request.signal.aborted) throw abortError(request.signal);
-      if (Date.now() >= request.deadline) throw new AgentError("deadline", "Task deadline exceeded");
+      if (request.signal.aborted) throw this.withUsage(abortError(request.signal), providerRequests, usage);
+      if (Date.now() >= request.deadline) throw this.withUsage(new AgentError("deadline", "Task deadline exceeded"), providerRequests, usage);
       try {
         providerRequests += 1;
         const response = await this.request(this.endpoint(), {
@@ -100,17 +102,21 @@ export class OpenAICompatibleModel implements ModelGateway {
           throw cause;
         }
       } catch (cause) {
-        if (request.signal.aborted) throw abortError(request.signal);
-        if (cause instanceof AgentError) throw cause;
+        if (request.signal.aborted) throw this.withUsage(abortError(request.signal), providerRequests, usage);
+        if (cause instanceof AgentError) throw this.withUsage(cause, providerRequests, usage);
         if (cause instanceof EmptyModelContentError) {
-          throw new AgentError("provider", "Model provider returned empty content after one recovery attempt");
+          throw this.withUsage(
+            new AgentError("provider", "Model provider returned empty content after one recovery attempt"),
+            providerRequests,
+            usage
+          );
         }
         if (transientRetries < this.maxRetries) {
           await this.waitBeforeRetry(transientRetries, null, request);
           transientRetries += 1;
           continue;
         }
-        throw new AgentError("network", "Could not reach the model provider", true, { cause });
+        throw this.withUsage(new AgentError("network", "Could not reach the model provider", true, { cause }), providerRequests, usage);
       }
     }
   }
@@ -246,6 +252,14 @@ export class OpenAICompatibleModel implements ModelGateway {
     if (/^\d+(\.\d+)?$/.test(value.trim())) return Math.max(0, Number(value) * 1_000);
     const date = Date.parse(value);
     return Number.isNaN(date) ? null : Math.max(0, date - Date.now());
+  }
+
+  private withUsage(
+    error: AgentError,
+    providerRequests: number,
+    usage: { inputTokens: number; outputTokens: number; totalTokens: number }
+  ): AgentError {
+    return error.withProviderUsage(providerRequests, usage.inputTokens, usage.outputTokens, usage.totalTokens);
   }
 }
 

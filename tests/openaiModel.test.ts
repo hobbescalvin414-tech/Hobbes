@@ -97,7 +97,8 @@ describe("OpenAICompatibleModel", () => {
     const deniedResult = denied.next(modelRequest());
     await expect(deniedResult).rejects.toMatchObject({
       kind: "authentication",
-      retryable: false
+      retryable: false,
+      providerRequests: 1
     });
     await expect(deniedResult).rejects.not.toThrow("never-print-this");
   });
@@ -245,7 +246,7 @@ describe("OpenAICompatibleModel", () => {
     const input = modelRequest();
     input.deadline = Date.now() + 100;
 
-    await expect(model.next(input)).rejects.toMatchObject({ kind: "deadline" });
+    await expect(model.next(input)).rejects.toMatchObject({ kind: "deadline", providerRequests: 1 });
     expect(request).toHaveBeenCalledTimes(1);
   });
 });

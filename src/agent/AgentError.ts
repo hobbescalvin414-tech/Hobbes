@@ -10,6 +10,11 @@ export type AgentErrorKind =
   | "provider";
 
 export class AgentError extends Error {
+  providerRequests = 0;
+  inputTokens = 0;
+  outputTokens = 0;
+  totalTokens = 0;
+
   constructor(
     readonly kind: AgentErrorKind,
     message: string,
@@ -18,6 +23,14 @@ export class AgentError extends Error {
   ) {
     super(message, options);
     this.name = "AgentError";
+  }
+
+  withProviderUsage(providerRequests: number, inputTokens: number, outputTokens: number, totalTokens: number): this {
+    this.providerRequests = providerRequests;
+    this.inputTokens = inputTokens;
+    this.outputTokens = outputTokens;
+    this.totalTokens = totalTokens;
+    return this;
   }
 }
 

@@ -5,6 +5,7 @@ import type { ModelGateway, ModelMessage, ModelProvenance, ModelUsage } from "./
 import type { TaskProfile } from "./TaskProfile";
 import type { ToolContext, ToolRegistry } from "./ToolRegistry";
 import type { JsonValue } from "../shared/json";
+import type { InvocationRecord, InvocationSink, InvocationStatus } from "../domain/invocation";
 
 export type AgentStep = {
   number: number;
@@ -45,7 +46,8 @@ export type AgentRunOptions = {
 export class AgentCore {
   constructor(
     private readonly model: ModelGateway,
-    private readonly tools: ToolRegistry
+    private readonly tools: ToolRegistry,
+    private readonly invocationSink?: InvocationSink
   ) {}
 
   async run<Output>(
@@ -117,7 +119,7 @@ export class AgentCore {
             throw new AgentError("validation", "Model output did not match the task schema", false, { cause });
           }
           const provenance = provenances.at(-1) ?? { provider: "unknown", model: "unknown" };
-          return {
+          const result = {
             output,
             steps: step,
             tools: usedTools,
@@ -139,6 +141,26 @@ export class AgentCore {
               usage
             }
           };
+          this.recordInvocation({
+            id: invocationId,
+            taskId: profile.id,
+            taskVersion: profile.version,
+            promptVersion: profile.promptVersion,
+            schemaVersion: profile.schemaVersion,
+            provider: result.summary.provider,
+            model: result.summary.model,
+            loopCalls: usage.loopCalls,
+            providerRequests: usage.providerRequests,
+            toolNames: [...usedTools],
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            totalTokens: usage.totalTokens,
+            inputRevision: options.inputRevision,
+            status: "succeeded",
+            startedAt: result.summary.startedAt,
+            finishedAt: result.summary.finishedAt
+          });
+          return result;
         }
 
         if (usedTools.length + next.calls.length > profile.limits.maxToolCalls) {
@@ -156,12 +178,39 @@ export class AgentCore {
       }
       throw new AgentError("budget", "Task reached its step limit");
     } catch (cause) {
-      if (controller.signal.aborted) throw abortError(controller.signal);
-      if (cause instanceof AgentError) throw cause;
-      if (cause instanceof z.ZodError) {
-        throw new AgentError("validation", "Model output did not match the task schema", false, { cause });
-      }
-      throw new AgentError("provider", "Agent invocation failed", false, { cause });
+      const error = controller.signal.aborted
+        ? abortError(controller.signal)
+        : cause instanceof AgentError
+          ? cause
+          : cause instanceof z.ZodError
+            ? new AgentError("validation", "Model output did not match the task schema", false, { cause })
+            : new AgentError("provider", "Agent invocation failed", false, { cause });
+      usage.providerRequests += error.providerRequests;
+      usage.inputTokens += error.inputTokens;
+      usage.outputTokens += error.outputTokens;
+      usage.totalTokens += error.totalTokens;
+      const provenance = provenances.at(-1) ?? this.model.identity ?? { provider: "unknown", model: "unknown" };
+      this.recordInvocation({
+        id: invocationId,
+        taskId: profile.id,
+        taskVersion: profile.version,
+        promptVersion: profile.promptVersion,
+        schemaVersion: profile.schemaVersion,
+        provider: provenance.provider,
+        model: provenance.model,
+        loopCalls: usage.loopCalls,
+        providerRequests: usage.providerRequests,
+        toolNames: [...usedTools],
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        totalTokens: usage.totalTokens,
+        inputRevision: options.inputRevision,
+        status: this.invocationStatus(error),
+        errorKind: error.kind,
+        startedAt: new Date(startedAtMs).toISOString(),
+        finishedAt: new Date().toISOString()
+      });
+      throw error;
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", cancel);
@@ -176,5 +225,19 @@ export class AgentCore {
 
   private countTokens(value: JsonValue): number {
     return Math.ceil(JSON.stringify(value).length / 4);
+  }
+
+  private invocationStatus(error: AgentError): InvocationStatus {
+    if (error.kind === "cancelled") return "cancelled";
+    if (error.kind === "deadline") return "deadline";
+    return "failed";
+  }
+
+  private recordInvocation(record: InvocationRecord): void {
+    try {
+      this.invocationSink?.recordInvocation(record);
+    } catch {
+      // Audit persistence must never block writing or change task authority.
+    }
   }
 }

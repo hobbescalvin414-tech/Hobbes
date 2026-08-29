@@ -2,12 +2,17 @@ import { randomUUID } from "node:crypto";
 import type { Annotation, AuthorIntent, AuthorTag, IntentDraft, TagDraft } from "../domain/annotation";
 import { emptyDocumentContent, type Document, type DocumentContent } from "../domain/document";
 import type { Project, ProjectData } from "../domain/project";
+import type { InvocationRecord } from "../domain/invocation";
+import type { ProjectMemoryCandidate, ProjectMemoryItem, ProjectMemorySnapshot, ProjectMemoryUpdate } from "../domain/memory";
 import type { Store } from "./Store";
 
 export class MemoryStore implements Store {
   private readonly project: Project;
   private readonly documents: Document[];
   private readonly annotations: Annotation[] = [];
+  private readonly memory: ProjectMemoryItem[] = [];
+  private readonly invocations: InvocationRecord[] = [];
+  private memoryGeneration = 0;
 
   constructor() {
     const now = new Date().toISOString();
@@ -30,7 +35,8 @@ export class MemoryStore implements Store {
     return {
       project: structuredClone(this.project),
       documents: structuredClone(this.documents),
-      annotations: structuredClone(this.annotations)
+      annotations: structuredClone(this.annotations),
+      memory: this.getProjectMemory(this.project.id)
     };
   }
 
@@ -61,6 +67,22 @@ export class MemoryStore implements Store {
     return this.saveAnnotation(projectId, draft, "author-intent") as AuthorIntent;
   }
 
+  saveIntentWithMemory(
+    projectId: string,
+    draft: IntentDraft,
+    candidate: ProjectMemoryCandidate | null
+  ): { intent: AuthorIntent; memoryUpdate?: ProjectMemoryUpdate; memory: ProjectMemorySnapshot } {
+    if (projectId !== this.project.id) throw new Error("Project not found");
+    const document = this.documents.find((item) => item.id === draft.anchor.documentId);
+    if (!document || document.projectId !== projectId || document.revision !== draft.anchor.revision) {
+      throw new Error("Document changed while Stuck? was open");
+    }
+    if (candidate && candidate.expectedGeneration !== this.memoryGeneration) throw new Error("Project memory changed while Stuck? was open");
+    const intent = this.saveIntent(projectId, draft);
+    const memoryUpdate = candidate ? this.commitMemoryCandidate(projectId, candidate) : undefined;
+    return { intent, memoryUpdate, memory: this.getProjectMemory(projectId) };
+  }
+
   saveTag(projectId: string, draft: TagDraft): AuthorTag {
     return this.saveAnnotation(projectId, draft, "author-note") as AuthorTag;
   }
@@ -70,6 +92,74 @@ export class MemoryStore implements Store {
     if (index < 0) return false;
     this.annotations.splice(index, 1);
     return true;
+  }
+
+  getProjectMemory(projectId: string): ProjectMemorySnapshot {
+    if (projectId !== this.project.id) throw new Error("Project not found");
+    return {
+      generation: this.memoryGeneration,
+      items: structuredClone(this.memory.filter((item) => item.projectId === projectId && item.status === "active"))
+    };
+  }
+
+  correctProjectMemory(projectId: string, id: string, statement: string, expectedGeneration: number): ProjectMemorySnapshot {
+    const previous = this.activeMemory(projectId, id, expectedGeneration);
+    this.commitMemoryCandidate(projectId, {
+      topicKey: previous.topicKey,
+      kind: previous.kind,
+      statement,
+      certainty: "confirmed",
+      authorQuote: statement,
+      sourceSessionId: "manual",
+      sourceDocumentId: previous.sourceDocumentId ?? "",
+      sourceRevision: previous.sourceRevision ?? 0,
+      expectedGeneration
+    }, "author-correction");
+    return this.getProjectMemory(projectId);
+  }
+
+  forgetProjectMemory(projectId: string, id: string, expectedGeneration: number): ProjectMemorySnapshot {
+    const item = this.activeMemory(projectId, id, expectedGeneration);
+    item.status = "superseded";
+    item.updatedAt = new Date().toISOString();
+    this.memoryGeneration += 1;
+    return this.getProjectMemory(projectId);
+  }
+
+  clearProjectMemory(projectId: string, expectedGeneration: number): ProjectMemorySnapshot {
+    this.checkGeneration(projectId, expectedGeneration);
+    const now = new Date().toISOString();
+    this.memory.filter((item) => item.projectId === projectId && item.status === "active").forEach((item) => {
+      item.status = "superseded";
+      item.updatedAt = now;
+    });
+    this.memoryGeneration += 1;
+    return this.getProjectMemory(projectId);
+  }
+
+  undoProjectMemory(projectId: string, id: string): ProjectMemorySnapshot {
+    const item = this.memory.find((entry) => entry.id === id && entry.projectId === projectId);
+    if (!item || item.status !== "active") throw new Error("Memory update is no longer active");
+    item.status = "superseded";
+    item.updatedAt = new Date().toISOString();
+    if (item.supersedesId) {
+      const previous = this.memory.find((entry) => entry.id === item.supersedesId && entry.projectId === projectId);
+      if (previous && previous.supersededBy === item.id) {
+        previous.status = "active";
+        previous.supersededBy = undefined;
+        previous.updatedAt = item.updatedAt;
+      }
+    }
+    this.memoryGeneration += 1;
+    return this.getProjectMemory(projectId);
+  }
+
+  recordInvocation(record: InvocationRecord): void {
+    this.invocations.push(structuredClone(record));
+  }
+
+  listInvocations(): InvocationRecord[] {
+    return structuredClone(this.invocations);
   }
 
   private saveAnnotation(
@@ -92,6 +182,55 @@ export class MemoryStore implements Store {
     };
     this.annotations.push(annotation);
     return structuredClone(annotation);
+  }
+
+  private activeMemory(projectId: string, id: string, expectedGeneration: number): ProjectMemoryItem {
+    this.checkGeneration(projectId, expectedGeneration);
+    const item = this.memory.find((entry) => entry.id === id && entry.projectId === projectId && entry.status === "active");
+    if (!item) throw new Error("Active project memory not found");
+    return item;
+  }
+
+  private checkGeneration(projectId: string, expectedGeneration: number): void {
+    if (projectId !== this.project.id) throw new Error("Project not found");
+    if (this.memoryGeneration !== expectedGeneration) throw new Error("Project memory generation conflict");
+  }
+
+  private commitMemoryCandidate(
+    projectId: string,
+    candidate: ProjectMemoryCandidate,
+    source: ProjectMemoryItem["source"] = "stuck-author"
+  ): ProjectMemoryUpdate {
+    this.checkGeneration(projectId, candidate.expectedGeneration);
+    const previous = this.memory.find((item) => item.projectId === projectId && item.status === "active" && item.topicKey === candidate.topicKey);
+    const now = new Date().toISOString();
+    this.memoryGeneration += 1;
+    const item: ProjectMemoryItem = {
+      id: randomUUID(),
+      projectId,
+      topicKey: candidate.topicKey,
+      kind: candidate.kind,
+      statement: candidate.statement,
+      certainty: source === "author-correction" ? "confirmed" : candidate.certainty,
+      source,
+      sourceQuote: candidate.authorQuote,
+      sourceSessionId: source === "stuck-author" ? candidate.sourceSessionId : undefined,
+      sourceDocumentId: candidate.sourceDocumentId || undefined,
+      sourceRevision: candidate.sourceRevision || undefined,
+      status: "active",
+      supersedesId: previous?.id,
+      lastConfirmedAt: now,
+      generation: this.memoryGeneration,
+      createdAt: now,
+      updatedAt: now
+    };
+    if (previous) {
+      previous.status = "superseded";
+      previous.supersededBy = item.id;
+      previous.updatedAt = now;
+    }
+    this.memory.push(item);
+    return { item: structuredClone(item), previousItemId: previous?.id };
   }
 
   close(): void {}

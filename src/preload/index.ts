@@ -17,7 +17,11 @@ const api: HobbesApi = {
   replyStuck: (input) => ipcRenderer.invoke(channels.replyStuck, input),
   cancelStuck: (input) => ipcRenderer.invoke(channels.cancelStuck, input),
   saveStuck: (input) => ipcRenderer.invoke(channels.saveStuck, input),
-  discardStuck: (input) => ipcRenderer.invoke(channels.discardStuck, input)
+  discardStuck: (input) => ipcRenderer.invoke(channels.discardStuck, input),
+  correctMemory: (input) => ipcRenderer.invoke(channels.correctMemory, input),
+  forgetMemory: (input) => ipcRenderer.invoke(channels.forgetMemory, input),
+  clearMemory: (input) => ipcRenderer.invoke(channels.clearMemory, input),
+  undoMemory: (input) => ipcRenderer.invoke(channels.undoMemory, input)
 };
 
 contextBridge.exposeInMainWorld("hobbes", api);

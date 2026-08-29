@@ -112,4 +112,106 @@ describe("SqliteStore", () => {
     ]);
     store.close();
   });
+
+  it("persists project memory, supersession, undo, and invocation records without content", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const store = new SqliteStore(path);
+    const opened = store.openProject();
+    const document = opened.documents[0];
+    const draft = {
+      text: "结尾才揭示",
+      anchor: { documentId: document.id, revision: document.revision, from: 1, to: 6, quote: "从这里开始" }
+    };
+    const saved = store.saveIntentWithMemory(opened.project.id, draft, {
+      topicKey: "ending",
+      kind: "constraint",
+      statement: "最后一节才揭示璇的结局。",
+      certainty: "confirmed",
+      authorQuote: "最后一节",
+      sourceSessionId: "session",
+      sourceDocumentId: document.id,
+      sourceRevision: document.revision,
+      expectedGeneration: 0
+    });
+    const corrected = store.correctProjectMemory(
+      opened.project.id,
+      saved.memoryUpdate!.item.id,
+      "倒数第二节揭示璇的结局。",
+      saved.memory.generation
+    );
+    const restored = store.undoProjectMemory(opened.project.id, corrected.items[0].id);
+    store.recordInvocation({
+      id: "invocation-1",
+      taskId: "stuck",
+      taskVersion: 2,
+      promptVersion: "stuck-v3",
+      schemaVersion: "stuck-output-v2",
+      provider: "deepseek",
+      model: "deepseek-chat",
+      loopCalls: 2,
+      providerRequests: 3,
+      toolNames: ["readSelection", "readProjectMemory"],
+      inputTokens: 120,
+      outputTokens: 20,
+      totalTokens: 140,
+      inputRevision: document.revision,
+      status: "succeeded",
+      startedAt: "2026-08-29T00:00:00.000Z",
+      finishedAt: "2026-08-29T00:00:01.000Z"
+    });
+    store.close();
+
+    const reopened = new SqliteStore(path);
+    expect(reopened.openProject().memory.items).toEqual([
+      expect.objectContaining({ statement: "最后一节才揭示璇的结局。", status: "active" })
+    ]);
+    expect(restored.items[0].statement).toBe("最后一节才揭示璇的结局。");
+    expect(reopened.listInvocations()).toEqual([
+      expect.objectContaining({
+        id: "invocation-1",
+        providerRequests: 3,
+        loopCalls: 2,
+        status: "succeeded",
+        toolNames: ["readSelection", "readProjectMemory"]
+      })
+    ]);
+    expect(JSON.stringify(reopened.listInvocations())).not.toContain("从这里开始");
+    expect(JSON.stringify(reopened.listInvocations())).not.toContain("apiKey");
+    reopened.close();
+  });
+
+  it("rolls back the author intent when a memory candidate is stale", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
+    paths.push(folder);
+    const store = new SqliteStore(join(folder, "project.sqlite"));
+    const opened = store.openProject();
+    const document = opened.documents[0];
+    const draft = {
+      text: "作者意图",
+      anchor: { documentId: document.id, revision: document.revision, from: 1, to: 6, quote: "从这里开始" }
+    };
+    const candidate = {
+      topicKey: "ending",
+      kind: "intent" as const,
+      statement: "结尾延后。",
+      certainty: "confirmed" as const,
+      authorQuote: "结尾",
+      sourceSessionId: "session",
+      sourceDocumentId: document.id,
+      sourceRevision: document.revision,
+      expectedGeneration: 0
+    };
+    store.saveIntentWithMemory(opened.project.id, draft, candidate);
+    const before = store.listAnnotations(document.id).length;
+
+    expect(() => store.saveIntentWithMemory(opened.project.id, draft, {
+      ...candidate,
+      statement: "迟到的更新",
+      expectedGeneration: 0
+    })).toThrow("memory changed");
+    expect(store.listAnnotations(document.id)).toHaveLength(before);
+    store.close();
+  });
 });
