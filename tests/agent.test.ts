@@ -264,6 +264,37 @@ describe("AgentCore", () => {
     expect(JSON.stringify(record)).not.toContain("must-not-be-recorded");
   });
 
+  it("keeps completion repair capacity after exploration errors", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    let calls = 0;
+    const model: ModelGateway = {
+      async next(): Promise<ModelStep> {
+        calls += 1;
+        if (calls === 1) return modelTools({ id: "bad-read-1", name: "readSelection", input: { extra: true } });
+        if (calls === 2) return modelTools({ id: "bad-read-2", name: "readNearbyText", input: { extra: true } });
+        if (calls === 3) {
+          return modelTools({ id: "bad-completion", name: "present_stuck_question", input: { question: "缺少 recognition" } });
+        }
+        return modelTools({
+          id: "good-completion",
+          name: "present_stuck_question",
+          input: { recognition: "这段建立了停顿。", question: "这个停顿要隐藏什么？" }
+        });
+      }
+    };
+
+    const result = await new AgentCore(model, createTools()).run(
+      { ...stuckProfile, limits: { ...stuckProfile.limits, maxExplorationSteps: 2 } },
+      { stage: "start" },
+      agentContext(store, document)
+    );
+
+    expect(calls).toBe(4);
+    expect(result.output.recognition).toBe("这段建立了停顿。");
+    expect(result.history.slice(2).map((step) => step.mode)).toEqual(["complete", "complete"]);
+  });
+
   it("enforces tool capabilities in addition to the allowlist", async () => {
     const store = new MemoryStore();
     const document = store.openProject().documents[0];

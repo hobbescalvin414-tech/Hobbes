@@ -82,7 +82,8 @@ export class AgentCore {
     const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0, loopCalls: 0 };
     const provenances: ModelProvenance[] = [];
     const toolCallCounts = new Map<string, number>();
-    let repairAttempts = 0;
+    let explorationRepairAttempts = 0;
+    let completionRepairAttempts = 0;
     let explorationSteps = 0;
     let step = 0;
 
@@ -139,12 +140,15 @@ export class AgentCore {
         history.push(currentStep);
 
         if (next.type === "done") {
-          repairAttempts = this.requestRepair(
+          const attempts = completionOnly ? completionRepairAttempts : explorationRepairAttempts;
+          const nextAttempts = this.requestRepair(
             messages,
-            repairAttempts,
+            attempts,
             profile.limits.maxRepairAttempts,
             `Finish by calling ${profile.completionTool.name}; plain assistant text cannot complete this task.`
           );
+          if (completionOnly) completionRepairAttempts = nextAttempts;
+          else explorationRepairAttempts = nextAttempts;
           continue;
         }
 
@@ -156,24 +160,24 @@ export class AgentCore {
           if (call.name === profile.completionTool.name) {
             if (next.calls.length !== 1) {
               this.setOutcome(currentStep, callIndex, "rejected");
-              repairAttempts = this.pushToolError(
+              completionRepairAttempts = this.pushToolError(
                 messages,
                 call.id,
                 call.name,
                 "The completion tool must be called alone, after all required reads finish.",
-                repairAttempts,
+                completionRepairAttempts,
                 profile.limits.maxRepairAttempts
               );
               continue;
             }
             if (call.inputError) {
               this.setOutcome(currentStep, callIndex, "rejected");
-              repairAttempts = this.pushToolError(
+              completionRepairAttempts = this.pushToolError(
                 messages,
                 call.id,
                 call.name,
                 `Arguments are not valid JSON: ${call.inputError}`,
-                repairAttempts,
+                completionRepairAttempts,
                 profile.limits.maxRepairAttempts
               );
               continue;
@@ -183,12 +187,12 @@ export class AgentCore {
               output = profile.completionTool.parseInput(call.input);
             } catch (cause) {
               this.setOutcome(currentStep, callIndex, "rejected");
-              repairAttempts = this.pushToolError(
+              completionRepairAttempts = this.pushToolError(
                 messages,
                 call.id,
                 call.name,
                 this.validationMessage(cause),
-                repairAttempts,
+                completionRepairAttempts,
                 profile.limits.maxRepairAttempts
               );
               continue;
@@ -218,7 +222,8 @@ export class AgentCore {
             && (toolCallCounts.get(call.name) ?? 0) >= offeredTool.maxCalls;
           if (!offeredTool || callLimitReached) {
             this.setOutcome(currentStep, callIndex, "rejected");
-            repairAttempts = this.pushToolError(
+            const attempts = completionOnly ? completionRepairAttempts : explorationRepairAttempts;
+            const nextAttempts = this.pushToolError(
               messages,
               call.id,
               call.name,
@@ -227,19 +232,21 @@ export class AgentCore {
                 : profile.tools.includes(call.name)
                   ? `${call.name} was already read and cannot be called again; use the existing result.`
                   : `${call.name} is not available for this task.`,
-              repairAttempts,
+              attempts,
               profile.limits.maxRepairAttempts
             );
+            if (completionOnly) completionRepairAttempts = nextAttempts;
+            else explorationRepairAttempts = nextAttempts;
             continue;
           }
           if (call.inputError) {
             this.setOutcome(currentStep, callIndex, "rejected");
-            repairAttempts = this.pushToolError(
+            explorationRepairAttempts = this.pushToolError(
               messages,
               call.id,
               call.name,
               `Arguments are not valid JSON: ${call.inputError}`,
-              repairAttempts,
+              explorationRepairAttempts,
               profile.limits.maxRepairAttempts
             );
             continue;
@@ -258,12 +265,12 @@ export class AgentCore {
             const error = cause instanceof AgentError ? cause : new AgentError("tool", `Tool failed: ${call.name}`, false, { cause });
             if (error.kind === "deadline" || error.kind === "cancelled") throw error;
             this.setOutcome(currentStep, callIndex, "failed");
-            repairAttempts = this.pushToolError(
+            explorationRepairAttempts = this.pushToolError(
               messages,
               call.id,
               call.name,
               error.message,
-              repairAttempts,
+              explorationRepairAttempts,
               profile.limits.maxRepairAttempts
             );
           }

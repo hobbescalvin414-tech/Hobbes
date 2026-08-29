@@ -20,6 +20,23 @@ export function resolveStuckSessionId(
   return draft?.sessionId ?? question?.sessionId ?? pending;
 }
 
+export function presentStuckError(cause: unknown, fallback: string): string {
+  const message = cause instanceof Error ? cause.message : "";
+  if (/cancelled|canceled/i.test(message)) return "任务已取消。";
+  if (/deadline|timed? out|timeout/i.test(message)) return "模型响应超时，请重试。";
+  if (/rate.?limit|too many requests/i.test(message)) return "模型服务繁忙，请稍后重试。";
+  if (/api key|authentication|unauthorized|forbidden/i.test(message)) return "模型配置不可用，请检查 API Key。";
+  if (/config (?:not found|has invalid fields|permissions are too broad)|could not load the local model configuration/i.test(message)) {
+    return "模型配置不可用，请检查本机配置文件。";
+  }
+  if (/document changed|revision conflict/i.test(message)) return "正文已发生变化，请重新选择文本后再试。";
+  if (/step limit|tool call limit|valid task result|task schema|bounded exploration|invalid tool input/i.test(message)) {
+    return "模型没有按预期完成整理，请重试。";
+  }
+  if (/could not reach|network|temporarily failed/i.test(message)) return "暂时无法连接模型服务，请稍后重试。";
+  return fallback;
+}
+
 export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryChanged }: Props): React.JSX.Element {
   const [question, setQuestion] = useState<StuckQuestion | null>(null);
   const [draft, setDraft] = useState<StuckDraft | null>(null);
@@ -65,7 +82,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
       if (activeRequest.current === requestId) {
         void window.hobbes.discardStuck({ sessionId });
         session.current = null;
-        setError(cause instanceof Error ? cause.message : "无法启动 Stuck? 任务");
+        setError(presentStuckError(cause, "无法启动 Stuck?，请重试。"));
       }
     } finally {
       if (activeRequest.current === requestId) {
@@ -86,7 +103,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
       if (activeRequest.current === requestId) setDraft(nextDraft);
     } catch (cause) {
       if (activeRequest.current === requestId) {
-        setError(cause instanceof Error ? cause.message : "无法生成意图草稿");
+        setError(presentStuckError(cause, "无法生成意图草稿，请重试。"));
       }
     } finally {
       if (activeRequest.current === requestId) {
@@ -105,7 +122,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
       setMemoryUpdate(result.memoryUpdate ?? null);
       close();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "无法保存作者意图");
+      setError(presentStuckError(cause, "无法保存作者意图，请重试。"));
     } finally {
       setBusy(false);
     }
@@ -141,7 +158,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
             }).then((memory) => {
               onMemoryChanged(memory);
               setMemoryUpdate(null);
-            }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "无法撤销项目理解"))}>撤销</button>
+            }).catch((cause: unknown) => setError(presentStuckError(cause, "无法撤销项目理解，请重试。")))}>撤销</button>
           </p>
         )}
         <p>选择一段正文，告诉 Hobbes 你卡在哪里。</p>

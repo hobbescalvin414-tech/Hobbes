@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveStuckSessionId } from "../src/renderer/src/stuck/StuckPanel";
+import { presentStuckError, resolveStuckSessionId } from "../src/renderer/src/stuck/StuckPanel";
 
 describe("StuckPanel session cleanup", () => {
   it("falls back to the preallocated session while the start response is pending", () => {
@@ -12,5 +12,19 @@ describe("StuckPanel session cleanup", () => {
       { sessionId: "question-session" },
       "pending-session"
     )).toBe("draft-session");
+  });
+});
+
+describe("StuckPanel error presentation", () => {
+  it("hides Electron IPC internals for protocol failures", () => {
+    expect(presentStuckError(
+      new Error("Error invoking remote method 'stuck:reply': AgentError: Task reached its step limit"),
+      "fallback"
+    )).toBe("模型没有按预期完成整理，请重试。");
+  });
+
+  it("uses a safe contextual fallback for unknown failures", () => {
+    expect(presentStuckError(new Error("private implementation detail"), "无法生成意图草稿，请重试。"))
+      .toBe("无法生成意图草稿，请重试。");
   });
 });
