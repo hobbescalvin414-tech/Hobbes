@@ -26,4 +26,10 @@ export class TagService {
     const anchor: TextAnchor = { documentId: document.id, revision: document.revision, ...input.selection };
     return this.store.saveTag(document.projectId, { text: input.text.trim(), anchor });
   }
+
+  delete(id: string): void {
+    if (!this.store.deleteAnnotation(id)) {
+      throw new Error("Annotation not found");
+    }
+  }
 }

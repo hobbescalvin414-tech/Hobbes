@@ -4,14 +4,15 @@ import type { Document, DocumentContent } from "../../domain/document";
 import type { ProjectData } from "../../domain/project";
 import type { StuckQuestion } from "../../shared/stuck";
 import { Editor, type AnchorLayout, type Selection } from "./editor/Editor";
-import { SidePanel, type SideMode } from "./side/SidePanel";
+import { AssistantPanel } from "./side/AssistantPanel";
+import { TagPanel } from "./side/TagPanel";
 
 export function App(): React.JSX.Element {
   const [data, setData] = useState<ProjectData | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [sideMode, setSideMode] = useState<SideMode>("tags");
-  const [focusTag, setFocusTag] = useState(0);
+  const [tagsOpen, setTagsOpen] = useState(true);
+  const [assistantOpen, setAssistantOpen] = useState(true);
   const [anchorLayout, setAnchorLayout] = useState<AnchorLayout>({ pageTop: 0, height: 0, tops: {}, selectionTop: null });
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -97,12 +98,31 @@ export function App(): React.JSX.Element {
     setData((current) => current ? { ...current, annotations: [...current.annotations, annotation] } : current);
   };
 
+  const saveTag = async (text: string, currentSelection: Selection): Promise<void> => {
+    const tag = await addTag(text, currentSelection);
+    addAnnotation(tag);
+    setTagsOpen(true);
+  };
+
+  const deleteTag = async (id: string): Promise<void> => {
+    await window.hobbes.deleteTag({ id });
+    setData((current) =>
+      current ? { ...current, annotations: current.annotations.filter((item) => item.id !== id) } : current
+    );
+  };
+
   if (!data || !active) {
     return <main className="loading">正在打开项目…</main>;
   }
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      style={{
+        "--tag-width": tagsOpen ? "260px" : "42px",
+        "--assistant-width": assistantOpen ? "300px" : "42px"
+      } as React.CSSProperties}
+    >
       <nav className="chapters">
         <h1>{data.project.title}</h1>
         <p className="nav-label">章节</p>
@@ -134,26 +154,25 @@ export function App(): React.JSX.Element {
           annotations={annotations}
           onChange={changeContent}
           onSelection={setSelection}
-          onAddTag={(currentSelection) => {
-            setSelection(currentSelection);
-            setSideMode("tags");
-            setFocusTag((value) => value + 1);
-          }}
+          onSaveTag={saveTag}
           onLayout={updateAnchorLayout}
         />
       </main>
 
-      <SidePanel
-        mode={sideMode}
-        focusTag={focusTag}
-        documentId={active.id}
+      <TagPanel
+        open={tagsOpen}
         annotations={annotations}
         layout={anchorLayout}
+        onToggle={() => setTagsOpen((value) => !value)}
+        onDelete={deleteTag}
+      />
+      <AssistantPanel
+        open={assistantOpen}
+        documentId={active.id}
         selection={selection}
-        onMode={setSideMode}
-        onAddTag={addTag}
-        onStartStuck={startStuck}
-        onAdded={addAnnotation}
+        onToggle={() => setAssistantOpen((value) => !value)}
+        onStart={startStuck}
+        onSaved={addAnnotation}
       />
     </div>
   );

@@ -34,6 +34,10 @@ export const addTagSchema = z.object({
   selection: selectionSchema
 });
 
+export const deleteTagSchema = z.object({
+  id: z.string().min(1)
+});
+
 export const startStuckSchema = z
   .object({
     documentId: z.string().min(1),
@@ -54,6 +58,7 @@ export interface HobbesApi {
   openProject(): Promise<ProjectData>;
   saveDocument(input: z.input<typeof saveDocumentSchema>): Promise<Document>;
   addTag(input: z.input<typeof addTagSchema>): Promise<AuthorTag>;
+  deleteTag(input: z.input<typeof deleteTagSchema>): Promise<void>;
   startStuck(input: z.input<typeof startStuckSchema>): Promise<StuckQuestion>;
   replyStuck(input: z.input<typeof replyStuckSchema>): Promise<StuckDraft>;
   saveStuck(input: z.input<typeof sessionSchema>): Promise<AuthorIntent>;

@@ -40,9 +40,11 @@ The main window uses context isolation, no Node integration, and the Chromium sa
 
 The Stuck task can read the selected text, nearby text, the document, and author notes. It cannot write the manuscript. Its only durable output is an `IntentDraft` explicitly confirmed by the author and then saved as an `author-intent` annotation. The short exchange itself is not long-term memory.
 
-### Side panel
+### Annotation lane and assistant panel
 
-Annotations do not render as manuscript blocks. The right side panel owns both saved tags and the bounded Stuck interaction. Selecting manuscript text and choosing **Add tag** from its context menu opens an input card beside that text. After saving, the tag stays at the same anchored position. The manuscript and tags share the page scroll so they move together. The manuscript remains visually and structurally separate.
+Annotations do not render as manuscript blocks. A separate, collapsible annotation lane sits between the manuscript and the Hobbes panel. Selecting manuscript text and choosing **Add tag** from its context menu opens an input beside the selected text. After saving, the annotation appears in the lane at the same anchored height and scrolls with the manuscript.
+
+The Hobbes panel is a separate, collapsible surface for bounded AI interaction. It stays fixed to the viewport and does not scroll with the manuscript.
 
 ### Scope
 

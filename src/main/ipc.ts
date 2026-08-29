@@ -6,6 +6,7 @@ import type { TagService } from "../app/tagService";
 import { channels } from "../shared/channels";
 import {
   addTagSchema,
+  deleteTagSchema,
   replyStuckSchema,
   saveDocumentSchema,
   sessionSchema,
@@ -38,6 +39,10 @@ export function registerIpc(window: BrowserWindow, services: Services): void {
   ipcMain.handle(channels.addTag, (event, value: unknown) => {
     assertSender(event, window);
     return services.tag.add(addTagSchema.parse(value));
+  });
+  ipcMain.handle(channels.deleteTag, (event, value: unknown) => {
+    assertSender(event, window);
+    services.tag.delete(deleteTagSchema.parse(value).id);
   });
   ipcMain.handle(channels.startStuck, async (event, value: unknown) => {
     assertSender(event, window);

@@ -23,15 +23,21 @@ type Props = {
   annotations: Annotation[];
   onChange(content: DocumentContent): void;
   onSelection(selection: Selection | null): void;
-  onAddTag(selection: Selection): void;
+  onSaveTag(text: string, selection: Selection): Promise<void>;
   onLayout(layout: AnchorLayout): void;
 };
 
 type Menu = Selection & { x: number; y: number };
+type Composer = Selection & { x: number; y: number };
 
-export function Editor({ content, annotations, onChange, onSelection, onAddTag, onLayout }: Props): React.JSX.Element {
+export function Editor({ content, annotations, onChange, onSelection, onSaveTag, onLayout }: Props): React.JSX.Element {
   const selection = useRef<Selection | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [composer, setComposer] = useState<Composer | null>(null);
+  const [tagText, setTagText] = useState("");
+  const [tagBusy, setTagBusy] = useState(false);
+  const [tagError, setTagError] = useState<string | null>(null);
+  const tagInput = useRef<HTMLTextAreaElement>(null);
   const [layoutTick, setLayoutTick] = useState(0);
   const editor = useEditor({
     extensions: [StarterKit],
@@ -105,13 +111,33 @@ export function Editor({ content, annotations, onChange, onSelection, onAddTag, 
     };
   }, [menu]);
 
+  useEffect(() => {
+    if (composer) tagInput.current?.focus();
+  }, [composer]);
+
+  const saveTag = async (): Promise<void> => {
+    if (!composer || !tagText.trim()) return;
+    setTagBusy(true);
+    setTagError(null);
+    try {
+      await onSaveTag(tagText, composer);
+      setComposer(null);
+      setTagText("");
+    } catch (cause) {
+      setTagError(cause instanceof Error ? cause.message : "无法保存");
+    } finally {
+      setTagBusy(false);
+    }
+  };
+
   return (
     <div
       className="editor-wrap"
       onContextMenu={(event) => {
         if (!selection.current) return;
         event.preventDefault();
-        setMenu({ ...selection.current, x: event.clientX, y: event.clientY });
+        const bounds = event.currentTarget.getBoundingClientRect();
+        setMenu({ ...selection.current, x: event.clientX - bounds.left, y: event.clientY - bounds.top });
       }}
     >
       <EditorContent editor={editor} />
@@ -123,12 +149,40 @@ export function Editor({ content, annotations, onChange, onSelection, onAddTag, 
         >
           <button
             onClick={() => {
-              onAddTag(menu);
+              setComposer({ ...menu, x: Math.max(0, menu.x - 24), y: menu.y + 16 });
               setMenu(null);
             }}
           >
             添加标签
           </button>
+        </div>
+      )}
+      {composer && (
+        <div className="text-compose" style={{ left: composer.x, top: composer.y }}>
+          <p>“{composer.quote}”</p>
+          <textarea
+            ref={tagInput}
+            value={tagText}
+            onChange={(event) => setTagText(event.target.value)}
+            placeholder="写下批注…"
+            rows={3}
+          />
+          <div className="actions">
+            <button
+              className="secondary"
+              onClick={() => {
+                setComposer(null);
+                setTagText("");
+                setTagError(null);
+              }}
+            >
+              取消
+            </button>
+            <button disabled={!tagText.trim() || tagBusy} onClick={() => void saveTag()}>
+              {tagBusy ? "保存中…" : "保存"}
+            </button>
+          </div>
+          {tagError && <p className="error">{tagError}</p>}
         </div>
       )}
     </div>

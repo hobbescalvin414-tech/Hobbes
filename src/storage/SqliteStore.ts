@@ -94,6 +94,10 @@ export class SqliteStore implements Store {
     return this.saveAnnotation(projectId, draft, "author-note") as AuthorTag;
   }
 
+  deleteAnnotation(id: string): boolean {
+    return this.database.prepare("DELETE FROM annotations WHERE id = ?").run(id).changes === 1;
+  }
+
   private saveAnnotation(
     projectId: string,
     draft: IntentDraft | TagDraft,

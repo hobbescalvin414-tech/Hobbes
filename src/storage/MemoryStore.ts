@@ -62,6 +62,13 @@ export class MemoryStore implements Store {
     return this.saveAnnotation(projectId, draft, "author-note") as AuthorTag;
   }
 
+  deleteAnnotation(id: string): boolean {
+    const index = this.annotations.findIndex((item) => item.id === id);
+    if (index < 0) return false;
+    this.annotations.splice(index, 1);
+    return true;
+  }
+
   private saveAnnotation(
     projectId: string,
     draft: IntentDraft | TagDraft,

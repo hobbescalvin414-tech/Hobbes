@@ -9,5 +9,6 @@ export interface Store {
   listAnnotations(documentId: string): Annotation[];
   saveIntent(projectId: string, draft: IntentDraft): AuthorIntent;
   saveTag(projectId: string, draft: TagDraft): AuthorTag;
+  deleteAnnotation(id: string): boolean;
   close(): void;
 }

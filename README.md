@@ -10,7 +10,9 @@ Hobbes is an author-first desktop writing environment. The current code is a wal
 - A shared Agent Core configured by a Stuck task profile.
 - A deterministic mock model that performs read-only tool calls.
 - Selection → focused question → author answer → intent draft → explicit save.
-- Selected text has an **Add tag** context-menu action; tags stay in the right side panel.
+- Selected text has an **Add tag** context-menu action and an inline editor popover.
+- Saved annotations live in a separate collapsible lane beside the manuscript.
+- The collapsible Hobbes panel stays fixed while the manuscript scrolls.
 - Saving an intent never changes manuscript text.
 
 The first launch creates one local project and one chapter. The database is stored in Electron's application data directory.
