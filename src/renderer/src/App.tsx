@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { Annotation, AuthorIntent } from "../../domain/annotation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Annotation, AuthorTag } from "../../domain/annotation";
 import type { Document, DocumentContent } from "../../domain/document";
 import type { ProjectData } from "../../domain/project";
 import type { StuckQuestion } from "../../shared/stuck";
-import { Editor, type Selection } from "./editor/Editor";
-import { StuckPanel } from "./stuck/StuckPanel";
+import { Editor, type AnchorLayout, type Selection } from "./editor/Editor";
+import { SidePanel, type SideMode } from "./side/SidePanel";
 
 export function App(): React.JSX.Element {
   const [data, setData] = useState<ProjectData | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [sideMode, setSideMode] = useState<SideMode>("tags");
+  const [focusTag, setFocusTag] = useState(0);
+  const [anchorLayout, setAnchorLayout] = useState<AnchorLayout>({ pageTop: 0, height: 0, tops: {}, selectionTop: null });
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -24,10 +27,11 @@ export function App(): React.JSX.Element {
   }, []);
 
   const active = data?.documents.find((document) => document.id === activeId) ?? null;
-  const intents = useMemo(
-    () => data?.annotations.filter((item) => item.documentId === activeId && item.kind === "author-intent") ?? [],
+  const annotations = useMemo(
+    () => data?.annotations.filter((item) => item.documentId === activeId) ?? [],
     [activeId, data?.annotations]
   );
+  const updateAnchorLayout = useCallback((layout: AnchorLayout) => setAnchorLayout(layout), []);
 
   const updateDocument = (saved: Document, keepContent?: DocumentContent): void => {
     setData((current) =>
@@ -65,7 +69,7 @@ export function App(): React.JSX.Element {
     }, 500);
   };
 
-  const startStuck = async (currentSelection: Selection): Promise<StuckQuestion> => {
+  const saveNow = async (): Promise<Document> => {
     if (!active) throw new Error("No active document");
     if (saveTimer.current) {
       clearTimeout(saveTimer.current);
@@ -74,13 +78,23 @@ export function App(): React.JSX.Element {
     const saved = await window.hobbes.saveDocument({ id: active.id, content: active.content });
     updateDocument(saved, active.content);
     setSaveState("saved");
+    return saved;
+  };
+
+  const startStuck = async (currentSelection: Selection): Promise<StuckQuestion> => {
+    if (!active) throw new Error("No active document");
+    await saveNow();
     return window.hobbes.startStuck({ documentId: active.id, ...currentSelection });
   };
 
-  const addIntent = (intent: AuthorIntent): void => {
-    setData((current) =>
-      current ? { ...current, annotations: [...current.annotations, intent as Annotation] } : current
-    );
+  const addTag = async (text: string, currentSelection: Selection): Promise<AuthorTag> => {
+    if (!active) throw new Error("No active document");
+    await saveNow();
+    return window.hobbes.addTag({ documentId: active.id, text, selection: currentSelection });
+  };
+
+  const addAnnotation = (annotation: Annotation): void => {
+    setData((current) => current ? { ...current, annotations: [...current.annotations, annotation] } : current);
   };
 
   if (!data || !active) {
@@ -117,22 +131,29 @@ export function App(): React.JSX.Element {
         <Editor
           key={active.id}
           content={active.content}
+          annotations={annotations}
           onChange={changeContent}
           onSelection={setSelection}
+          onAddTag={(currentSelection) => {
+            setSelection(currentSelection);
+            setSideMode("tags");
+            setFocusTag((value) => value + 1);
+          }}
+          onLayout={updateAnchorLayout}
         />
-        {intents.length > 0 && (
-          <section className="saved-intents">
-            <p className="label">已保存的作者意图</p>
-            {intents.map((intent) => <p key={intent.id}>{intent.text}</p>)}
-          </section>
-        )}
       </main>
 
-      <StuckPanel
+      <SidePanel
+        mode={sideMode}
+        focusTag={focusTag}
         documentId={active.id}
+        annotations={annotations}
+        layout={anchorLayout}
         selection={selection}
-        onStart={startStuck}
-        onSaved={addIntent}
+        onMode={setSideMode}
+        onAddTag={addTag}
+        onStartStuck={startStuck}
+        onAdded={addAnnotation}
       />
     </div>
   );

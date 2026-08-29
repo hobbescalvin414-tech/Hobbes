@@ -6,6 +6,7 @@ import { createTools } from "../agent/tools";
 import { DocumentService } from "../app/documentService";
 import { ProjectService } from "../app/projectService";
 import { StuckService } from "../app/stuckService";
+import { TagService } from "../app/tagService";
 import { SqliteStore } from "../storage/SqliteStore";
 import { clearIpc, registerIpc } from "./ipc";
 import { createWindow } from "./window";
@@ -19,7 +20,8 @@ app.whenReady().then(() => {
   const services = {
     project: new ProjectService(store),
     document: new DocumentService(store),
-    stuck: new StuckService(store, agent)
+    stuck: new StuckService(store, agent),
+    tag: new TagService(store)
   };
   const openWindow = (): void => {
     clearIpc();

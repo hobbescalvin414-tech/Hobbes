@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Annotation, AuthorIntent, IntentDraft, TextAnchor } from "../domain/annotation";
+import type { Annotation, AuthorIntent, AuthorTag, IntentDraft, TagDraft, TextAnchor } from "../domain/annotation";
 import { emptyDocumentContent, type Document, type DocumentContent } from "../domain/document";
 import type { Project, ProjectData } from "../domain/project";
 import { migrations } from "./migrations";
@@ -87,18 +87,30 @@ export class SqliteStore implements Store {
   }
 
   saveIntent(projectId: string, draft: IntentDraft): AuthorIntent {
+    return this.saveAnnotation(projectId, draft, "author-intent") as AuthorIntent;
+  }
+
+  saveTag(projectId: string, draft: TagDraft): AuthorTag {
+    return this.saveAnnotation(projectId, draft, "author-note") as AuthorTag;
+  }
+
+  private saveAnnotation(
+    projectId: string,
+    draft: IntentDraft | TagDraft,
+    kind: "author-intent" | "author-note"
+  ): Annotation {
     const id = randomUUID();
     const now = new Date().toISOString();
     this.database
       .prepare(
-        "INSERT INTO annotations (id, project_id, document_id, kind, text, anchor_json, created_at) VALUES (?, ?, ?, 'author-intent', ?, ?, ?)"
+        "INSERT INTO annotations (id, project_id, document_id, kind, text, anchor_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
       )
-      .run(id, projectId, draft.anchor.documentId, draft.text, JSON.stringify(draft.anchor), now);
+      .run(id, projectId, draft.anchor.documentId, kind, draft.text, JSON.stringify(draft.anchor), now);
     return {
       id,
       projectId,
       documentId: draft.anchor.documentId,
-      kind: "author-intent",
+      kind,
       text: draft.text,
       anchor: draft.anchor,
       createdAt: now

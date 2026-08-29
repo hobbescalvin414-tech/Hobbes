@@ -40,6 +40,10 @@ The main window uses context isolation, no Node integration, and the Chromium sa
 
 The Stuck task can read the selected text, nearby text, the document, and author notes. It cannot write the manuscript. Its only durable output is an `IntentDraft` explicitly confirmed by the author and then saved as an `author-intent` annotation. The short exchange itself is not long-term memory.
 
+### Side panel
+
+Annotations do not render as manuscript blocks. The right side panel owns both saved tags and the bounded Stuck interaction. Selecting manuscript text and choosing **Add tag** from its context menu opens an input card beside that text. After saving, the tag stays at the same anchored position. The manuscript and tags share the page scroll so they move together. The manuscript remains visually and structurally separate.
+
 ### Scope
 
 The skeleton does not include a full knowledge graph, AI memory, a real model provider, text generation, version branches, DOCX, cloud sync, MCP, sub-agents, mobile support, or visual polish.

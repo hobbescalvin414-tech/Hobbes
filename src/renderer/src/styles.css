@@ -13,11 +13,15 @@ button:disabled { cursor: default; opacity: 0.45; }
 
 .app-shell {
   display: grid;
-  grid-template-columns: 220px minmax(520px, 1fr) 300px;
+  grid-template-columns: 220px minmax(520px, 1fr) 340px;
   min-height: 100vh;
+  align-items: start;
 }
 
 .chapters {
+  position: sticky;
+  top: 0;
+  height: 100vh;
   padding: 36px 20px;
   border-right: 1px solid #ded8cc;
   background: #eee8dd;
@@ -36,17 +40,32 @@ button:disabled { cursor: default; opacity: 0.45; }
 .manuscript { max-width: 760px; min-height: 520px; margin: 0 auto; outline: none; font-family: Georgia, "Songti SC", serif; font-size: 19px; line-height: 1.95; }
 .manuscript p { margin: 0 0 1em; }
 .manuscript ::selection { background: #eadfb8; }
+.text-menu { position: fixed; z-index: 20; padding: 5px; border: 1px solid #cbc2b4; border-radius: 8px; background: #fffdf8; box-shadow: 0 10px 30px rgb(63 55 44 / 18%); }
+.text-menu button { padding: 7px 11px; border: 0; border-radius: 5px; background: transparent; color: #3f3931; }
+.text-menu button:hover { background: #eee8dd; }
 
-.stuck-panel { padding: 36px 24px; border-left: 1px solid #ded8cc; background: #f3eee4; }
+.side-panel { display: flex; min-height: 100vh; align-self: stretch; flex-direction: column; border-left: 1px solid #ded8cc; background: #f3eee4; }
+.side-tabs { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; padding: 12px; gap: 6px; border-bottom: 1px solid #ded8cc; background: #f3eee4; }
+.side-tabs button { padding: 9px; border: 0; border-radius: 7px; background: transparent; color: #766f64; }
+.side-tabs button.active { background: #fffaf0; color: #2b2925; }
+.stuck-panel { flex: 1; min-height: calc(100vh - 62px); padding: 24px; }
 .quiet-panel { color: #766f64; font-size: 14px; }
-.stuck-panel button { padding: 9px 14px; border: 1px solid #514a40; border-radius: 7px; background: #514a40; color: white; }
-.stuck-panel button.secondary { background: transparent; color: #514a40; }
+.stuck-panel button, .tag-panel button { padding: 9px 14px; border: 1px solid #514a40; border-radius: 7px; background: #514a40; color: white; }
+.stuck-panel button.secondary, .tag-panel button.secondary { background: transparent; color: #514a40; }
 .recognition { line-height: 1.6; color: #5f594f; }
 .question { margin: 26px 0 14px; font-family: Georgia, "Songti SC", serif; font-size: 18px; line-height: 1.55; }
-.stuck-panel textarea { width: 100%; resize: vertical; padding: 10px; border: 1px solid #cfc6b8; border-radius: 7px; background: #fffdf8; line-height: 1.5; }
+.stuck-panel textarea, .tag-panel textarea { width: 100%; resize: vertical; padding: 10px; border: 1px solid #cfc6b8; border-radius: 7px; background: #fffdf8; line-height: 1.5; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.intent-draft, .saved-intents p { padding: 12px 14px; border-left: 3px solid #a49368; background: #fffaf0; line-height: 1.6; }
+.intent-draft { padding: 12px 14px; border-left: 3px solid #a49368; background: #fffaf0; line-height: 1.6; }
 .trace { margin-top: 22px; color: #91897d; font-size: 11px; line-height: 1.5; }
 .error { color: #a33b32; font-size: 13px; }
-.saved-intents { max-width: 760px; margin: 48px auto 0; }
+.tag-panel { display: flex; flex: 1; min-height: calc(100vh - 62px); flex-direction: column; }
+.tag-list { position: relative; flex: 1; }
+.empty-note { color: #81796d; font-size: 14px; line-height: 1.6; }
+.tag-card { position: absolute; left: 20px; right: 20px; padding: 13px 14px; border: 1px solid #ddd4c7; border-radius: 9px; background: #fffaf0; }
+.tag-compose { position: absolute; left: 20px; right: 20px; padding: 13px 14px; border: 1px solid #b9aa8c; border-radius: 9px; background: #fffdf8; box-shadow: 0 10px 30px rgb(63 55 44 / 12%); }
+.tag-card p { margin: 0; line-height: 1.55; }
+.tag-kind { color: #8a806f; font-size: 11px; letter-spacing: 0.05em; }
+.tag-quote { margin: 8px 0 !important; color: #71695e; font-family: Georgia, "Songti SC", serif; font-size: 13px; }
+.tag-target { margin: 0 0 9px; color: #81796d; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .loading { display: grid; min-height: 100vh; place-items: center; color: #766f64; }

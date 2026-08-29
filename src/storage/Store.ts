@@ -1,4 +1,4 @@
-import type { Annotation, AuthorIntent, IntentDraft } from "../domain/annotation";
+import type { Annotation, AuthorIntent, AuthorTag, IntentDraft, TagDraft } from "../domain/annotation";
 import type { Document, DocumentContent } from "../domain/document";
 import type { ProjectData } from "../domain/project";
 
@@ -8,5 +8,6 @@ export interface Store {
   saveDocument(id: string, content: DocumentContent): Document;
   listAnnotations(documentId: string): Annotation[];
   saveIntent(projectId: string, draft: IntentDraft): AuthorIntent;
+  saveTag(projectId: string, draft: TagDraft): AuthorTag;
   close(): void;
 }

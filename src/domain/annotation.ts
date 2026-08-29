@@ -22,7 +22,16 @@ export type AuthorIntent = Annotation & {
   kind: "author-intent";
 };
 
+export type AuthorTag = Annotation & {
+  kind: "author-note";
+};
+
 export type IntentDraft = {
+  text: string;
+  anchor: TextAnchor;
+};
+
+export type TagDraft = {
   text: string;
   anchor: TextAnchor;
 };

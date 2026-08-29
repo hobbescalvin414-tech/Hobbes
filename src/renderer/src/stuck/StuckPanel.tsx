@@ -77,18 +77,18 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
 
   if (!question) {
     return (
-      <aside className="stuck-panel quiet-panel">
+      <section className="stuck-panel quiet-panel">
         <p>选择一段正文，在需要聚焦时再邀请 Hobbes。</p>
         <button disabled={!selection || busy} onClick={() => void start()}>
           {busy ? "正在阅读…" : "Stuck?"}
         </button>
         {error && <p className="error">{error}</p>}
-      </aside>
+      </section>
     );
   }
 
   return (
-    <aside className="stuck-panel">
+    <section className="stuck-panel">
       <p className="recognition">{draft?.recognition ?? question.recognition}</p>
       {!draft ? (
         <>
@@ -119,6 +119,6 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
       )}
       <p className="trace">内部步骤 {draft?.steps ?? question.steps} · 只读工具 {(draft?.tools ?? question.tools).join("、")}</p>
       {error && <p className="error">{error}</p>}
-    </aside>
+    </section>
   );
 }

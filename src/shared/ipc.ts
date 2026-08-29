@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AuthorIntent } from "../domain/annotation";
+import type { AuthorIntent, AuthorTag } from "../domain/annotation";
 import type { Document, DocumentContent } from "../domain/document";
 import type { ProjectData } from "../domain/project";
 import type { StuckDraft, StuckQuestion } from "./stuck";
@@ -20,12 +20,24 @@ export const saveDocumentSchema = z.object({
   content: documentContentSchema
 });
 
-export const startStuckSchema = z
+const selectionSchema = z
   .object({
-    documentId: z.string().min(1),
     from: z.number().int().nonnegative(),
     to: z.number().int().positive(),
     quote: z.string().trim().min(1).max(10_000)
+  })
+  .refine((value) => value.to > value.from, { message: "Selection must not be empty" });
+
+export const addTagSchema = z.object({
+  documentId: z.string().min(1),
+  text: z.string().trim().min(1).max(2_000),
+  selection: selectionSchema
+});
+
+export const startStuckSchema = z
+  .object({
+    documentId: z.string().min(1),
+    ...selectionSchema.shape
   })
   .refine((value) => value.to > value.from, { message: "Selection must not be empty" });
 
@@ -41,6 +53,7 @@ export const sessionSchema = z.object({
 export interface HobbesApi {
   openProject(): Promise<ProjectData>;
   saveDocument(input: z.input<typeof saveDocumentSchema>): Promise<Document>;
+  addTag(input: z.input<typeof addTagSchema>): Promise<AuthorTag>;
   startStuck(input: z.input<typeof startStuckSchema>): Promise<StuckQuestion>;
   replyStuck(input: z.input<typeof replyStuckSchema>): Promise<StuckDraft>;
   saveStuck(input: z.input<typeof sessionSchema>): Promise<AuthorIntent>;

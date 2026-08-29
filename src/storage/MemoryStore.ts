@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Annotation, AuthorIntent, IntentDraft } from "../domain/annotation";
+import type { Annotation, AuthorIntent, AuthorTag, IntentDraft, TagDraft } from "../domain/annotation";
 import { emptyDocumentContent, type Document, type DocumentContent } from "../domain/document";
 import type { Project, ProjectData } from "../domain/project";
 import type { Store } from "./Store";
@@ -55,21 +55,33 @@ export class MemoryStore implements Store {
   }
 
   saveIntent(projectId: string, draft: IntentDraft): AuthorIntent {
+    return this.saveAnnotation(projectId, draft, "author-intent") as AuthorIntent;
+  }
+
+  saveTag(projectId: string, draft: TagDraft): AuthorTag {
+    return this.saveAnnotation(projectId, draft, "author-note") as AuthorTag;
+  }
+
+  private saveAnnotation(
+    projectId: string,
+    draft: IntentDraft | TagDraft,
+    kind: "author-intent" | "author-note"
+  ): Annotation {
     const document = this.documents.find((item) => item.id === draft.anchor.documentId);
     if (!document || document.projectId !== projectId) {
       throw new Error("Document not found in project");
     }
-    const intent: AuthorIntent = {
+    const annotation: Annotation = {
       id: randomUUID(),
       projectId,
       documentId: document.id,
-      kind: "author-intent",
+      kind,
       text: draft.text,
       anchor: structuredClone(draft.anchor),
       createdAt: new Date().toISOString()
     };
-    this.annotations.push(intent);
-    return structuredClone(intent);
+    this.annotations.push(annotation);
+    return structuredClone(annotation);
   }
 
   close(): void {}

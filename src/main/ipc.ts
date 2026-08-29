@@ -2,8 +2,10 @@ import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import type { DocumentService } from "../app/documentService";
 import type { ProjectService } from "../app/projectService";
 import type { StuckService } from "../app/stuckService";
+import type { TagService } from "../app/tagService";
 import { channels } from "../shared/channels";
 import {
+  addTagSchema,
   replyStuckSchema,
   saveDocumentSchema,
   sessionSchema,
@@ -14,6 +16,7 @@ type Services = {
   project: ProjectService;
   document: DocumentService;
   stuck: StuckService;
+  tag: TagService;
 };
 
 function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
@@ -31,6 +34,10 @@ export function registerIpc(window: BrowserWindow, services: Services): void {
     assertSender(event, window);
     const input = saveDocumentSchema.parse(value);
     return services.document.save(input.id, input.content);
+  });
+  ipcMain.handle(channels.addTag, (event, value: unknown) => {
+    assertSender(event, window);
+    return services.tag.add(addTagSchema.parse(value));
   });
   ipcMain.handle(channels.startStuck, async (event, value: unknown) => {
     assertSender(event, window);

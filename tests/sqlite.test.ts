@@ -24,6 +24,10 @@ describe("SqliteStore", () => {
       schemaVersion: 1,
       value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "新的正文" }] }] }
     });
+    first.saveTag(opened.project.id, {
+      text: "章节标签",
+      anchor: { documentId: document.id, revision: saved.revision, from: 0, to: 0, quote: "" }
+    });
     first.close();
 
     const second = new SqliteStore(path);
@@ -32,6 +36,7 @@ describe("SqliteStore", () => {
     expect(reopened.project.id).toBe(opened.project.id);
     expect(reopened.documents[0].revision).toBe(saved.revision);
     expect(reopened.documents[0].content).toEqual(saved.content);
+    expect(reopened.annotations[0]).toMatchObject({ kind: "author-note", text: "章节标签" });
     second.close();
   });
 });
