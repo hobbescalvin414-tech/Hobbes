@@ -6,7 +6,7 @@ import type { Selection } from "../editor/Editor";
 type Props = {
   documentId: string;
   selection: Selection | null;
-  onStart(selection: Selection): Promise<StuckQuestion>;
+  onStart(selection: Selection, requestId: string): Promise<StuckQuestion>;
   onSaved(intent: AuthorIntent): void;
 };
 
@@ -17,6 +17,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const session = useRef<string | null>(null);
+  const activeRequest = useRef<string | null>(null);
 
   useEffect(() => {
     setQuestion(null);
@@ -24,6 +25,10 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
     setAnswer("");
     setError(null);
     return () => {
+      if (activeRequest.current) {
+        void window.hobbes.cancelStuck({ requestId: activeRequest.current });
+        activeRequest.current = null;
+      }
       if (session.current) {
         void window.hobbes.discardStuck({ sessionId: session.current });
         session.current = null;
@@ -35,14 +40,22 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
     if (!selection) return;
     setBusy(true);
     setError(null);
+    const requestId = crypto.randomUUID();
+    activeRequest.current = requestId;
     try {
-      const started = await onStart(selection);
+      const started = await onStart(selection, requestId);
+      if (activeRequest.current !== requestId) return;
       session.current = started.sessionId;
       setQuestion(started);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "无法启动 Stuck? 任务");
+      if (activeRequest.current === requestId) {
+        setError(cause instanceof Error ? cause.message : "无法启动 Stuck? 任务");
+      }
     } finally {
-      setBusy(false);
+      if (activeRequest.current === requestId) {
+        activeRequest.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -50,12 +63,20 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
     if (!question || !answer.trim()) return;
     setBusy(true);
     setError(null);
+    const requestId = crypto.randomUUID();
+    activeRequest.current = requestId;
     try {
-      setDraft(await window.hobbes.replyStuck({ sessionId: question.sessionId, text: answer }));
+      const nextDraft = await window.hobbes.replyStuck({ sessionId: question.sessionId, requestId, text: answer });
+      if (activeRequest.current === requestId) setDraft(nextDraft);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "无法生成意图草稿");
+      if (activeRequest.current === requestId) {
+        setError(cause instanceof Error ? cause.message : "无法生成意图草稿");
+      }
     } finally {
-      setBusy(false);
+      if (activeRequest.current === requestId) {
+        activeRequest.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -74,6 +95,10 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
   };
 
   const close = (): void => {
+    if (activeRequest.current) {
+      void window.hobbes.cancelStuck({ requestId: activeRequest.current });
+      activeRequest.current = null;
+    }
     const sessionId = draft?.sessionId ?? question?.sessionId;
     if (sessionId) {
       void window.hobbes.discardStuck({ sessionId });
@@ -82,6 +107,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
     setQuestion(null);
     setDraft(null);
     setAnswer("");
+    setBusy(false);
     setError(null);
   };
 
@@ -92,6 +118,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
         <button disabled={!selection || busy} onClick={() => void start()}>
           {busy ? "正在阅读…" : "Stuck?"}
         </button>
+        {busy && <button className="secondary" onClick={close}>取消</button>}
         {error && <p className="error">{error}</p>}
       </section>
     );
@@ -111,7 +138,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
             rows={4}
           />
           <div className="actions">
-            <button className="secondary" onClick={close}>放弃</button>
+            <button className="secondary" onClick={close}>{busy ? "取消" : "放弃"}</button>
             <button disabled={!answer.trim() || busy} onClick={() => void reply()}>
               {busy ? "整理中…" : "继续"}
             </button>
@@ -127,7 +154,10 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
           </div>
         </>
       )}
-      <p className="trace">内部步骤 {draft?.steps ?? question.steps} · 只读工具 {(draft?.tools ?? question.tools).join("、")}</p>
+      <p className="trace">
+        模型 {(draft?.provenance ?? question.provenance).model} · 调用 {(draft?.usage ?? question.usage).modelCalls} 次 ·
+        内部步骤 {draft?.steps ?? question.steps} · 只读工具 {(draft?.tools ?? question.tools).join("、")}
+      </p>
       {error && <p className="error">{error}</p>}
     </section>
   );

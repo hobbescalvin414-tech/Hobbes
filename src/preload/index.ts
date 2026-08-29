@@ -15,6 +15,7 @@ const api: HobbesApi = {
   deleteTag: (input) => ipcRenderer.invoke(channels.deleteTag, input),
   startStuck: (input) => ipcRenderer.invoke(channels.startStuck, input),
   replyStuck: (input) => ipcRenderer.invoke(channels.replyStuck, input),
+  cancelStuck: (input) => ipcRenderer.invoke(channels.cancelStuck, input),
   saveStuck: (input) => ipcRenderer.invoke(channels.saveStuck, input),
   discardStuck: (input) => ipcRenderer.invoke(channels.discardStuck, input)
 };

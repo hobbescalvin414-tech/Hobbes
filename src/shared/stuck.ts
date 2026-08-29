@@ -1,17 +1,34 @@
 import type { IntentDraft } from "../domain/annotation";
 
-export type StuckQuestion = {
+export type StuckTrace = {
+  steps: number;
+  tools: string[];
+  provenance: {
+    invocationId: string;
+    provider: string;
+    model: string;
+    taskVersion: number;
+    promptVersion: string;
+    schemaVersion: string;
+    finishReason: string;
+    inputRevision?: number;
+  };
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    modelCalls: number;
+  };
+};
+
+export type StuckQuestion = StuckTrace & {
   sessionId: string;
   recognition: string;
   question: string;
-  steps: number;
-  tools: string[];
 };
 
-export type StuckDraft = {
+export type StuckDraft = StuckTrace & {
   sessionId: string;
   recognition: string;
   draft: IntentDraft;
-  steps: number;
-  tools: string[];
 };

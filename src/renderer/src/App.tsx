@@ -78,10 +78,10 @@ export function App(): React.JSX.Element {
     await saves.flush(active.id);
   };
 
-  const startStuck = async (currentSelection: Selection): Promise<StuckQuestion> => {
+  const startStuck = async (currentSelection: Selection, requestId: string): Promise<StuckQuestion> => {
     if (!active) throw new Error("No active document");
     await saveNow();
-    return window.hobbes.startStuck({ documentId: active.id, ...currentSelection });
+    return window.hobbes.startStuck({ documentId: active.id, requestId, ...currentSelection });
   };
 
   const addTag = async (text: string, currentSelection: Selection): Promise<AuthorTag> => {

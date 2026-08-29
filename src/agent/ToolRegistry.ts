@@ -1,8 +1,8 @@
 import type { Document } from "../domain/document";
 import type { TextAnchor } from "../domain/annotation";
 import type { Store } from "../storage/Store";
-import type { TaskProfile } from "./TaskProfile";
-import type { JsonValue } from "../shared/json";
+import type { JsonObject, JsonValue } from "../shared/json";
+import { AgentError, abortError } from "./AgentError";
 
 export type ToolCall = {
   id: string;
@@ -22,10 +22,21 @@ export type ToolContext = {
   anchor: TextAnchor;
 };
 
-export type Tool = {
+export type ToolRunContext = ToolContext & {
+  signal: AbortSignal;
+  deadline: number;
+};
+
+export type ToolDefinition = {
   name: string;
-  permission: keyof TaskProfile<unknown>["permissions"];
-  run(input: JsonValue, context: ToolContext): JsonValue;
+  description: string;
+  inputSchema: JsonObject;
+};
+
+export type Tool = ToolDefinition & {
+  capability: string;
+  parseInput(input: JsonValue): JsonValue;
+  run(input: JsonValue, context: ToolRunContext): JsonValue | Promise<JsonValue>;
 };
 
 export class ToolRegistry {
@@ -38,22 +49,38 @@ export class ToolRegistry {
     this.tools.set(tool.name, tool);
   }
 
-  run(
+  definitions(allowed: string[], capabilities: string[]): ToolDefinition[] {
+    return allowed.map((name) => {
+      const tool = this.getAllowed(name, allowed, capabilities);
+      return { name: tool.name, description: tool.description, inputSchema: tool.inputSchema };
+    });
+  }
+
+  async run(
     call: ToolCall,
     allowed: string[],
-    permissions: TaskProfile<unknown>["permissions"],
-    context: ToolContext
-  ): ToolResult {
-    if (!allowed.includes(call.name)) {
-      throw new Error(`Tool is not allowed: ${call.name}`);
+    capabilities: string[],
+    context: ToolRunContext
+  ): Promise<ToolResult> {
+    if (context.signal.aborted) throw abortError(context.signal);
+    if (Date.now() >= context.deadline) throw new AgentError("deadline", "Task deadline exceeded");
+    const tool = this.getAllowed(call.name, allowed, capabilities);
+    try {
+      const input = tool.parseInput(call.input);
+      return { id: call.id, name: call.name, output: await tool.run(input, context) };
+    } catch (cause) {
+      if (cause instanceof AgentError) throw cause;
+      throw new AgentError("tool", `Tool failed: ${call.name}`, false, { cause });
     }
-    const tool = this.tools.get(call.name);
-    if (!tool) {
-      throw new Error(`Tool not found: ${call.name}`);
+  }
+
+  private getAllowed(name: string, allowed: string[], capabilities: string[]): Tool {
+    if (!allowed.includes(name)) throw new AgentError("tool", `Tool is not allowed: ${name}`);
+    const tool = this.tools.get(name);
+    if (!tool) throw new AgentError("tool", `Tool not found: ${name}`);
+    if (!capabilities.includes(tool.capability)) {
+      throw new AgentError("tool", `Tool capability is not allowed: ${tool.capability}`);
     }
-    if (!permissions[tool.permission]) {
-      throw new Error(`Tool permission is not allowed: ${tool.permission}`);
-    }
-    return { id: call.id, name: call.name, output: tool.run(call.input, context) };
+    return tool;
   }
 }

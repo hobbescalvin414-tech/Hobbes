@@ -6,6 +6,7 @@ import type { TagService } from "../app/tagService";
 import { channels } from "../shared/channels";
 import {
   addTagSchema,
+  cancelStuckSchema,
   deleteTagSchema,
   replyStuckSchema,
   saveDocumentSchema,
@@ -27,6 +28,17 @@ function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
 }
 
 export function registerIpc(window: BrowserWindow, services: Services, closeWindow: () => void): void {
+  const activeStuck = new Map<string, AbortController>();
+  const runStuck = async <T>(requestId: string, operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    if (activeStuck.has(requestId)) throw new Error("Duplicate Stuck request ID");
+    const controller = new AbortController();
+    activeStuck.set(requestId, controller);
+    try {
+      return await operation(controller.signal);
+    } finally {
+      activeStuck.delete(requestId);
+    }
+  };
   ipcMain.handle(channels.openProject, (event) => {
     assertSender(event, window);
     return services.project.open();
@@ -50,12 +62,18 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   ipcMain.handle(channels.startStuck, async (event, value: unknown) => {
     assertSender(event, window);
-    return services.stuck.start(startStuckSchema.parse(value));
+    const input = startStuckSchema.parse(value);
+    return runStuck(input.requestId, (signal) => services.stuck.start(input, signal));
   });
   ipcMain.handle(channels.replyStuck, async (event, value: unknown) => {
     assertSender(event, window);
     const input = replyStuckSchema.parse(value);
-    return services.stuck.reply(input.sessionId, input.text);
+    return runStuck(input.requestId, (signal) => services.stuck.reply(input.sessionId, input.text, signal));
+  });
+  ipcMain.handle(channels.cancelStuck, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = cancelStuckSchema.parse(value);
+    activeStuck.get(input.requestId)?.abort();
   });
   ipcMain.handle(channels.saveStuck, (event, value: unknown) => {
     assertSender(event, window);

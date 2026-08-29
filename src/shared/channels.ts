@@ -7,6 +7,7 @@ export const channels = {
   deleteTag: "tag:delete",
   startStuck: "stuck:start",
   replyStuck: "stuck:reply",
+  cancelStuck: "stuck:cancel",
   saveStuck: "stuck:save",
   discardStuck: "stuck:discard"
 } as const;

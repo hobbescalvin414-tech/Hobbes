@@ -1,7 +1,8 @@
-import type { JsonValue } from "../shared/json";
+import type { JsonObject, JsonValue } from "../shared/json";
 
 export type TaskLimits = {
   maxSteps: number;
+  maxToolCalls: number;
   maxTimeMs: number;
   maxInputTokens: number;
   maxOutputTokens: number;
@@ -9,13 +10,13 @@ export type TaskLimits = {
 
 export type TaskProfile<Output> = {
   id: string;
+  version: number;
+  promptVersion: string;
+  schemaVersion: string;
   prompt: string;
   tools: string[];
+  outputSchema: JsonObject;
   limits: TaskLimits;
-  permissions: {
-    readDocument: boolean;
-    writeDocument: boolean;
-  };
-  save: "confirmed-intent-only";
+  capabilities: string[];
   parseOutput(value: JsonValue): Output;
 };

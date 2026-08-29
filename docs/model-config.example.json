@@ -1,0 +1,7 @@
+{
+  "provider": "deepseek",
+  "baseURL": "https://api.deepseek.com",
+  "model": "deepseek-chat",
+  "apiKey": "replace-with-your-api-key",
+  "maxRetries": 2
+}

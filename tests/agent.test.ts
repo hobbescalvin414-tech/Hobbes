@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AgentCore } from "../src/agent/AgentCore";
+import type { ModelGateway } from "../src/agent/ModelGateway";
 import { MockModel } from "../src/agent/mockModel";
 import { stuckProfile } from "../src/agent/stuckProfile";
 import { createTools } from "../src/agent/tools";
@@ -30,30 +31,49 @@ describe("AgentCore", () => {
     expect(result.steps).toBe(2);
     expect(result.tools).toEqual(["readSelection", "readNearbyText", "readAuthorNotes"]);
     expect(result.output.question).toContain("最需要确定");
-    expect(stuckProfile.permissions.writeDocument).toBe(false);
+    expect(stuckProfile.capabilities).not.toContain("manuscript:write");
+    expect(result.messages.map((message) => message.role)).toEqual([
+      "system", "user", "assistant", "tool", "tool", "tool", "assistant"
+    ]);
+    expect(result.summary).toMatchObject({
+      taskId: "stuck",
+      taskVersion: 1,
+      provider: "mock",
+      model: "deterministic",
+      finishReason: "stop"
+    });
   });
 
-  it("enforces tool permissions in addition to the allowlist", () => {
+  it("enforces tool capabilities in addition to the allowlist", async () => {
     const store = new MemoryStore();
     const document = store.openProject().documents[0];
     const tools = new ToolRegistry();
-    tools.add({ name: "write", permission: "writeDocument", run: () => null });
+    tools.add({
+      name: "write",
+      description: "Write manuscript text",
+      inputSchema: { type: "object" },
+      capability: "manuscript:write",
+      parseInput: (input) => input,
+      run: () => null
+    });
 
-    expect(() =>
+    await expect(
       tools.run(
-        { id: "write-1", name: "write", input: null },
+        { id: "write-1", name: "write", input: {} },
         ["write"],
-        { readDocument: true, writeDocument: false },
+        ["manuscript:read"],
         {
           store,
           document,
-          anchor: { documentId: document.id, revision: 1, from: 1, to: 2, quote: "从" }
+          anchor: { documentId: document.id, revision: 1, from: 1, to: 2, quote: "从" },
+          signal: new AbortController().signal,
+          deadline: Date.now() + 1_000
         }
       )
-    ).toThrow("Tool permission is not allowed");
+    ).rejects.toThrow("Tool capability is not allowed");
   });
 
-  it("uses the anchor position to disambiguate repeated selected text", () => {
+  it("uses the anchor position to disambiguate repeated selected text", async () => {
     const store = new MemoryStore();
     const original = store.openProject().documents[0];
     const firstContext = `FIRST-${"a".repeat(400)}重复句`;
@@ -65,10 +85,10 @@ describe("AgentCore", () => {
       original.revision
     );
     const secondIndex = text.lastIndexOf("重复句");
-    const result = createTools().run(
-      { id: "nearby", name: "readNearbyText", input: null },
+    const result = await createTools().run(
+      { id: "nearby", name: "readNearbyText", input: {} },
       ["readNearbyText"],
-      { readDocument: true, writeDocument: false },
+      ["manuscript:read"],
       {
         store,
         document,
@@ -78,11 +98,59 @@ describe("AgentCore", () => {
           from: secondIndex + 1,
           to: secondIndex + 4,
           quote: "重复句"
-        }
+        },
+        signal: new AbortController().signal,
+        deadline: Date.now() + 1_000
       }
     );
 
     expect(result.output).toContain("SECOND");
     expect(result.output).not.toContain("FIRST");
+  });
+
+  it("propagates cancellation to an in-flight model call", async () => {
+    const model: ModelGateway = {
+      next: (request) => new Promise((_resolve, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+      })
+    };
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    const controller = new AbortController();
+    const run = new AgentCore(model, createTools()).run(
+      stuckProfile,
+      { stage: "start" },
+      {
+        store,
+        document,
+        anchor: { documentId: document.id, revision: 1, from: 1, to: 6, quote: "从这里开始" }
+      },
+      { signal: controller.signal }
+    );
+
+    controller.abort();
+
+    await expect(run).rejects.toMatchObject({ kind: "cancelled" });
+  });
+
+  it("aborts the provider when the invocation deadline expires", async () => {
+    const model: ModelGateway = {
+      next: (request) => new Promise((_resolve, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+      })
+    };
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    const run = new AgentCore(model, createTools()).run(
+      { ...stuckProfile, limits: { ...stuckProfile.limits, maxTimeMs: 5 } },
+      { stage: "start" },
+      {
+        store,
+        document,
+        anchor: { documentId: document.id, revision: 1, from: 1, to: 6, quote: "从这里开始" }
+      }
+    );
+
+    await expect(run).rejects.toMatchObject({ kind: "deadline" });
   });
 });

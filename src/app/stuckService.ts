@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentCore } from "../agent/AgentCore";
+import type { AgentCore, AgentSummary } from "../agent/AgentCore";
 import { stuckProfile } from "../agent/stuckProfile";
 import type { AuthorIntent, IntentDraft, TextAnchor } from "../domain/annotation";
 import { getDocumentText } from "../domain/document";
@@ -20,7 +20,10 @@ export class StuckService {
     private readonly agent: AgentCore
   ) {}
 
-  async start(input: { documentId: string; from: number; to: number; quote: string }): Promise<StuckQuestion> {
+  async start(
+    input: { documentId: string; from: number; to: number; quote: string },
+    signal?: AbortSignal
+  ): Promise<StuckQuestion> {
     const document = this.store.getDocument(input.documentId);
     if (!document) {
       throw new Error("Document not found");
@@ -35,7 +38,12 @@ export class StuckService {
     if (!getDocumentText(document.content).includes(anchor.quote)) {
       throw new Error("Selection does not match the saved document");
     }
-    const result = await this.agent.run(stuckProfile, { stage: "start" }, { store: this.store, document, anchor });
+    const result = await this.agent.run(
+      stuckProfile,
+      { stage: "start" },
+      { store: this.store, document, anchor },
+      { signal, inputRevision: document.revision }
+    );
     if (!result.output.question || result.output.done) {
       throw new Error("Stuck task did not return a question");
     }
@@ -50,11 +58,13 @@ export class StuckService {
       recognition: result.output.recognition,
       question: result.output.question,
       steps: result.steps,
-      tools: result.tools
+      tools: result.tools,
+      provenance: this.provenance(result.summary),
+      usage: result.summary.usage
     };
   }
 
-  async reply(sessionId: string, reply: string): Promise<StuckDraft> {
+  async reply(sessionId: string, reply: string, signal?: AbortSignal): Promise<StuckDraft> {
     const session = this.getSession(sessionId);
     const document = this.store.getDocument(session.anchor.documentId);
     if (!document) {
@@ -66,7 +76,8 @@ export class StuckService {
     const result = await this.agent.run(
       stuckProfile,
       { stage: "reply", reply: reply.trim() },
-      { store: this.store, document, anchor: session.anchor }
+      { store: this.store, document, anchor: session.anchor },
+      { signal, inputRevision: document.revision }
     );
     if (!result.output.intent || !result.output.done) {
       throw new Error("Stuck task did not return an intent draft");
@@ -78,7 +89,9 @@ export class StuckService {
       recognition: result.output.recognition,
       draft,
       steps: result.steps,
-      tools: result.tools
+      tools: result.tools,
+      provenance: this.provenance(result.summary),
+      usage: result.summary.usage
     };
   }
 
@@ -106,5 +119,18 @@ export class StuckService {
       throw new Error("Stuck session not found");
     }
     return session;
+  }
+
+  private provenance(summary: AgentSummary): StuckQuestion["provenance"] {
+    return {
+      invocationId: summary.invocationId,
+      provider: summary.provider,
+      model: summary.model,
+      taskVersion: summary.taskVersion,
+      promptVersion: summary.promptVersion,
+      schemaVersion: summary.schemaVersion,
+      finishReason: summary.finishReason,
+      inputRevision: summary.inputRevision
+    };
   }
 }

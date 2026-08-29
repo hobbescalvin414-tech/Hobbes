@@ -1,7 +1,6 @@
 import { app, BrowserWindow } from "electron";
 import { join } from "node:path";
 import { AgentCore } from "../agent/AgentCore";
-import { MockModel } from "../agent/mockModel";
 import { createTools } from "../agent/tools";
 import { DocumentService } from "../app/documentService";
 import { ProjectService } from "../app/projectService";
@@ -10,14 +9,16 @@ import { TagService } from "../app/tagService";
 import { channels } from "../shared/channels";
 import { SqliteStore } from "../storage/SqliteStore";
 import { clearIpc, registerIpc } from "./ipc";
+import { createConfiguredModel, FileModelConfigSource } from "./modelConfig";
 import { createWindow } from "./window";
 
 let closeStore: (() => void) | null = null;
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const store = new SqliteStore(join(app.getPath("userData"), "hobbes.sqlite"));
   closeStore = () => store.close();
-  const agent = new AgentCore(new MockModel(), createTools());
+  const model = await createConfiguredModel(new FileModelConfigSource(join(app.getPath("userData"), "config.json")));
+  const agent = new AgentCore(model, createTools());
   const services = {
     project: new ProjectService(store),
     document: new DocumentService(store),

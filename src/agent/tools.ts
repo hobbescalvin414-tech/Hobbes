@@ -1,6 +1,13 @@
 import { getDocumentText } from "../domain/document";
 import { ToolRegistry, type ToolContext } from "./ToolRegistry";
 
+function parseEmptyInput(input: unknown): Record<string, never> {
+  if (typeof input !== "object" || input === null || Array.isArray(input) || Object.keys(input).length > 0) {
+    throw new Error("Tool input must be an empty object");
+  }
+  return {};
+}
+
 function nearbyText(context: ToolContext): string {
   const text = getDocumentText(context.document.content);
   let quoteIndex = text.indexOf(context.anchor.quote);
@@ -26,22 +33,34 @@ export function createTools(): ToolRegistry {
   const tools = new ToolRegistry();
   tools.add({
     name: "readSelection",
-    permission: "readDocument",
+    description: "Read the exact manuscript text selected by the author.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    capability: "manuscript:read",
+    parseInput: parseEmptyInput,
     run: (_input, context) => context.anchor.quote
   });
   tools.add({
     name: "readNearbyText",
-    permission: "readDocument",
+    description: "Read a bounded window of manuscript text around the selected passage.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    capability: "manuscript:read",
+    parseInput: parseEmptyInput,
     run: (_input, context) => nearbyText(context)
   });
   tools.add({
     name: "readDocument",
-    permission: "readDocument",
+    description: "Read the current saved chapter when local context is insufficient.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    capability: "manuscript:read",
+    parseInput: parseEmptyInput,
     run: (_input, context) => getDocumentText(context.document.content)
   });
   tools.add({
     name: "readAuthorNotes",
-    permission: "readDocument",
+    description: "Read author-owned notes and confirmed intentions for the current chapter.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    capability: "author-annotations:read",
+    parseInput: parseEmptyInput,
     run: (_input, context) =>
       context.store
         .listAnnotations(context.document.id)

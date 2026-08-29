@@ -7,8 +7,9 @@ Hobbes is an author-first desktop writing environment. The current code is a wal
 - Electron desktop shell with a sandboxed renderer and narrow preload API.
 - React and Tiptap chapter editor.
 - Local SQLite storage through Node's built-in `node:sqlite` module.
-- A shared Agent Core configured by a Stuck task profile.
-- A deterministic mock model that performs read-only tool calls.
+- A provider-neutral Agent Core with complete model/tool message history and JSON Schemas.
+- An OpenAI-compatible gateway configured for DeepSeek by default.
+- Bounded retries, cancellation, deadlines, structured results, usage, and provenance.
 - Selection → focused question → author answer → intent draft → explicit save.
 - Selected text has an **Add tag** context-menu action and an inline editor popover.
 - Saved annotations live in a separate collapsible lane beside the manuscript.
@@ -32,6 +33,27 @@ Install and run:
 npm install
 npm run dev
 ```
+
+### Local model configuration
+
+Hobbes reads `config.json` only from Electron's local `userData` directory. It does not read a model key from the repository, project database, renderer, or environment variables.
+
+Typical paths are:
+
+- macOS: `~/Library/Application Support/Hobbes/config.json`
+- Windows: `%APPDATA%\Hobbes\config.json`
+- Linux: `~/.config/Hobbes/config.json`
+
+Copy [`docs/model-config.example.json`](docs/model-config.example.json) to that location, replace the placeholder key, and restrict the file to the current user. On macOS/Linux, for example:
+
+```bash
+mkdir -p "$HOME/Library/Application Support/Hobbes"
+install -m 600 docs/model-config.example.json "$HOME/Library/Application Support/Hobbes/config.json"
+```
+
+Then edit the copied file and restart `npm run dev`. `baseURL` is the API root; Hobbes appends `/chat/completions`. The V0 default is DeepSeek's OpenAI-compatible API with model `deepseek-chat`.
+
+V0 permits the API key to remain plaintext in this user-only local file. `FileModelConfigSource` is the boundary intended to move to the operating-system keychain later; no settings UI is included now. A missing file, invalid JSON/fields, or group/world-readable permissions on macOS/Linux produces a clear Stuck? error while leaving editing and saving available.
 
 Checks:
 
@@ -59,4 +81,4 @@ The dependency direction and deferred scope are recorded in [`docs/adr/0001-walk
 
 ## Current limits
 
-This is not a complete writing product. It does not include a real model provider, full text-anchor recovery, version history, project bundles, import/export, cloud sync, MCP, sub-agents, or a knowledge graph.
+This is not a complete writing product. It does not include full text-anchor recovery, version history, project bundles, import/export, cloud sync, MCP, sub-agents, project memory, or a knowledge graph.

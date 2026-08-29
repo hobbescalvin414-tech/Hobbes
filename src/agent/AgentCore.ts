@@ -1,12 +1,45 @@
-import type { ModelGateway } from "./ModelGateway";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { AgentError, abortError } from "./AgentError";
+import type { ModelGateway, ModelMessage, ModelProvenance, ModelUsage } from "./ModelGateway";
 import type { TaskProfile } from "./TaskProfile";
-import type { ToolContext, ToolRegistry, ToolResult } from "./ToolRegistry";
+import type { ToolContext, ToolRegistry } from "./ToolRegistry";
 import type { JsonValue } from "../shared/json";
+
+export type AgentStep = {
+  number: number;
+  finishReason: string;
+  toolCalls: { id: string; name: string }[];
+};
+
+export type AgentSummary = {
+  invocationId: string;
+  taskId: string;
+  taskVersion: number;
+  promptVersion: string;
+  schemaVersion: string;
+  provider: string;
+  model: string;
+  responseIds: string[];
+  finishReason: string;
+  inputRevision?: number;
+  startedAt: string;
+  finishedAt: string;
+  usage: ModelUsage & { modelCalls: number };
+};
 
 export type AgentResult<Output> = {
   output: Output;
   steps: number;
   tools: string[];
+  messages: ModelMessage[];
+  history: AgentStep[];
+  summary: AgentSummary;
+};
+
+export type AgentRunOptions = {
+  signal?: AbortSignal;
+  inputRevision?: number;
 };
 
 export class AgentCore {
@@ -15,64 +48,132 @@ export class AgentCore {
     private readonly tools: ToolRegistry
   ) {}
 
-  async run<Output>(profile: TaskProfile<Output>, input: JsonValue, context: ToolContext): Promise<AgentResult<Output>> {
-    const startedAt = Date.now();
-    const toolResults: ToolResult[] = [];
+  async run<Output>(
+    profile: TaskProfile<Output>,
+    input: JsonValue,
+    context: ToolContext,
+    options: AgentRunOptions = {}
+  ): Promise<AgentResult<Output>> {
+    const invocationId = randomUUID();
+    const startedAtMs = Date.now();
+    const deadline = startedAtMs + profile.limits.maxTimeMs;
+    const controller = new AbortController();
+    const cancel = (): void => controller.abort(options.signal?.reason ?? new AgentError("cancelled", "Task was cancelled"));
+    options.signal?.addEventListener("abort", cancel, { once: true });
+    if (options.signal?.aborted) cancel();
+    const timer = setTimeout(
+      () => controller.abort(new AgentError("deadline", "Task deadline exceeded")),
+      profile.limits.maxTimeMs
+    );
+    const messages: ModelMessage[] = [
+      { role: "system", content: profile.prompt },
+      { role: "user", content: JSON.stringify(input) }
+    ];
     const usedTools: string[] = [];
-    if (this.countTokens(input) > profile.limits.maxInputTokens) {
-      throw new Error("Task input is too large");
-    }
+    const history: AgentStep[] = [];
+    const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, modelCalls: 0 };
+    const provenances: ModelProvenance[] = [];
 
-    for (let step = 1; step <= profile.limits.maxSteps; step += 1) {
-      if (this.countTokens({ prompt: profile.prompt, input, toolResults }) > profile.limits.maxInputTokens) {
-        throw new Error("Task input is too large");
-      }
-      const timeLeft = profile.limits.maxTimeMs - (Date.now() - startedAt);
-      if (timeLeft <= 0) {
-        throw new Error("Task timed out");
-      }
-      const next = await this.withTimeout(
-        this.model.next({
-          taskId: profile.id,
-          prompt: profile.prompt,
-          input,
-          tools: profile.tools,
-          toolResults
-        }),
-        timeLeft
-      );
-      if (next.type === "done") {
-        if (this.countTokens(next.output) > profile.limits.maxOutputTokens) {
-          throw new Error("Task output is too large");
+    try {
+      this.checkInputBudget(messages, profile.limits.maxInputTokens);
+      for (let step = 1; step <= profile.limits.maxSteps; step += 1) {
+        if (controller.signal.aborted) throw abortError(controller.signal);
+        this.checkInputBudget(messages, profile.limits.maxInputTokens);
+        const next = await this.model.next({
+          task: {
+            id: profile.id,
+            version: profile.version,
+            promptVersion: profile.promptVersion,
+            schemaVersion: profile.schemaVersion
+          },
+          messages,
+          tools: this.tools.definitions(profile.tools, profile.capabilities),
+          outputSchema: profile.outputSchema,
+          maxOutputTokens: profile.limits.maxOutputTokens,
+          signal: controller.signal,
+          deadline
+        });
+        usage.inputTokens += next.usage.inputTokens;
+        usage.outputTokens += next.usage.outputTokens;
+        usage.totalTokens += next.usage.totalTokens;
+        usage.modelCalls += 1;
+        provenances.push(next.provenance);
+        messages.push(next.message);
+        history.push({
+          number: step,
+          finishReason: next.finishReason,
+          toolCalls: next.type === "tools" ? next.calls.map(({ id, name }) => ({ id, name })) : []
+        });
+
+        if (next.type === "done") {
+          if (this.countTokens(next.output) > profile.limits.maxOutputTokens) {
+            throw new AgentError("budget", "Task output is too large");
+          }
+          let output: Output;
+          try {
+            output = profile.parseOutput(next.output);
+          } catch (cause) {
+            throw new AgentError("validation", "Model output did not match the task schema", false, { cause });
+          }
+          const provenance = provenances.at(-1) ?? { provider: "unknown", model: "unknown" };
+          return {
+            output,
+            steps: step,
+            tools: usedTools,
+            messages,
+            history,
+            summary: {
+              invocationId,
+              taskId: profile.id,
+              taskVersion: profile.version,
+              promptVersion: profile.promptVersion,
+              schemaVersion: profile.schemaVersion,
+              provider: provenance.provider,
+              model: provenance.model,
+              responseIds: provenances.flatMap((item) => item.responseId ? [item.responseId] : []),
+              finishReason: next.finishReason,
+              inputRevision: options.inputRevision,
+              startedAt: new Date(startedAtMs).toISOString(),
+              finishedAt: new Date().toISOString(),
+              usage
+            }
+          };
         }
-        return {
-          output: profile.parseOutput(next.output),
-          steps: step,
-          tools: usedTools
-        };
+
+        if (usedTools.length + next.calls.length > profile.limits.maxToolCalls) {
+          throw new AgentError("budget", "Task reached its tool call limit");
+        }
+        for (const call of next.calls) {
+          const result = await this.tools.run(call, profile.tools, profile.capabilities, {
+            ...context,
+            signal: controller.signal,
+            deadline
+          });
+          usedTools.push(call.name);
+          messages.push({ role: "tool", callId: result.id, name: result.name, content: result.output });
+        }
       }
-      for (const call of next.calls) {
-        const result = this.tools.run(call, profile.tools, profile.permissions, context);
-        toolResults.push(result);
-        usedTools.push(call.name);
+      throw new AgentError("budget", "Task reached its step limit");
+    } catch (cause) {
+      if (controller.signal.aborted) throw abortError(controller.signal);
+      if (cause instanceof AgentError) throw cause;
+      if (cause instanceof z.ZodError) {
+        throw new AgentError("validation", "Model output did not match the task schema", false, { cause });
       }
+      throw new AgentError("provider", "Agent invocation failed", false, { cause });
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", cancel);
     }
-    throw new Error("Task reached its step limit");
+  }
+
+  private checkInputBudget(messages: ModelMessage[], maxTokens: number): void {
+    if (this.countTokens(messages as unknown as JsonValue) > maxTokens) {
+      throw new AgentError("budget", "Task input is too large");
+    }
   }
 
   private countTokens(value: JsonValue): number {
     return Math.ceil(JSON.stringify(value).length / 4);
-  }
-
-  private async withTimeout<T>(promise: Promise<T>, timeMs: number): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<T>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error("Task timed out")), timeMs);
-    });
-    try {
-      return await Promise.race([promise, timeout]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
   }
 }
