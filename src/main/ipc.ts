@@ -10,6 +10,7 @@ import {
   deleteTagSchema,
   replyStuckSchema,
   saveDocumentSchema,
+  saveStuckSchema,
   sessionSchema,
   startStuckSchema
 } from "../shared/ipc";
@@ -28,11 +29,11 @@ function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
 }
 
 export function registerIpc(window: BrowserWindow, services: Services, closeWindow: () => void): void {
-  const activeStuck = new Map<string, AbortController>();
-  const runStuck = async <T>(requestId: string, operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+  const activeStuck = new Map<string, { controller: AbortController; sessionId?: string }>();
+  const runStuck = async <T>(requestId: string, sessionId: string | undefined, operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
     if (activeStuck.has(requestId)) throw new Error("Duplicate Stuck request ID");
     const controller = new AbortController();
-    activeStuck.set(requestId, controller);
+    activeStuck.set(requestId, { controller, sessionId });
     try {
       return await operation(controller.signal);
     } finally {
@@ -63,25 +64,33 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.startStuck, async (event, value: unknown) => {
     assertSender(event, window);
     const input = startStuckSchema.parse(value);
-    return runStuck(input.requestId, (signal) => services.stuck.start(input, signal));
+    return runStuck(input.requestId, input.sessionId, (signal) => services.stuck.start(input, signal));
   });
   ipcMain.handle(channels.replyStuck, async (event, value: unknown) => {
     assertSender(event, window);
     const input = replyStuckSchema.parse(value);
-    return runStuck(input.requestId, (signal) => services.stuck.reply(input.sessionId, input.text, signal));
+    return runStuck(input.requestId, input.sessionId, (signal) => services.stuck.reply(input.sessionId, input.text, signal));
   });
   ipcMain.handle(channels.cancelStuck, (event, value: unknown) => {
     assertSender(event, window);
     const input = cancelStuckSchema.parse(value);
-    activeStuck.get(input.requestId)?.abort();
+    const active = activeStuck.get(input.requestId);
+    active?.controller.abort();
+    if (active?.sessionId) services.stuck.discard(active.sessionId);
   });
   ipcMain.handle(channels.saveStuck, (event, value: unknown) => {
     assertSender(event, window);
-    return services.stuck.save(sessionSchema.parse(value).sessionId);
+    const input = saveStuckSchema.parse(value);
+    return services.stuck.save(input.sessionId, input.draftId);
   });
   ipcMain.handle(channels.discardStuck, (event, value: unknown) => {
     assertSender(event, window);
     services.stuck.discard(sessionSchema.parse(value).sessionId);
+  });
+  window.once("closed", () => {
+    for (const active of activeStuck.values()) active.controller.abort();
+    activeStuck.clear();
+    services.stuck.discardAll();
   });
 }
 

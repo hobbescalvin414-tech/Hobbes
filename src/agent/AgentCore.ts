@@ -25,7 +25,7 @@ export type AgentSummary = {
   inputRevision?: number;
   startedAt: string;
   finishedAt: string;
-  usage: ModelUsage & { modelCalls: number };
+  usage: ModelUsage & { loopCalls: number };
 };
 
 export type AgentResult<Output> = {
@@ -71,7 +71,7 @@ export class AgentCore {
     ];
     const usedTools: string[] = [];
     const history: AgentStep[] = [];
-    const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, modelCalls: 0 };
+    const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0, loopCalls: 0 };
     const provenances: ModelProvenance[] = [];
 
     try {
@@ -96,7 +96,8 @@ export class AgentCore {
         usage.inputTokens += next.usage.inputTokens;
         usage.outputTokens += next.usage.outputTokens;
         usage.totalTokens += next.usage.totalTokens;
-        usage.modelCalls += 1;
+        usage.providerRequests += next.usage.providerRequests;
+        usage.loopCalls += 1;
         provenances.push(next.provenance);
         messages.push(next.message);
         history.push({

@@ -32,6 +32,9 @@ describe("AgentCore", () => {
     expect(result.tools).toEqual(["readSelection", "readNearbyText", "readAuthorNotes"]);
     expect(result.output.question).toContain("最需要确定");
     expect(stuckProfile.capabilities).not.toContain("manuscript:write");
+    expect(stuckProfile.prompt).toContain("exactly one consequential focusing question");
+    expect(stuckProfile.prompt).toContain("author's diagnosis of being stuck as evidence");
+    expect(stuckProfile.prompt).toContain("Do not rewrite");
     expect(result.messages.map((message) => message.role)).toEqual([
       "system", "user", "assistant", "tool", "tool", "tool", "assistant"
     ]);
@@ -40,7 +43,8 @@ describe("AgentCore", () => {
       taskVersion: 1,
       provider: "mock",
       model: "deterministic",
-      finishReason: "stop"
+      finishReason: "stop",
+      usage: { providerRequests: 2, loopCalls: 2 }
     });
   });
 

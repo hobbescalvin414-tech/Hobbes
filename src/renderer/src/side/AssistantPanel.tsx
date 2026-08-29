@@ -8,7 +8,7 @@ type Props = {
   documentId: string;
   selection: Selection | null;
   onToggle(): void;
-  onStart(selection: Selection, requestId: string): Promise<StuckQuestion>;
+  onStart(selection: Selection, difficulty: string, requestId: string, sessionId: string): Promise<StuckQuestion>;
   onSaved(intent: AuthorIntent): void;
 };
 

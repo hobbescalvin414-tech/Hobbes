@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AgentCore } from "../src/agent/AgentCore";
+import type { ModelGateway, ModelRequest, ModelStep } from "../src/agent/ModelGateway";
 import { MockModel } from "../src/agent/mockModel";
 import { createTools } from "../src/agent/tools";
 import { StuckService } from "../src/app/stuckService";
@@ -16,7 +17,8 @@ describe("StuckService", () => {
       documentId: document.id,
       from: 1,
       to: 6,
-      quote: "从这里开始"
+      quote: "从这里开始",
+      difficulty: "我不知道怎样自然地转入下一个场景"
     });
     const draft = await service.reply(question.sessionId, "先明确人物为什么不愿意离开");
 
@@ -24,7 +26,7 @@ describe("StuckService", () => {
     expect(store.listAnnotations(document.id)).toEqual([]);
     expect(store.getDocument(document.id)?.content).toEqual(originalContent);
 
-    const intent = service.save(question.sessionId);
+    const intent = service.save(question.sessionId, draft.draftId);
 
     expect(intent.kind).toBe("author-intent");
     expect(store.listAnnotations(document.id)).toHaveLength(1);
@@ -39,13 +41,108 @@ describe("StuckService", () => {
       documentId: document.id,
       from: 1,
       to: 6,
-      quote: "从这里开始"
+      quote: "从这里开始",
+      difficulty: "这个停顿会不会太突兀"
     });
     const draft = await service.reply(question.sessionId, "保留这个停顿");
 
     store.saveDocument(document.id, document.content, document.revision);
 
-    expect(() => service.save(draft.sessionId)).toThrow("Document changed");
+    expect(() => service.save(draft.sessionId, draft.draftId)).toThrow("Document changed");
     expect(store.listAnnotations(document.id)).toEqual([]);
+  });
+
+  it("carries the author's original difficulty and first response into the second invocation", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    const seen: unknown[] = [];
+    const mock = new MockModel();
+    const model: ModelGateway = {
+      next(request) {
+        const user = request.messages.find((message) => message.role === "user");
+        if (user?.role === "user") seen.push(JSON.parse(user.content));
+        return mock.next(request);
+      }
+    };
+    const service = new StuckService(store, new AgentCore(model, createTools()));
+    const question = await service.start({
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "我不知道怎样把背景自然地告诉读者"
+    });
+
+    await service.reply(question.sessionId, "先让人物的行动带出背景");
+
+    expect(seen.at(-1)).toMatchObject({
+      stage: "reply",
+      authorDifficulty: "我不知道怎样把背景自然地告诉读者",
+      recognition: question.recognition,
+      question: question.question,
+      authorReply: "先让人物的行动带出背景"
+    });
+  });
+
+  it("rejects concurrent replies and validates the displayed draft before saving", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    let releaseReply: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => { releaseReply = resolve; });
+    const mock = new MockModel();
+    const model: ModelGateway = {
+      async next(request: ModelRequest): Promise<ModelStep> {
+        const user = request.messages.find((message) => message.role === "user");
+        const input = user?.role === "user" ? JSON.parse(user.content) as { stage?: string } : {};
+        if (input.stage === "reply" && request.messages.some((message) => message.role === "tool")) await gate;
+        return mock.next(request);
+      }
+    };
+    const service = new StuckService(store, new AgentCore(model, createTools()));
+    const question = await service.start({
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "我卡在场景过渡"
+    });
+    const first = service.reply(question.sessionId, "保留停顿");
+
+    await expect(service.reply(question.sessionId, "另一份回答")).rejects.toThrow("already being processed");
+    releaseReply?.();
+    const draft = await first;
+    expect(() => service.save(draft.sessionId, "another-draft")).toThrow("does not match");
+    expect(store.listAnnotations(document.id)).toEqual([]);
+    expect(service.save(draft.sessionId, draft.draftId).kind).toBe("author-intent");
+  });
+
+  it("does not leave a draft when a session is discarded during a reply", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    let releaseReply: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => { releaseReply = resolve; });
+    const mock = new MockModel();
+    const model: ModelGateway = {
+      async next(request): Promise<ModelStep> {
+        const user = request.messages.find((message) => message.role === "user");
+        const input = user?.role === "user" ? JSON.parse(user.content) as { stage?: string } : {};
+        if (input.stage === "reply" && request.messages.some((message) => message.role === "tool")) await gate;
+        return mock.next(request);
+      }
+    };
+    const service = new StuckService(store, new AgentCore(model, createTools()));
+    const question = await service.start({
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "我卡住了"
+    });
+    const reply = service.reply(question.sessionId, "回答");
+    service.discard(question.sessionId);
+    releaseReply?.();
+
+    await expect(reply).rejects.toThrow("was closed");
+    expect(() => service.save(question.sessionId, "missing")).toThrow("not found");
   });
 });

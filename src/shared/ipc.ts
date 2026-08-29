@@ -43,6 +43,8 @@ export const startStuckSchema = z
   .object({
     documentId: z.string().min(1),
     requestId: z.string().min(1),
+    sessionId: z.string().min(1),
+    difficulty: z.string().trim().min(1).max(2_000),
     ...selectionSchema.shape
   })
   .refine((value) => value.to > value.from, { message: "Selection must not be empty" });
@@ -61,6 +63,10 @@ export const sessionSchema = z.object({
   sessionId: z.string().min(1)
 });
 
+export const saveStuckSchema = sessionSchema.extend({
+  draftId: z.string().min(1)
+});
+
 export interface HobbesApi {
   openProject(): Promise<ProjectData>;
   saveDocument(input: z.input<typeof saveDocumentSchema>): Promise<Document>;
@@ -71,6 +77,6 @@ export interface HobbesApi {
   startStuck(input: z.input<typeof startStuckSchema>): Promise<StuckQuestion>;
   replyStuck(input: z.input<typeof replyStuckSchema>): Promise<StuckDraft>;
   cancelStuck(input: z.input<typeof cancelStuckSchema>): Promise<void>;
-  saveStuck(input: z.input<typeof sessionSchema>): Promise<AuthorIntent>;
+  saveStuck(input: z.input<typeof saveStuckSchema>): Promise<AuthorIntent>;
   discardStuck(input: z.input<typeof sessionSchema>): Promise<void>;
 }

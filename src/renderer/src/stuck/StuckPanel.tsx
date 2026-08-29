@@ -6,13 +6,14 @@ import type { Selection } from "../editor/Editor";
 type Props = {
   documentId: string;
   selection: Selection | null;
-  onStart(selection: Selection, requestId: string): Promise<StuckQuestion>;
+  onStart(selection: Selection, difficulty: string, requestId: string, sessionId: string): Promise<StuckQuestion>;
   onSaved(intent: AuthorIntent): void;
 };
 
 export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): React.JSX.Element {
   const [question, setQuestion] = useState<StuckQuestion | null>(null);
   const [draft, setDraft] = useState<StuckDraft | null>(null);
+  const [difficulty, setDifficulty] = useState("");
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,6 +23,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
   useEffect(() => {
     setQuestion(null);
     setDraft(null);
+    setDifficulty("");
     setAnswer("");
     setError(null);
     return () => {
@@ -37,18 +39,21 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
   }, [documentId]);
 
   const start = async (): Promise<void> => {
-    if (!selection) return;
+    if (!selection || !difficulty.trim()) return;
     setBusy(true);
     setError(null);
     const requestId = crypto.randomUUID();
+    const sessionId = crypto.randomUUID();
     activeRequest.current = requestId;
+    session.current = sessionId;
     try {
-      const started = await onStart(selection, requestId);
+      const started = await onStart(selection, difficulty.trim(), requestId, sessionId);
       if (activeRequest.current !== requestId) return;
-      session.current = started.sessionId;
       setQuestion(started);
     } catch (cause) {
       if (activeRequest.current === requestId) {
+        void window.hobbes.discardStuck({ sessionId });
+        session.current = null;
         setError(cause instanceof Error ? cause.message : "无法启动 Stuck? 任务");
       }
     } finally {
@@ -84,7 +89,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
     if (!draft) return;
     setBusy(true);
     try {
-      const intent = await window.hobbes.saveStuck({ sessionId: draft.sessionId });
+      const intent = await window.hobbes.saveStuck({ sessionId: draft.sessionId, draftId: draft.draftId });
       onSaved(intent);
       close();
     } catch (cause) {
@@ -106,6 +111,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
     session.current = null;
     setQuestion(null);
     setDraft(null);
+    setDifficulty("");
     setAnswer("");
     setBusy(false);
     setError(null);
@@ -114,11 +120,23 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
   if (!question) {
     return (
       <section className="stuck-panel quiet-panel">
-        <p>选择一段正文，在需要聚焦时再邀请 Hobbes。</p>
-        <button disabled={!selection || busy} onClick={() => void start()}>
-          {busy ? "正在阅读…" : "Stuck?"}
-        </button>
-        {busy && <button className="secondary" onClick={close}>取消</button>}
+        <p>选择一段正文，告诉 Hobbes 你卡在哪里。</p>
+        <textarea
+          value={difficulty}
+          onChange={(event) => setDifficulty(event.target.value)}
+          placeholder="例如：我知道这两个场景要连起来，但过渡总像在交代背景。"
+          rows={4}
+          disabled={busy}
+        />
+        <p className="privacy-note">
+          继续后，所选正文、附近上下文、这段描述，以及模型按需读取的本章正文和作者批注可能发送给已配置的模型服务。
+        </p>
+        <div className="actions">
+          {busy && <button className="secondary" onClick={close}>取消</button>}
+          <button disabled={!selection || !difficulty.trim() || busy} onClick={() => void start()}>
+            {busy ? "正在阅读…" : "Stuck?"}
+          </button>
+        </div>
         {error && <p className="error">{error}</p>}
       </section>
     );
@@ -155,8 +173,9 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
         </>
       )}
       <p className="trace">
-        模型 {(draft?.provenance ?? question.provenance).model} · 调用 {(draft?.usage ?? question.usage).modelCalls} 次 ·
-        内部步骤 {draft?.steps ?? question.steps} · 只读工具 {(draft?.tools ?? question.tools).join("、")}
+        模型 {(draft?.provenance ?? question.provenance).model} · Provider 请求 {(draft?.usage ?? question.usage).providerRequests} 次 ·
+        Agent 循环调用 {(draft?.usage ?? question.usage).loopCalls} 次 · 内部步骤 {draft?.steps ?? question.steps} ·
+        只读工具 {(draft?.tools ?? question.tools).join("、") || "无"}
       </p>
       {error && <p className="error">{error}</p>}
     </section>

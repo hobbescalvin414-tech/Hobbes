@@ -65,6 +65,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 .recognition { line-height: 1.6; color: #5f594f; }
 .question { margin: 26px 0 14px; font-family: Georgia, "Songti SC", serif; font-size: 18px; line-height: 1.55; }
 .stuck-panel textarea { width: 100%; resize: vertical; padding: 10px; border: 1px solid #cfc6b8; border-radius: 7px; background: #fffdf8; line-height: 1.5; }
+.stuck-panel .privacy-note { color: #756d62; font-size: 12px; line-height: 1.5; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .intent-draft { padding: 12px 14px; border-left: 3px solid #a49368; background: #fffaf0; line-height: 1.6; }
 .trace { margin-top: 22px; color: #91897d; font-size: 11px; line-height: 1.5; }

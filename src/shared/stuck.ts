@@ -17,7 +17,8 @@ export type StuckTrace = {
     inputTokens: number;
     outputTokens: number;
     totalTokens: number;
-    modelCalls: number;
+    providerRequests: number;
+    loopCalls: number;
   };
 };
 
@@ -29,6 +30,7 @@ export type StuckQuestion = StuckTrace & {
 
 export type StuckDraft = StuckTrace & {
   sessionId: string;
+  draftId: string;
   recognition: string;
   draft: IntentDraft;
 };

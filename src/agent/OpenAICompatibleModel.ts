@@ -13,6 +13,8 @@ export type OpenAICompatibleConfig = {
 
 type Fetch = typeof fetch;
 
+class EmptyModelContentError extends Error {}
+
 export class OpenAICompatibleModel implements ModelGateway {
   private readonly maxRetries: number;
 
@@ -24,7 +26,7 @@ export class OpenAICompatibleModel implements ModelGateway {
   }
 
   async next(request: ModelRequest): Promise<ModelStep> {
-    const body = {
+    let body = {
       model: this.config.model,
       messages: this.toProviderMessages(request),
       tools: request.tools.map((tool) => ({
@@ -40,11 +42,16 @@ export class OpenAICompatibleModel implements ModelGateway {
       max_tokens: request.maxOutputTokens,
       stream: false
     };
+    let transientRetries = 0;
+    let providerRequests = 0;
+    let recoveredEmptyContent = false;
+    const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
-    for (let attempt = 0; ; attempt += 1) {
+    for (;;) {
       if (request.signal.aborted) throw abortError(request.signal);
       if (Date.now() >= request.deadline) throw new AgentError("deadline", "Task deadline exceeded");
       try {
+        providerRequests += 1;
         const response = await this.request(this.endpoint(), {
           method: "POST",
           headers: {
@@ -56,8 +63,9 @@ export class OpenAICompatibleModel implements ModelGateway {
         });
         if (!response.ok) {
           const error = this.httpError(response.status);
-          if (error.retryable && attempt < this.maxRetries) {
-            await this.waitBeforeRetry(attempt, response.headers.get("retry-after"), request);
+          if (error.retryable && transientRetries < this.maxRetries) {
+            await this.waitBeforeRetry(transientRetries, response.headers.get("retry-after"), request);
+            transientRetries += 1;
             continue;
           }
           throw error;
@@ -68,12 +76,38 @@ export class OpenAICompatibleModel implements ModelGateway {
         } catch (cause) {
           throw new AgentError("provider", "Model provider returned invalid JSON", false, { cause });
         }
-        return this.parseResponse(payload);
+        const responseUsage = this.readUsage(payload);
+        usage.inputTokens += responseUsage.inputTokens;
+        usage.outputTokens += responseUsage.outputTokens;
+        usage.totalTokens += responseUsage.totalTokens;
+        try {
+          return this.parseResponse(payload, { ...usage, providerRequests });
+        } catch (cause) {
+          if (cause instanceof EmptyModelContentError && !recoveredEmptyContent) {
+            recoveredEmptyContent = true;
+            body = {
+              ...body,
+              messages: [
+                ...body.messages,
+                {
+                  role: "user",
+                  content: "The previous response was empty. Return the required JSON object now; do not add commentary."
+                }
+              ]
+            };
+            continue;
+          }
+          throw cause;
+        }
       } catch (cause) {
         if (request.signal.aborted) throw abortError(request.signal);
         if (cause instanceof AgentError) throw cause;
-        if (attempt < this.maxRetries) {
-          await this.waitBeforeRetry(attempt, null, request);
+        if (cause instanceof EmptyModelContentError) {
+          throw new AgentError("provider", "Model provider returned empty content after one recovery attempt");
+        }
+        if (transientRetries < this.maxRetries) {
+          await this.waitBeforeRetry(transientRetries, null, request);
+          transientRetries += 1;
           continue;
         }
         throw new AgentError("network", "Could not reach the model provider", true, { cause });
@@ -122,7 +156,7 @@ export class OpenAICompatibleModel implements ModelGateway {
     return message;
   }
 
-  private parseResponse(value: unknown): ModelStep {
+  private parseResponse(value: unknown, usage: ModelStep["usage"]): ModelStep {
     if (!isRecord(value)) throw new AgentError("provider", "Model provider returned an invalid response");
     const choice = Array.isArray(value.choices) ? value.choices[0] : undefined;
     if (!isRecord(choice) || !isRecord(choice.message)) {
@@ -131,14 +165,9 @@ export class OpenAICompatibleModel implements ModelGateway {
     const rawCalls = choice.message.tool_calls;
     const calls = Array.isArray(rawCalls) ? rawCalls.map((call) => this.parseToolCall(call)) : [];
     const content = typeof choice.message.content === "string" ? choice.message.content : null;
-    const usage = isRecord(value.usage) ? value.usage : {};
     const base = {
       message: { role: "assistant" as const, content, toolCalls: calls },
-      usage: {
-        inputTokens: numberOrZero(usage.prompt_tokens),
-        outputTokens: numberOrZero(usage.completion_tokens),
-        totalTokens: numberOrZero(usage.total_tokens)
-      },
+      usage,
       provenance: {
         provider: this.config.provider,
         model: typeof value.model === "string" ? value.model : this.config.model,
@@ -147,7 +176,7 @@ export class OpenAICompatibleModel implements ModelGateway {
       finishReason: typeof choice.finish_reason === "string" ? choice.finish_reason : calls.length > 0 ? "tool_calls" : "stop"
     };
     if (calls.length > 0) return { ...base, type: "tools", calls };
-    if (!content) throw new AgentError("provider", "Model provider returned empty content");
+    if (!content?.trim()) throw new EmptyModelContentError("Model provider returned empty content");
     let output: unknown;
     try {
       output = JSON.parse(content);
@@ -156,6 +185,15 @@ export class OpenAICompatibleModel implements ModelGateway {
     }
     if (!isJsonValue(output)) throw new AgentError("validation", "Model provider returned unsupported JSON");
     return { ...base, type: "done", output };
+  }
+
+  private readUsage(value: unknown): Omit<ModelStep["usage"], "providerRequests"> {
+    const raw = isRecord(value) && isRecord(value.usage) ? value.usage : {};
+    return {
+      inputTokens: numberOrZero(raw.prompt_tokens),
+      outputTokens: numberOrZero(raw.completion_tokens),
+      totalTokens: numberOrZero(raw.total_tokens)
+    };
   }
 
   private parseToolCall(value: unknown): ToolCall {
@@ -184,9 +222,9 @@ export class OpenAICompatibleModel implements ModelGateway {
   }
 
   private async waitBeforeRetry(attempt: number, retryAfter: string | null, request: ModelRequest): Promise<void> {
-    const headerMs = retryAfter && /^\d+(\.\d+)?$/.test(retryAfter) ? Number(retryAfter) * 1_000 : 0;
-    const delay = Math.min(1_000, Math.max(headerMs, 200 * 2 ** attempt));
-    if (Date.now() + delay >= request.deadline) throw new AgentError("deadline", "Task deadline exceeded");
+    const headerMs = this.retryAfterMs(retryAfter);
+    const delay = headerMs ?? Math.min(5_000, 200 * 2 ** attempt);
+    if (delay >= request.deadline - Date.now()) throw new AgentError("deadline", "Task deadline exceeded");
     await new Promise<void>((resolve, reject) => {
       const cancel = (): void => {
         clearTimeout(timer);
@@ -201,6 +239,13 @@ export class OpenAICompatibleModel implements ModelGateway {
       request.signal.addEventListener("abort", cancel, { once: true });
       if (request.signal.aborted) cancel();
     });
+  }
+
+  private retryAfterMs(value: string | null): number | null {
+    if (!value) return null;
+    if (/^\d+(\.\d+)?$/.test(value.trim())) return Math.max(0, Number(value) * 1_000);
+    const date = Date.parse(value);
+    return Number.isNaN(date) ? null : Math.max(0, date - Date.now());
   }
 }
 

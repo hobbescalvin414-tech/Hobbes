@@ -10,6 +10,7 @@ export type ModelUsage = {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  providerRequests: number;
 };
 
 export type ModelProvenance = {

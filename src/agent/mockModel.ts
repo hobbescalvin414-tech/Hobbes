@@ -2,7 +2,10 @@ import type { ModelGateway, ModelRequest, ModelStep } from "./ModelGateway";
 
 type StuckInput = {
   stage?: unknown;
-  reply?: unknown;
+  authorDifficulty?: unknown;
+  recognition?: unknown;
+  question?: unknown;
+  authorReply?: unknown;
 };
 
 function getOutput(request: ModelRequest, name: string): string {
@@ -12,7 +15,7 @@ function getOutput(request: ModelRequest, name: string): string {
 
 function base() {
   return {
-    usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 1 },
     provenance: { provider: "mock", model: "deterministic" },
     finishReason: "stop",
     message: { role: "assistant" as const, content: null, toolCalls: [] }
@@ -48,19 +51,20 @@ export class MockModel implements ModelGateway {
       : "这一处停顿已经形成了一个明确的叙述焦点。";
 
     if (input.stage === "reply") {
-      const reply = typeof input.reply === "string" ? input.reply.trim() : "";
+      const reply = typeof input.authorReply === "string" ? input.authorReply.trim() : "";
+      const priorRecognition = typeof input.recognition === "string" ? input.recognition : recognition;
       return {
         ...base(),
         type: "done",
         output: {
-          recognition,
+          recognition: priorRecognition,
           question: null,
           intent: `这里的写作意图是：${reply}`,
           done: true
         },
         message: {
           role: "assistant",
-          content: JSON.stringify({ recognition, question: null, intent: `这里的写作意图是：${reply}`, done: true }),
+          content: JSON.stringify({ recognition: priorRecognition, question: null, intent: `这里的写作意图是：${reply}`, done: true }),
           toolCalls: []
         }
       };

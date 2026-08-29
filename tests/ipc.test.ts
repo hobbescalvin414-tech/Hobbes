@@ -6,6 +6,8 @@ describe("IPC schemas", () => {
     const result = startStuckSchema.safeParse({
       documentId: "chapter-1",
       requestId: "request-1",
+      sessionId: "session-1",
+      difficulty: "这里卡住了",
       from: 4,
       to: 4,
       quote: ""
@@ -22,6 +24,18 @@ describe("IPC schemas", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+
+  it("requires the author to describe the difficulty before Stuck starts", () => {
+    expect(startStuckSchema.safeParse({
+      documentId: "chapter-1",
+      requestId: "request-1",
+      sessionId: "session-1",
+      difficulty: "  ",
+      from: 1,
+      to: 2,
+      quote: "字"
+    }).success).toBe(false);
   });
 
   it("requires the client's expected document revision when saving", () => {
