@@ -589,7 +589,7 @@ flowchart LR
    规定 ambiguous/orphaned 语义和测试矩阵。
 6. **ADR-006 Versioning：undo + edit batches + snapshots + explicit alternatives**  
    明确拒绝 Git/CRDT 作为 MVP 用户模型。
-7. **ADR-007 AI runtime：shared Agent Core with bounded Task Profiles**  
+7. **ADR-007 AI runtime：shared Agent Core with bounded Task Profiles**
    Agent Core 提供适应性循环；每个任务限制 prompt、工具、权限、预算、schema、完成条件和持久化策略。用户可见交互有界，不等于内部只能单次模型调用。
 8. **ADR-008 Model integration：Hobbes ModelGateway wrapping AI SDK providers**  
    Provider 能力与隐私策略显式化，不把第三方 event/type 泄漏到领域层。
