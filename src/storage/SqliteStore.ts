@@ -370,9 +370,11 @@ export class SqliteStore implements Store {
     source: ProjectMemoryItem["source"] = "stuck-author"
   ): ProjectMemoryUpdate {
     this.checkMemoryGeneration(projectId, candidate.expectedGeneration);
+    const topicKey = candidate.topicKey.trim();
+    if (!topicKey) throw new Error("Project memory topic must not be empty");
     const previous = this.database
       .prepare("SELECT * FROM project_memory_items WHERE project_id = ? AND topic_key = ? AND status = 'active' ORDER BY generation DESC LIMIT 1")
-      .get(projectId, candidate.topicKey) as MemoryRow | undefined;
+      .get(projectId, topicKey) as MemoryRow | undefined;
     const id = randomUUID();
     const now = new Date().toISOString();
     const generation = candidate.expectedGeneration + 1;
@@ -383,7 +385,7 @@ export class SqliteStore implements Store {
         last_confirmed_at, generation, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, ?, ?, ?, ?)`
     ).run(
-      id, projectId, candidate.topicKey, candidate.kind, candidate.statement,
+      id, projectId, topicKey, candidate.kind, candidate.statement,
       source === "author-correction" ? "confirmed" : candidate.certainty, source, candidate.authorQuote,
       source === "stuck-author" ? candidate.sourceSessionId : null,
       candidate.sourceDocumentId || null, candidate.sourceRevision || null, previous?.id ?? null,

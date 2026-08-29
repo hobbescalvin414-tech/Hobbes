@@ -67,6 +67,24 @@ describe("project memory", () => {
     expect(() => store.getProjectMemory("another-project")).toThrow("Project not found");
   });
 
+  it("rejects a blank topic without superseding existing memory", () => {
+    const { store, opened, draft, candidate } = setup();
+    const first = store.saveIntentWithMemory(opened.project.id, draft, candidate);
+    const annotationCount = store.listAnnotations(draft.anchor.documentId).length;
+
+    expect(() => store.saveIntentWithMemory(opened.project.id, draft, {
+      ...candidate,
+      topicKey: "   ",
+      statement: "另一条原话",
+      authorQuote: "另一条原话",
+      expectedGeneration: first.memory.generation
+    })).toThrow("topic must not be empty");
+    expect(store.getProjectMemory(opened.project.id).items).toEqual([
+      expect.objectContaining({ id: first.memoryUpdate?.item.id, status: "active" })
+    ]);
+    expect(store.listAnnotations(draft.anchor.documentId)).toHaveLength(annotationCount);
+  });
+
   it("supports undo, forget, and clear without touching author annotations", () => {
     const { store, opened, draft, candidate } = setup();
     const first = store.saveIntentWithMemory(opened.project.id, draft, candidate);

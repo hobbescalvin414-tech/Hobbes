@@ -228,17 +228,34 @@ describe("SqliteStore", () => {
     store.close();
   });
 
-  it("isolates invocation records by project", () => {
+  it("migrates V3 invocation records to the original project and keeps later records isolated", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
     paths.push(folder);
     const path = join(folder, "project.sqlite");
-    const seeded = new SqliteStore(path);
-    const firstProject = seeded.openProject().project.id;
-    seeded.close();
     const database = new DatabaseSync(path);
+    for (const migration of migrations.filter((item) => item.version <= 3)) {
+      database.exec("BEGIN IMMEDIATE;");
+      database.exec(migration.sql);
+      database.prepare("INSERT INTO migrations (version, applied_at) VALUES (?, ?)")
+        .run(migration.version, new Date().toISOString());
+      database.exec(`PRAGMA user_version = ${migration.version}`);
+      database.exec("COMMIT;");
+    }
     database.prepare("INSERT INTO projects (id, title, created_at) VALUES (?, ?, ?)")
-      .run("second-project", "Second", new Date().toISOString());
+      .run("first-project", "First", "2026-08-29T00:00:00.000Z");
+    database.prepare("INSERT INTO projects (id, title, created_at) VALUES (?, ?, ?)")
+      .run("second-project", "Second", "2026-08-29T00:00:01.000Z");
+    database.prepare(
+      `INSERT INTO invocations (
+        id, task_id, task_version, prompt_version, schema_version, provider, model,
+        loop_calls, provider_requests, tool_names_json, input_tokens, output_tokens,
+        total_tokens, input_revision, status, error_kind, started_at, finished_at
+      ) VALUES ('legacy-invocation', 'stuck', 2, 'stuck-v3', 'stuck-output-v2',
+        'deepseek', 'deepseek-chat', 1, 1, '[]', 1, 1, 2, 1, 'succeeded', NULL,
+        '2026-08-29T00:00:00.000Z', '2026-08-29T00:00:01.000Z')`
+    ).run();
     database.close();
+
     const store = new SqliteStore(path);
     const record = (id: string, projectId: string) => ({
       id,
@@ -259,11 +276,11 @@ describe("SqliteStore", () => {
       startedAt: "2026-08-29T00:00:00.000Z",
       finishedAt: "2026-08-29T00:00:01.000Z"
     });
-    store.recordInvocation(record("first-invocation", firstProject));
     store.recordInvocation(record("second-invocation", "second-project"));
 
-    expect(store.listInvocations(firstProject).map((item) => item.id)).toEqual(["first-invocation"]);
+    expect(store.listInvocations("first-project").map((item) => item.id)).toEqual(["legacy-invocation"]);
     expect(store.listInvocations("second-project").map((item) => item.id)).toEqual(["second-invocation"]);
+    expect(() => store.recordInvocation(record("orphan", "missing-project"))).toThrow("FOREIGN KEY");
     store.close();
   });
 });

@@ -8,7 +8,7 @@ const stuckOutputSchema = z.object({
   intent: z.string().max(500).nullable(),
   done: z.boolean(),
   memoryCandidate: z.object({
-    topicKey: z.string().min(1).max(80),
+    topicKey: z.string().trim().min(1).max(80),
     kind: z.enum(["intent", "constraint", "open-question"]),
     statement: z.string().min(1).max(400),
     certainty: z.enum(["confirmed", "likely", "tentative"]),

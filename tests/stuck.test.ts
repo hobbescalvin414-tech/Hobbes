@@ -221,7 +221,11 @@ describe("StuckService", () => {
   });
 
   it("persists memory only when the candidate cites the author's current reply", async () => {
-    const run = async (authorQuote: string, statement = "直到最后一节才揭示璇的结局。") => {
+    const run = async (
+      authorQuote: string,
+      statement = "直到最后一节才揭示璇的结局。",
+      topicKey = "ending-reveal"
+    ) => {
       const store = new MemoryStore();
       const document = store.openProject().documents[0];
       const mock = new MockModel();
@@ -238,7 +242,7 @@ describe("StuckService", () => {
             intent: "将死亡信息留到最后一节揭示。",
             done: true,
             memoryCandidate: {
-              topicKey: "ending-reveal",
+              topicKey,
               kind: "constraint",
               statement,
               certainty: "likely",
@@ -283,5 +287,7 @@ describe("StuckService", () => {
     const shortVerbatim = await run("我", "我");
     expect(shortVerbatim.draft.memoryCandidate).toBeNull();
     expect(shortVerbatim.saved.memory.items).toEqual([]);
+
+    await expect(run("直到最后一节才揭示璇的结局。", undefined, "   ")).rejects.toMatchObject({ kind: "validation" });
   });
 });

@@ -96,6 +96,33 @@ export const migrations: Migration[] = [
 
       CREATE TABLE invocations (
         id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        task_version INTEGER NOT NULL,
+        prompt_version TEXT NOT NULL,
+        schema_version TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        loop_calls INTEGER NOT NULL,
+        provider_requests INTEGER NOT NULL,
+        tool_names_json TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL,
+        total_tokens INTEGER NOT NULL,
+        input_revision INTEGER,
+        status TEXT NOT NULL CHECK (status IN ('succeeded', 'cancelled', 'deadline', 'failed')),
+        error_kind TEXT,
+        started_at TEXT NOT NULL,
+        finished_at TEXT NOT NULL
+      );
+    `
+  },
+  {
+    version: 4,
+    sql: `
+      ALTER TABLE invocations RENAME TO invocations_v3;
+
+      CREATE TABLE invocations (
+        id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         task_id TEXT NOT NULL,
         task_version INTEGER NOT NULL,
@@ -115,6 +142,23 @@ export const migrations: Migration[] = [
         started_at TEXT NOT NULL,
         finished_at TEXT NOT NULL
       );
+
+      INSERT INTO invocations (
+        id, project_id, task_id, task_version, prompt_version, schema_version, provider, model,
+        loop_calls, provider_requests, tool_names_json, input_tokens, output_tokens,
+        total_tokens, input_revision, status, error_kind, started_at, finished_at
+      )
+      -- V3 opened the oldest project and had no project field, so legacy
+      -- records are attributed to that same project during the upgrade.
+      SELECT
+        id, (SELECT id FROM projects ORDER BY created_at, id LIMIT 1), task_id, task_version,
+        prompt_version, schema_version, provider, model, loop_calls, provider_requests,
+        tool_names_json, input_tokens, output_tokens, total_tokens, input_revision,
+        status, error_kind, started_at, finished_at
+      FROM invocations_v3;
+
+      DROP TABLE invocations_v3;
+      CREATE INDEX invocations_by_project ON invocations(project_id, started_at);
     `
   }
 ];

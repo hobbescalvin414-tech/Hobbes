@@ -78,6 +78,7 @@ export class MemoryStore implements Store {
       throw new Error("Document changed while Stuck? was open");
     }
     if (candidate && candidate.expectedGeneration !== this.memoryGeneration) throw new Error("Project memory changed while Stuck? was open");
+    if (candidate && !candidate.topicKey.trim()) throw new Error("Project memory topic must not be empty");
     const intent = this.saveIntent(projectId, draft);
     const memoryUpdate = candidate ? this.commitMemoryCandidate(projectId, candidate) : undefined;
     return { intent, memoryUpdate, memory: this.getProjectMemory(projectId) };
@@ -204,13 +205,15 @@ export class MemoryStore implements Store {
     source: ProjectMemoryItem["source"] = "stuck-author"
   ): ProjectMemoryUpdate {
     this.checkGeneration(projectId, candidate.expectedGeneration);
-    const previous = this.memory.find((item) => item.projectId === projectId && item.status === "active" && item.topicKey === candidate.topicKey);
+    const topicKey = candidate.topicKey.trim();
+    if (!topicKey) throw new Error("Project memory topic must not be empty");
+    const previous = this.memory.find((item) => item.projectId === projectId && item.status === "active" && item.topicKey === topicKey);
     const now = new Date().toISOString();
     this.memoryGeneration += 1;
     const item: ProjectMemoryItem = {
       id: randomUUID(),
       projectId,
-      topicKey: candidate.topicKey,
+      topicKey,
       kind: candidate.kind,
       statement: candidate.statement,
       certainty: source === "author-correction" ? "confirmed" : candidate.certainty,

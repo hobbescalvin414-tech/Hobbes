@@ -208,9 +208,10 @@ export class StuckService {
     const quote = this.normalizeAuthorText(candidate.authorQuote);
     const statement = this.normalizeAuthorText(candidate.statement);
     const reply = this.normalizeAuthorText(authorReply);
-    if (quote.length < 8 || statement !== quote || !reply.includes(quote)) return null;
+    const topicKey = candidate.topicKey.trim();
+    if (!topicKey || quote.length < 8 || statement !== quote || !reply.includes(quote)) return null;
     return {
-      topicKey: candidate.topicKey.trim(),
+      topicKey,
       kind: candidate.kind,
       statement: quote,
       certainty: "confirmed",
