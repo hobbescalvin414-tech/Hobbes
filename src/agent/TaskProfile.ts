@@ -3,9 +3,17 @@ import type { JsonObject, JsonValue } from "../shared/json";
 export type TaskLimits = {
   maxSteps: number;
   maxToolCalls: number;
+  maxRepairAttempts: number;
   maxTimeMs: number;
   maxInputTokens: number;
   maxOutputTokens: number;
+};
+
+export type CompletionTool<Output> = {
+  name: string;
+  description: string;
+  inputSchema: JsonObject;
+  parseInput(value: JsonValue): Output;
 };
 
 export type TaskProfile<Output> = {
@@ -15,8 +23,7 @@ export type TaskProfile<Output> = {
   schemaVersion: string;
   prompt: string;
   tools: string[];
-  outputSchema: JsonObject;
+  completionTool: CompletionTool<Output>;
   limits: TaskLimits;
   capabilities: string[];
-  parseOutput(value: JsonValue): Output;
 };

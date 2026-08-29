@@ -46,16 +46,16 @@ SQLite is the canonical source; Markdown, HTML, DOCX, project bundles, backups, 
 
 `AgentCore` is task-agnostic. A versioned Task Profile supplies:
 
-- prompt and structured output contract;
+- prompt and one schema-validated completion tool;
 - named tool allowlist and capability grants;
 - maximum steps, tool calls, input/output size, and wall time;
 - parsing and validation rules.
 
-One Agent invocation may contain several provider calls and read-only tool calls. It maintains full model/tool message history inside the invocation, propagates cancellation and deadlines, validates the final result, and returns normalized usage and provenance.
+One Agent invocation may contain several provider calls and read-only tool calls. It maintains full model/tool message history inside the invocation, propagates cancellation and deadlines, validates the final result, and returns normalized usage and provenance. A task finishes only through its completion tool; plain assistant text is not accepted as a structured result.
 
 The Core does not schedule background work, own UI session state, confirm author decisions, or write manuscript/author data. `StuckService` owns the two visible turns, revision checks, intent draft, and explicit save. Tools receive only scoped context and cannot mutate manuscript text.
 
-The OpenAI-compatible gateway appends `/chat/completions`, supplies tool and JSON-schema instructions, retries only bounded retryable failures, and aggregates usage. DeepSeek is the V0 default, but provider SDK types do not escape the gateway.
+The OpenAI-compatible gateway appends `/chat/completions`, supplies strict function schemas, requires a tool call, retries only bounded retryable provider failures, and aggregates usage. DeepSeek is the V0 default, but provider SDK types do not escape the gateway.
 
 ## Stuck? data flow
 
@@ -70,7 +70,7 @@ selection + author's difficulty
   -> author-intent annotation and eligible memory update in one transaction
 ```
 
-Both invocations bind to the document revision. The memory candidate also binds to the memory generation. A changed input makes the result stale and prevents commit.
+The first and second turns use different completion tools and schemas: `present_stuck_question` accepts only recognition plus one question, while `propose_author_intent` accepts only an intent plus an optional memory candidate. Both invocations bind to the document revision. The memory candidate also binds to the memory generation. A changed input makes the result stale and prevents commit.
 
 ## Project memory
 
@@ -105,7 +105,7 @@ The API key lives only in Electron's user-data `config.json`; the loader validat
 - Provider/configuration failure never blocks editing or saving.
 - Cancellation and deadlines abort provider work and create no durable task result.
 - Only timeout, rate-limit, and transient provider failures are retried, within the configured maximum.
-- Schema or policy failures are not blindly retried.
+- Invalid tool arguments, disallowed tools, and completion-schema failures are returned to the model as structured error tool results with the original call ID. Repair is bounded; repeated failure ends the invocation.
 - Late results fail document-revision or memory-generation checks.
 - AI never writes manuscript text and never creates author-owned annotations without explicit save.
 

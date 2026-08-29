@@ -26,7 +26,7 @@ export class MockModel implements ModelGateway {
   readonly identity = { provider: "mock", model: "deterministic" };
 
   async next(request: ModelRequest): Promise<ModelStep> {
-    if (request.task.id !== "stuck") {
+    if (request.task.id !== "stuck-question" && request.task.id !== "stuck-intent") {
       throw new Error(`Unknown task: ${request.task.id}`);
     }
     if (!request.messages.some((item) => item.role === "tool")) {
@@ -52,41 +52,37 @@ export class MockModel implements ModelGateway {
       ? `这段文字已经把“${shortQuote}”放在了当前叙述焦点。`
       : "这一处停顿已经形成了一个明确的叙述焦点。";
 
-    if (input.stage === "reply") {
+    if (request.task.id === "stuck-intent") {
       const reply = typeof input.authorReply === "string" ? input.authorReply.trim() : "";
-      const priorRecognition = typeof input.recognition === "string" ? input.recognition : recognition;
+      const output = { intent: `这里的写作意图是：${reply}`, memoryCandidate: null };
+      const calls = [{ id: "complete-intent", name: "propose_author_intent", input: output }];
       return {
         ...base(),
-        type: "done",
-        output: {
-          recognition: priorRecognition,
-          question: null,
-          intent: `这里的写作意图是：${reply}`,
-          done: true,
-          memoryCandidate: null
-        },
+        type: "tools",
+        calls,
+        finishReason: "tool_calls",
         message: {
           role: "assistant",
-          content: JSON.stringify({ recognition: priorRecognition, question: null, intent: `这里的写作意图是：${reply}`, done: true, memoryCandidate: null }),
-          toolCalls: []
+          content: null,
+          toolCalls: calls
         }
       };
     }
 
+    const output = {
+      recognition,
+      question: "你现在最需要确定的是人物接下来想做什么，还是这一段该如何过渡？"
+    };
+    const calls = [{ id: "complete-question", name: "present_stuck_question", input: output }];
     return {
       ...base(),
-      type: "done",
-      output: {
-        recognition,
-        question: "你现在最需要确定的是人物接下来想做什么，还是这一段该如何过渡？",
-      intent: null,
-      done: false,
-      memoryCandidate: null
-      },
+      type: "tools",
+      calls,
+      finishReason: "tool_calls",
       message: {
         role: "assistant",
-        content: JSON.stringify({ recognition, question: "你现在最需要确定的是人物接下来想做什么，还是这一段该如何过渡？", intent: null, done: false, memoryCandidate: null }),
-        toolCalls: []
+        content: null,
+        toolCalls: calls
       }
     };
   }

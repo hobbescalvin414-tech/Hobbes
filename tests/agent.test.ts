@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { AgentCore } from "../src/agent/AgentCore";
 import { AgentError } from "../src/agent/AgentError";
-import type { ModelGateway } from "../src/agent/ModelGateway";
+import type { ModelGateway, ModelRequest, ModelStep } from "../src/agent/ModelGateway";
 import { MockModel } from "../src/agent/mockModel";
 import { stuckProfile } from "../src/agent/stuckProfile";
 import { createTools } from "../src/agent/tools";
 import { ToolRegistry } from "../src/agent/ToolRegistry";
+import type { ToolCall } from "../src/agent/ToolRegistry";
 import { MemoryStore } from "../src/storage/MemoryStore";
 
 describe("AgentCore", () => {
@@ -31,7 +32,7 @@ describe("AgentCore", () => {
     );
 
     expect(result.steps).toBe(2);
-    expect(result.tools).toEqual(["readSelection", "readNearbyText", "readAuthorNotes"]);
+    expect(result.tools).toEqual(["readSelection", "readNearbyText", "readAuthorNotes", "present_stuck_question"]);
     expect(result.output.question).toContain("最需要确定");
     expect(stuckProfile.capabilities).not.toContain("manuscript:write");
     expect(stuckProfile.prompt).toContain("exactly one consequential focusing question");
@@ -41,28 +42,141 @@ describe("AgentCore", () => {
       "system", "user", "assistant", "tool", "tool", "tool", "assistant"
     ]);
     expect(result.summary).toMatchObject({
-      taskId: "stuck",
-      taskVersion: 2,
+      taskId: "stuck-question",
+      taskVersion: 3,
       provider: "mock",
       model: "deterministic",
-      finishReason: "stop",
+      finishReason: "tool_calls",
       usage: { providerRequests: 2, loopCalls: 2 }
     });
     expect(store.listInvocations(document.projectId)).toEqual([
       expect.objectContaining({
-        taskId: "stuck",
-        promptVersion: "stuck-v3",
-        schemaVersion: "stuck-output-v2",
+        taskId: "stuck-question",
+        promptVersion: "stuck-question-v1",
+        schemaVersion: "present-stuck-question-v1",
         provider: "mock",
         model: "deterministic",
         loopCalls: 2,
         providerRequests: 2,
-        toolNames: ["readSelection", "readNearbyText", "readAuthorNotes"],
+        toolNames: ["readSelection", "readNearbyText", "readAuthorNotes", "present_stuck_question"],
         status: "succeeded",
         inputRevision: document.revision
       })
     ]);
     expect(JSON.stringify(store.listInvocations(document.projectId))).not.toContain("从这里开始");
+  });
+
+  it("returns invalid completion input to the model with the same call ID and accepts a repair", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    const requests: ModelRequest[] = [];
+    const model: ModelGateway = {
+      async next(request): Promise<ModelStep> {
+        requests.push(request);
+        const repaired = request.messages.some((message) => message.role === "tool" && message.isError);
+        if (repaired) {
+          return modelTools({
+            id: "repair-2",
+            name: "present_stuck_question",
+            input: { recognition: "这段建立了停顿。", question: "这个停顿要隐藏什么？" }
+          });
+        }
+        return modelTools({ id: "broken-1", name: "present_stuck_question", input: { question: "这个停顿要隐藏什么？" } });
+      }
+    };
+
+    const result = await new AgentCore(model, createTools()).run(
+      stuckProfile,
+      { stage: "start" },
+      agentContext(store, document)
+    );
+
+    expect(result.output.recognition).toBe("这段建立了停顿。");
+    expect(result.steps).toBe(2);
+    const error = requests[1]?.messages.find((message) => message.role === "tool");
+    expect(error).toMatchObject({ role: "tool", callId: "broken-1", name: "present_stuck_question", isError: true });
+    expect(JSON.stringify(error)).toContain("recognition");
+  });
+
+  it("returns read-tool validation failures to the model instead of ending the invocation", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    let secondRequest: ModelRequest | undefined;
+    const model: ModelGateway = {
+      async next(request): Promise<ModelStep> {
+        const toolError = request.messages.find((message) => message.role === "tool" && message.isError);
+        if (!toolError) return modelTools({ id: "read-1", name: "readSelection", input: { unexpected: true } });
+        secondRequest = request;
+        return modelTools({
+          id: "complete-1",
+          name: "present_stuck_question",
+          input: { recognition: "这段建立了停顿。", question: "这个停顿要隐藏什么？" }
+        });
+      }
+    };
+
+    await expect(new AgentCore(model, createTools()).run(
+      stuckProfile,
+      { stage: "start" },
+      agentContext(store, document)
+    )).resolves.toMatchObject({ output: { recognition: "这段建立了停顿。" } });
+    expect(secondRequest?.messages).toContainEqual(expect.objectContaining({
+      role: "tool",
+      callId: "read-1",
+      name: "readSelection",
+      isError: true
+    }));
+    expect(JSON.stringify(secondRequest?.messages)).toContain("Tool input must be an empty object");
+  });
+
+  it("bounds repeated schema repairs", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    let calls = 0;
+    const model: ModelGateway = {
+      async next(): Promise<ModelStep> {
+        calls += 1;
+        return modelTools({ id: `broken-${calls}`, name: "present_stuck_question", input: { question: "缺少 recognition" } });
+      }
+    };
+
+    await expect(new AgentCore(model, createTools()).run(
+      stuckProfile,
+      { stage: "start" },
+      agentContext(store, document)
+    )).rejects.toMatchObject({ kind: "validation" });
+    expect(calls).toBe(3);
+  });
+
+  it("requires the terminal tool when the model emits plain text", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    let calls = 0;
+    let repairedRequest: ModelRequest | undefined;
+    const model: ModelGateway = {
+      async next(request): Promise<ModelStep> {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            ...modelBase(),
+            type: "done",
+            output: "I forgot the tool",
+            message: { role: "assistant", content: "I forgot the tool", toolCalls: [] }
+          };
+        }
+        repairedRequest = { ...request, messages: [...request.messages] };
+        return modelTools({
+          id: "complete-1",
+          name: "present_stuck_question",
+          input: { recognition: "这段建立了停顿。", question: "这个停顿要隐藏什么？" }
+        });
+      }
+    };
+
+    await new AgentCore(model, createTools()).run(stuckProfile, { stage: "start" }, agentContext(store, document));
+    const repair = repairedRequest?.messages.findLast((message) => message.role === "user");
+    expect(repair).toMatchObject({ role: "user" });
+    expect((repair as { content?: string }).content).toContain("present_stuck_question");
   });
 
   it("enforces tool capabilities in addition to the allowlist", async () => {
@@ -214,3 +328,30 @@ describe("AgentCore", () => {
     expect(JSON.stringify(store.listInvocations(document.projectId))).not.toContain("must-not-be-recorded");
   });
 });
+
+function agentContext(store: MemoryStore, document: ReturnType<MemoryStore["openProject"]>["documents"][number]) {
+  return {
+    store,
+    document,
+    anchor: { documentId: document.id, revision: document.revision, from: 1, to: 6, quote: "从这里开始" }
+  };
+}
+
+function modelBase() {
+  return {
+    usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, providerRequests: 1 },
+    provenance: { provider: "test", model: "test" },
+    finishReason: "tool_calls",
+    message: { role: "assistant" as const, content: null, toolCalls: [] }
+  };
+}
+
+function modelTools(call: ToolCall): ModelStep {
+  const calls = [call];
+  return {
+    ...modelBase(),
+    type: "tools",
+    calls,
+    message: { role: "assistant", content: null, toolCalls: calls }
+  };
+}

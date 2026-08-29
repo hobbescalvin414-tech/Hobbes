@@ -1,10 +1,10 @@
-import type { JsonObject, JsonValue } from "../shared/json";
+import type { JsonValue } from "../shared/json";
 import type { ToolCall, ToolDefinition } from "./ToolRegistry";
 
 export type ModelMessage =
   | { role: "system" | "user"; content: string }
   | { role: "assistant"; content: string | null; toolCalls: ToolCall[] }
-  | { role: "tool"; callId: string; name: string; content: JsonValue };
+  | { role: "tool"; callId: string; name: string; content: JsonValue; isError?: boolean };
 
 export type ModelUsage = {
   inputTokens: number;
@@ -28,7 +28,7 @@ export type ModelRequest = {
   };
   messages: ModelMessage[];
   tools: ToolDefinition[];
-  outputSchema: JsonObject;
+  requireToolCall: boolean;
   maxOutputTokens: number;
   signal: AbortSignal;
   deadline: number;

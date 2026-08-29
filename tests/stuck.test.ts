@@ -237,10 +237,7 @@ describe("StuckService", () => {
             return mock.next(request);
           }
           const output = {
-            recognition: "这段已经建立了回忆的明亮质感。",
-            question: null,
             intent: "将死亡信息留到最后一节揭示。",
-            done: true,
             memoryCandidate: {
               topicKey,
               kind: "constraint",
@@ -249,13 +246,14 @@ describe("StuckService", () => {
               authorQuote
             }
           };
+          const calls = [{ id: "complete-intent", name: "propose_author_intent", input: output }];
           return {
-            type: "done",
-            output,
-            message: { role: "assistant", content: JSON.stringify(output), toolCalls: [] },
+            type: "tools",
+            calls,
+            message: { role: "assistant", content: null, toolCalls: calls },
             usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15, providerRequests: 1 },
             provenance: { provider: "test", model: "test" },
-            finishReason: "stop"
+            finishReason: "tool_calls"
           };
         }
       };

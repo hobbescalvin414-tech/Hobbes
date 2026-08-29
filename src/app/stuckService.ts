@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentCore, AgentSummary } from "../agent/AgentCore";
 import { abortError } from "../agent/AgentError";
-import { stuckProfile } from "../agent/stuckProfile";
+import { stuckIntentProfile, stuckQuestionProfile } from "../agent/stuckProfile";
 import type { IntentDraft, TextAnchor } from "../domain/annotation";
 import { getDocumentText } from "../domain/document";
 import type { Store } from "../storage/Store";
@@ -54,7 +54,7 @@ export class StuckService {
       }
       const memory = this.store.getProjectMemory(document.projectId);
       const result = await this.agent.run(
-        stuckProfile,
+        stuckQuestionProfile,
         { stage: "start", authorDifficulty: input.difficulty.trim(), projectMemory: buildMemoryDigest(memory) },
         { store: this.store, document, anchor },
         { signal, inputRevision: document.revision }
@@ -63,9 +63,6 @@ export class StuckService {
       const currentDocument = this.store.getDocument(document.id);
       if (!currentDocument || currentDocument.revision !== anchor.revision) {
         throw new Error("Document changed while Stuck? was open");
-      }
-      if (!result.output.question || result.output.done) {
-        throw new Error("Stuck task did not return a question");
       }
       this.sessions.set(sessionId, {
         projectId: document.projectId,
@@ -106,7 +103,7 @@ export class StuckService {
     session.state = "replying";
     try {
       const result = await this.agent.run(
-        stuckProfile,
+        stuckIntentProfile,
         {
           stage: "reply",
           authorDifficulty: session.difficulty,
@@ -125,9 +122,6 @@ export class StuckService {
       if (!currentDocument || currentDocument.revision !== session.anchor.revision) {
         this.sessions.delete(sessionId);
         throw new Error("Document changed while Stuck? was open");
-      }
-      if (!result.output.intent || !result.output.done) {
-        throw new Error("Stuck task did not return an intent draft");
       }
       const draftId = randomUUID();
       const draft: IntentDraft = { text: result.output.intent, anchor: session.anchor };

@@ -8,6 +8,7 @@ export type ToolCall = {
   id: string;
   name: string;
   input: JsonValue;
+  inputError?: string;
 };
 
 export type ToolResult = {
@@ -65,8 +66,15 @@ export class ToolRegistry {
     if (context.signal.aborted) throw abortError(context.signal);
     if (Date.now() >= context.deadline) throw new AgentError("deadline", "Task deadline exceeded");
     const tool = this.getAllowed(call.name, allowed, capabilities);
+    let input: JsonValue;
     try {
-      const input = tool.parseInput(call.input);
+      input = tool.parseInput(call.input);
+    } catch (cause) {
+      if (cause instanceof AgentError) throw cause;
+      const detail = cause instanceof Error ? cause.message : "input did not match the tool schema";
+      throw new AgentError("tool", `Invalid input for ${call.name}: ${detail}`, false, { cause });
+    }
+    try {
       return { id: call.id, name: call.name, output: await tool.run(input, context) };
     } catch (cause) {
       if (cause instanceof AgentError) throw cause;

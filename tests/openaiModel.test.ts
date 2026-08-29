@@ -14,12 +14,7 @@ function modelRequest(): ModelRequest {
       description: "Read selected text.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false }
     }],
-    outputSchema: {
-      type: "object",
-      properties: { question: { type: "string" } },
-      required: ["question"],
-      additionalProperties: false
-    },
+    requireToolCall: true,
     maxOutputTokens: 200,
     signal: new AbortController().signal,
     deadline: Date.now() + 5_000
@@ -59,8 +54,35 @@ describe("OpenAICompatibleModel", () => {
     const init = request.mock.calls[0]?.[1];
     const body = JSON.parse(String(init?.body));
     expect(body.tools[0].function.parameters).toEqual({ type: "object", properties: {}, additionalProperties: false });
-    expect(body.messages[1].content).toContain('"question"');
+    expect(body.tools[0].function.strict).toBe(true);
+    expect(body.tool_choice).toBe("required");
+    expect(body.response_format).toBeUndefined();
     expect((init?.headers as Record<string, string>).authorization).toBe("Bearer test-secret");
+  });
+
+  it("preserves malformed tool arguments as a recoverable call error", async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      model: "deepseek-chat",
+      choices: [{
+        finish_reason: "tool_calls",
+        message: {
+          content: null,
+          tool_calls: [{ id: "bad-call", type: "function", function: { name: "readSelection", arguments: "{" } }]
+        }
+      }]
+    }), { status: 200 }));
+    const model = new OpenAICompatibleModel({
+      provider: "deepseek",
+      baseURL: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      apiKey: "test-secret",
+      maxRetries: 0
+    }, request);
+
+    await expect(model.next(modelRequest())).resolves.toMatchObject({
+      type: "tools",
+      calls: [{ id: "bad-call", name: "readSelection", input: null, inputError: expect.any(String) }]
+    });
   });
 
   it("retries a transient response but not authentication failures", async () => {
@@ -82,7 +104,7 @@ describe("OpenAICompatibleModel", () => {
     const recovered = model.next(modelRequest());
     await expect(recovered).resolves.toMatchObject({
       type: "done",
-      output: { question: "继续？" },
+      output: "{\"question\":\"继续？\"}",
       usage: { providerRequests: 2 }
     });
     expect(request).toHaveBeenCalledTimes(2);
@@ -122,7 +144,7 @@ describe("OpenAICompatibleModel", () => {
         content: null,
         toolCalls: [{ id: "call-7", name: "readSelection", input: {} }]
       },
-      { role: "tool", callId: "call-7", name: "readSelection", content: "一段正文" }
+      { role: "tool", callId: "call-7", name: "readSelection", content: { code: "invalid_tool_input", message: "unexpected field" }, isError: true }
     );
 
     await model.next(input);
@@ -130,6 +152,10 @@ describe("OpenAICompatibleModel", () => {
     const body = JSON.parse(String(request.mock.calls[0]?.[1]?.body));
     expect(body.messages.at(-2).tool_calls[0].id).toBe("call-7");
     expect(body.messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "call-7" });
+    expect(JSON.parse(body.messages.at(-1).content)).toEqual({
+      ok: false,
+      error: { code: "invalid_tool_input", message: "unexpected field" }
+    });
   });
 
   it("recovers once from empty JSON-mode content and reports every provider request", async () => {
@@ -158,7 +184,7 @@ describe("OpenAICompatibleModel", () => {
     });
     expect(request).toHaveBeenCalledTimes(2);
     const recoveryBody = JSON.parse(String(request.mock.calls[1]?.[1]?.body));
-    expect(recoveryBody.messages.at(-1).content).toContain("previous response was empty");
+    expect(recoveryBody.messages.at(-1).content).toContain("Call one of the available tools");
   });
 
   it("stops after one empty-content recovery", async () => {

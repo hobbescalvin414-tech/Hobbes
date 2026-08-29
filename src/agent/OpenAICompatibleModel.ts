@@ -36,11 +36,11 @@ export class OpenAICompatibleModel implements ModelGateway {
         function: {
           name: tool.name,
           description: tool.description,
-          parameters: tool.inputSchema
+          parameters: tool.inputSchema,
+          strict: true
         }
       })),
-      tool_choice: "auto",
-      response_format: { type: "json_object" },
+      tool_choice: request.requireToolCall ? "required" : "auto",
       max_tokens: request.maxOutputTokens,
       stream: false
     };
@@ -93,7 +93,7 @@ export class OpenAICompatibleModel implements ModelGateway {
                 ...body.messages,
                 {
                   role: "user",
-                  content: "The previous response was empty. Return the required JSON object now; do not add commentary."
+                  content: "The previous response was empty. Call one of the available tools now; do not add commentary."
                 }
               ]
             };
@@ -126,16 +126,7 @@ export class OpenAICompatibleModel implements ModelGateway {
   }
 
   private toProviderMessages(request: ModelRequest): unknown[] {
-    const messages = request.messages.map((message) => this.toProviderMessage(message));
-    messages.splice(1, 0, {
-      role: "system",
-      content: [
-        "When you finish, return only one JSON object matching this JSON Schema.",
-        JSON.stringify(request.outputSchema),
-        "Do not put the JSON in a Markdown code fence."
-      ].join("\n")
-    });
-    return messages;
+    return request.messages.map((message) => this.toProviderMessage(message));
   }
 
   private toProviderMessage(message: ModelMessage): unknown {
@@ -143,7 +134,9 @@ export class OpenAICompatibleModel implements ModelGateway {
       return {
         role: "tool",
         tool_call_id: message.callId,
-        content: JSON.stringify(message.content)
+        content: JSON.stringify(message.isError
+          ? { ok: false, error: message.content }
+          : { ok: true, result: message.content })
       };
     }
     if (message.role === "assistant") {
@@ -183,14 +176,7 @@ export class OpenAICompatibleModel implements ModelGateway {
     };
     if (calls.length > 0) return { ...base, type: "tools", calls };
     if (!content?.trim()) throw new EmptyModelContentError("Model provider returned empty content");
-    let output: unknown;
-    try {
-      output = JSON.parse(content);
-    } catch (cause) {
-      throw new AgentError("validation", "Model provider returned invalid JSON", false, { cause });
-    }
-    if (!isJsonValue(output)) throw new AgentError("validation", "Model provider returned unsupported JSON");
-    return { ...base, type: "done", output };
+    return { ...base, type: "done", output: content };
   }
 
   private readUsage(value: unknown): Omit<ModelStep["usage"], "providerRequests"> {
@@ -210,7 +196,12 @@ export class OpenAICompatibleModel implements ModelGateway {
     try {
       input = JSON.parse(typeof value.function.arguments === "string" ? value.function.arguments : "{}");
     } catch (cause) {
-      throw new AgentError("validation", "Model provider returned invalid tool arguments", false, { cause });
+      return {
+        id: value.id,
+        name: value.function.name,
+        input: null,
+        inputError: cause instanceof Error ? cause.message : "Tool arguments are not valid JSON"
+      };
     }
     if (!isJsonValue(input)) throw new AgentError("validation", "Model provider returned unsupported tool arguments");
     return { id: value.id, name: value.function.name, input };

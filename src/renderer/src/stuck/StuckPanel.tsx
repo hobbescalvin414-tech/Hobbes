@@ -199,7 +199,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
       <p className="trace">
         模型 {(draft?.provenance ?? question.provenance).model} · Provider 请求 {(draft?.usage ?? question.usage).providerRequests} 次 ·
         Agent 循环调用 {(draft?.usage ?? question.usage).loopCalls} 次 · 内部步骤 {draft?.steps ?? question.steps} ·
-        只读工具 {(draft?.tools ?? question.tools).join("、") || "无"}
+        工具调用 {(draft?.tools ?? question.tools).join("、") || "无"}
       </p>
       {error && <p className="error">{error}</p>}
     </section>

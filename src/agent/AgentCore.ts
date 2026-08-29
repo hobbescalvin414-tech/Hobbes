@@ -75,6 +75,7 @@ export class AgentCore {
     const history: AgentStep[] = [];
     const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0, loopCalls: 0 };
     const provenances: ModelProvenance[] = [];
+    let repairAttempts = 0;
 
     try {
       this.checkInputBudget(messages, profile.limits.maxInputTokens);
@@ -89,8 +90,15 @@ export class AgentCore {
             schemaVersion: profile.schemaVersion
           },
           messages,
-          tools: this.tools.definitions(profile.tools, profile.capabilities),
-          outputSchema: profile.outputSchema,
+          tools: [
+            ...this.tools.definitions(profile.tools, profile.capabilities),
+            {
+              name: profile.completionTool.name,
+              description: profile.completionTool.description,
+              inputSchema: profile.completionTool.inputSchema
+            }
+          ],
+          requireToolCall: true,
           maxOutputTokens: profile.limits.maxOutputTokens,
           signal: controller.signal,
           deadline
@@ -109,72 +117,107 @@ export class AgentCore {
         });
 
         if (next.type === "done") {
-          if (this.countTokens(next.output) > profile.limits.maxOutputTokens) {
-            throw new AgentError("budget", "Task output is too large");
-          }
-          let output: Output;
-          try {
-            output = profile.parseOutput(next.output);
-          } catch (cause) {
-            throw new AgentError("validation", "Model output did not match the task schema", false, { cause });
-          }
-          const provenance = provenances.at(-1) ?? { provider: "unknown", model: "unknown" };
-          const result = {
-            output,
-            steps: step,
-            tools: usedTools,
+          repairAttempts = this.requestRepair(
             messages,
-            history,
-            summary: {
-              invocationId,
-              taskId: profile.id,
-              taskVersion: profile.version,
-              promptVersion: profile.promptVersion,
-              schemaVersion: profile.schemaVersion,
-              provider: provenance.provider,
-              model: provenance.model,
-              responseIds: provenances.flatMap((item) => item.responseId ? [item.responseId] : []),
-              finishReason: next.finishReason,
-              inputRevision: options.inputRevision,
-              startedAt: new Date(startedAtMs).toISOString(),
-              finishedAt: new Date().toISOString(),
-              usage
-            }
-          };
-          this.recordInvocation({
-            id: invocationId,
-            projectId: context.document.projectId,
-            taskId: profile.id,
-            taskVersion: profile.version,
-            promptVersion: profile.promptVersion,
-            schemaVersion: profile.schemaVersion,
-            provider: result.summary.provider,
-            model: result.summary.model,
-            loopCalls: usage.loopCalls,
-            providerRequests: usage.providerRequests,
-            toolNames: [...usedTools],
-            inputTokens: usage.inputTokens,
-            outputTokens: usage.outputTokens,
-            totalTokens: usage.totalTokens,
-            inputRevision: options.inputRevision,
-            status: "succeeded",
-            startedAt: result.summary.startedAt,
-            finishedAt: result.summary.finishedAt
-          });
-          return result;
+            repairAttempts,
+            profile.limits.maxRepairAttempts,
+            `Finish by calling ${profile.completionTool.name}; plain assistant text cannot complete this task.`
+          );
+          continue;
         }
 
         if (usedTools.length + next.calls.length > profile.limits.maxToolCalls) {
           throw new AgentError("budget", "Task reached its tool call limit");
         }
         for (const call of next.calls) {
-          const result = await this.tools.run(call, profile.tools, profile.capabilities, {
-            ...context,
-            signal: controller.signal,
-            deadline
-          });
           usedTools.push(call.name);
-          messages.push({ role: "tool", callId: result.id, name: result.name, content: result.output });
+          if (call.name === profile.completionTool.name) {
+            if (next.calls.length !== 1) {
+              repairAttempts = this.pushToolError(
+                messages,
+                call.id,
+                call.name,
+                "The completion tool must be called alone, after all required reads finish.",
+                repairAttempts,
+                profile.limits.maxRepairAttempts
+              );
+              continue;
+            }
+            if (call.inputError) {
+              repairAttempts = this.pushToolError(
+                messages,
+                call.id,
+                call.name,
+                `Arguments are not valid JSON: ${call.inputError}`,
+                repairAttempts,
+                profile.limits.maxRepairAttempts
+              );
+              continue;
+            }
+            let output: Output;
+            try {
+              output = profile.completionTool.parseInput(call.input);
+            } catch (cause) {
+              repairAttempts = this.pushToolError(
+                messages,
+                call.id,
+                call.name,
+                this.validationMessage(cause),
+                repairAttempts,
+                profile.limits.maxRepairAttempts
+              );
+              continue;
+            }
+            if (this.countTokens(call.input) > profile.limits.maxOutputTokens) {
+              throw new AgentError("budget", "Task output is too large");
+            }
+            return this.succeed(
+              output,
+              step,
+              profile,
+              context,
+              options,
+              invocationId,
+              startedAtMs,
+              next.finishReason,
+              usedTools,
+              messages,
+              history,
+              usage,
+              provenances
+            );
+          }
+          if (call.inputError) {
+            repairAttempts = this.pushToolError(
+              messages,
+              call.id,
+              call.name,
+              `Arguments are not valid JSON: ${call.inputError}`,
+              repairAttempts,
+              profile.limits.maxRepairAttempts
+            );
+            continue;
+          }
+          try {
+            const result = await this.tools.run(call, profile.tools, profile.capabilities, {
+              ...context,
+              signal: controller.signal,
+              deadline
+            });
+            messages.push({ role: "tool", callId: result.id, name: result.name, content: result.output });
+          } catch (cause) {
+            if (controller.signal.aborted) throw abortError(controller.signal);
+            const error = cause instanceof AgentError ? cause : new AgentError("tool", `Tool failed: ${call.name}`, false, { cause });
+            if (error.kind === "deadline" || error.kind === "cancelled") throw error;
+            repairAttempts = this.pushToolError(
+              messages,
+              call.id,
+              call.name,
+              error.message,
+              repairAttempts,
+              profile.limits.maxRepairAttempts
+            );
+          }
         }
       }
       throw new AgentError("budget", "Task reached its step limit");
@@ -223,6 +266,109 @@ export class AgentCore {
     if (this.countTokens(messages as unknown as JsonValue) > maxTokens) {
       throw new AgentError("budget", "Task input is too large");
     }
+  }
+
+  private requestRepair(
+    messages: ModelMessage[],
+    attempts: number,
+    maxAttempts: number,
+    message: string
+  ): number {
+    const next = attempts + 1;
+    if (next > maxAttempts) throw new AgentError("validation", "Model could not produce a valid task result");
+    messages.push({ role: "user", content: message });
+    return next;
+  }
+
+  private pushToolError(
+    messages: ModelMessage[],
+    callId: string,
+    name: string,
+    message: string,
+    attempts: number,
+    maxAttempts: number
+  ): number {
+    const next = attempts + 1;
+    messages.push({
+      role: "tool",
+      callId,
+      name,
+      content: { code: "invalid_tool_input", message },
+      isError: true
+    });
+    if (next > maxAttempts) throw new AgentError("validation", "Model could not repair invalid tool input");
+    return next;
+  }
+
+  private validationMessage(cause: unknown): string {
+    if (cause instanceof z.ZodError) {
+      return cause.issues.map((issue) => {
+        const path = issue.path.length > 0 ? issue.path.join(".") : "input";
+        return `${path}: ${issue.message}`;
+      }).join("; ");
+    }
+    return cause instanceof Error ? cause.message : "Tool input did not match its schema";
+  }
+
+  private succeed<Output>(
+    output: Output,
+    step: number,
+    profile: TaskProfile<Output>,
+    context: ToolContext,
+    options: AgentRunOptions,
+    invocationId: string,
+    startedAtMs: number,
+    finishReason: string,
+    usedTools: string[],
+    messages: ModelMessage[],
+    history: AgentStep[],
+    usage: ModelUsage & { loopCalls: number },
+    provenances: ModelProvenance[]
+  ): AgentResult<Output> {
+    const provenance = provenances.at(-1) ?? { provider: "unknown", model: "unknown" };
+    const result: AgentResult<Output> = {
+      output,
+      steps: step,
+      tools: usedTools,
+      messages,
+      history,
+      summary: {
+        invocationId,
+        taskId: profile.id,
+        taskVersion: profile.version,
+        promptVersion: profile.promptVersion,
+        schemaVersion: profile.schemaVersion,
+        provider: provenance.provider,
+        model: provenance.model,
+        responseIds: provenances.flatMap((item) => item.responseId ? [item.responseId] : []),
+        finishReason,
+        inputRevision: options.inputRevision,
+        startedAt: new Date(startedAtMs).toISOString(),
+        finishedAt: new Date().toISOString(),
+        usage
+      }
+    };
+    this.recordInvocation({
+      id: invocationId,
+      projectId: context.document.projectId,
+      taskId: profile.id,
+      taskVersion: profile.version,
+      promptVersion: profile.promptVersion,
+      schemaVersion: profile.schemaVersion,
+      provider: result.summary.provider,
+      model: result.summary.model,
+      loopCalls: usage.loopCalls,
+      providerRequests: usage.providerRequests,
+      toolNames: [...usedTools],
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      totalTokens: usage.totalTokens,
+      inputRevision: options.inputRevision,
+      status: "succeeded",
+      startedAt: result.summary.startedAt,
+      finishedAt: result.summary.finishedAt
+    });
+    return result;
   }
 
   private countTokens(value: JsonValue): number {
