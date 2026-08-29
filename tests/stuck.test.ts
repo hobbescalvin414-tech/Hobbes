@@ -145,4 +145,78 @@ describe("StuckService", () => {
     await expect(reply).rejects.toThrow("was closed");
     expect(() => service.save(question.sessionId, "missing")).toThrow("not found");
   });
+
+  it("discards a start result when the manuscript changes during the invocation", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    let markEntered!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const mock = new MockModel();
+    const model: ModelGateway = {
+      async next(request): Promise<ModelStep> {
+        if (request.messages.some((message) => message.role === "tool")) {
+          markEntered();
+          await gate;
+        }
+        return mock.next(request);
+      }
+    };
+    const service = new StuckService(store, new AgentCore(model, createTools()));
+    const started = service.start({
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "这里怎么继续",
+      sessionId: "stale-start"
+    });
+    const rejected = expect(started).rejects.toThrow("Document changed");
+
+    await entered;
+    store.saveDocument(document.id, document.content, document.revision);
+    release();
+
+    await rejected;
+    expect(() => service.save("stale-start", "missing")).toThrow("not found");
+  });
+
+  it("discards a reply result when the manuscript changes during the invocation", async () => {
+    const store = new MemoryStore();
+    const document = store.openProject().documents[0];
+    let markEntered!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const mock = new MockModel();
+    const model: ModelGateway = {
+      async next(request): Promise<ModelStep> {
+        const user = request.messages.find((message) => message.role === "user");
+        const input = user?.role === "user" ? JSON.parse(user.content) as { stage?: string } : {};
+        if (input.stage === "reply" && request.messages.some((message) => message.role === "tool")) {
+          markEntered();
+          await gate;
+        }
+        return mock.next(request);
+      }
+    };
+    const service = new StuckService(store, new AgentCore(model, createTools()));
+    const question = await service.start({
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "这里怎么继续"
+    });
+    const replied = service.reply(question.sessionId, "保留停顿");
+    const rejected = expect(replied).rejects.toThrow("Document changed");
+
+    await entered;
+    store.saveDocument(document.id, document.content, document.revision);
+    release();
+
+    await rejected;
+    expect(() => service.save(question.sessionId, "missing")).toThrow("not found");
+  });
 });

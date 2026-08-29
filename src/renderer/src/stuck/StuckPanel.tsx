@@ -10,6 +10,14 @@ type Props = {
   onSaved(intent: AuthorIntent): void;
 };
 
+export function resolveStuckSessionId(
+  draft: Pick<StuckDraft, "sessionId"> | null,
+  question: Pick<StuckQuestion, "sessionId"> | null,
+  pending: string | null
+): string | null {
+  return draft?.sessionId ?? question?.sessionId ?? pending;
+}
+
 export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): React.JSX.Element {
   const [question, setQuestion] = useState<StuckQuestion | null>(null);
   const [draft, setDraft] = useState<StuckDraft | null>(null);
@@ -104,7 +112,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): 
       void window.hobbes.cancelStuck({ requestId: activeRequest.current });
       activeRequest.current = null;
     }
-    const sessionId = draft?.sessionId ?? question?.sessionId;
+    const sessionId = resolveStuckSessionId(draft, question, session.current);
     if (sessionId) {
       void window.hobbes.discardStuck({ sessionId });
     }

@@ -55,6 +55,10 @@ export class StuckService {
         { signal, inputRevision: document.revision }
       );
       if (signal?.aborted) throw abortError(signal);
+      const currentDocument = this.store.getDocument(document.id);
+      if (!currentDocument || currentDocument.revision !== anchor.revision) {
+        throw new Error("Document changed while Stuck? was open");
+      }
       if (!result.output.question || result.output.done) {
         throw new Error("Stuck task did not return a question");
       }
@@ -107,11 +111,16 @@ export class StuckService {
         { store: this.store, document, anchor: session.anchor },
         { signal, inputRevision: document.revision }
       );
-      if (!result.output.intent || !result.output.done) {
-        throw new Error("Stuck task did not return an intent draft");
-      }
       if (this.sessions.get(sessionId) !== session || session.state !== "replying") {
         throw new Error("Stuck session was closed");
+      }
+      const currentDocument = this.store.getDocument(session.anchor.documentId);
+      if (!currentDocument || currentDocument.revision !== session.anchor.revision) {
+        this.sessions.delete(sessionId);
+        throw new Error("Document changed while Stuck? was open");
+      }
+      if (!result.output.intent || !result.output.done) {
+        throw new Error("Stuck task did not return an intent draft");
       }
       const draftId = randomUUID();
       const draft: IntentDraft = { text: result.output.intent, anchor: session.anchor };
