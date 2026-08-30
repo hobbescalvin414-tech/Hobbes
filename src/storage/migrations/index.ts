@@ -167,5 +167,82 @@ export const migrations: Migration[] = [
       ALTER TABLE invocations ADD COLUMN error_message TEXT;
       ALTER TABLE invocations ADD COLUMN trace_json TEXT NOT NULL DEFAULT '[]';
     `
+  },
+  {
+    version: 6,
+    sql: `
+      CREATE TABLE runtime_journals (
+        invocation_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+
+      CREATE TABLE runtime_journal_events (
+        event_id TEXT PRIMARY KEY,
+        invocation_id TEXT NOT NULL REFERENCES runtime_journals(invocation_id) ON DELETE CASCADE,
+        sequence INTEGER NOT NULL,
+        version INTEGER NOT NULL,
+        occurred_at TEXT NOT NULL,
+        type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        UNIQUE(invocation_id, sequence)
+      );
+
+      CREATE INDEX runtime_journal_events_by_invocation
+      ON runtime_journal_events(invocation_id, sequence);
+
+      CREATE TABLE runtime_content_refs (
+        id TEXT PRIMARY KEY,
+        invocation_id TEXT NOT NULL REFERENCES runtime_journals(invocation_id) ON DELETE CASCADE,
+        media_type TEXT NOT NULL,
+        byte_length INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        storage_class TEXT NOT NULL CHECK (storage_class IN ('ephemeral', 'session')),
+        content BLOB NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX runtime_content_refs_by_invocation
+      ON runtime_content_refs(invocation_id, created_at);
+
+      CREATE TABLE runtime_audit_events (
+        event_id TEXT PRIMARY KEY,
+        invocation_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        product_session_id TEXT,
+        task_id TEXT NOT NULL,
+        task_version TEXT NOT NULL,
+        provider TEXT,
+        model TEXT,
+        event_type TEXT NOT NULL,
+        status TEXT,
+        request_id TEXT,
+        tool_name TEXT,
+        terminal_name TEXT,
+        content_hash TEXT,
+        byte_length INTEGER,
+        token_length INTEGER,
+        source_revision INTEGER,
+        prompt_version TEXT,
+        schema_version TEXT,
+        duration_ms INTEGER,
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        total_tokens INTEGER,
+        estimated_cost_usd REAL,
+        retry_count INTEGER,
+        compaction_count INTEGER,
+        error_code TEXT,
+        occurred_at TEXT NOT NULL,
+        UNIQUE(invocation_id, sequence)
+      );
+
+      CREATE INDEX runtime_audit_events_by_invocation
+      ON runtime_audit_events(invocation_id, sequence);
+      CREATE INDEX runtime_audit_events_by_project
+      ON runtime_audit_events(project_id, occurred_at);
+    `
   }
 ];

@@ -1,5 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { JsonValue } from "../shared/json";
+import { ContextRecovery, ContextRecoveryError } from "./recovery";
+import { MemoryContentReferenceStore, type RuntimeAuditEvent, type RuntimeTraceEvent } from "./persistence";
 import type {
   AssistantContentBlock,
   CanonicalMessage,
@@ -15,6 +17,7 @@ import type {
   RuntimeHandle,
   RuntimeOutcome,
   RuntimeToolTrace,
+  EvidenceRecord,
   SourceVersion,
   TaskProfile,
   ToolCallBlock,
@@ -32,7 +35,7 @@ export class RuntimeError extends Error {
   providerUsage?: ProviderUsage;
   estimatedCostUsd?: number;
 
-  constructor(readonly code: "cancelled" | "provider-contract" | "tool" | "emergency-stop" | "validation", message: string) {
+  constructor(readonly code: "cancelled" | "provider-contract" | "tool" | "emergency-stop" | "validation" | "context-exhausted" | "compaction-circuit-open" | "unsafe-compaction-boundary", message: string) {
     super(message);
   }
 
@@ -52,10 +55,12 @@ type AssembledResponse = {
 export class AgentRuntime {
   private readonly ids: { next(): string };
   private readonly clock: { now(): number };
+  private readonly contentStore;
 
   constructor(private readonly components: RuntimeComponents) {
     this.ids = components.ids ?? { next: randomUUID };
     this.clock = components.clock ?? { now: Date.now };
+    this.contentStore = components.contentReferenceStore ?? new MemoryContentReferenceStore();
   }
 
   start<Input, Result>(task: TaskProfile<Input, Result>, input: Input, project: ProjectContext): RuntimeHandle<Result> {
@@ -105,16 +110,44 @@ export class AgentRuntime {
     let hasEstimatedCost = false;
     const toolTrace: RuntimeToolTrace[] = [];
     const sourceVersions: SourceVersion[] = [];
+    const internalEvidence: EvidenceRecord[] = [];
+    const evidencedMessages = new Set<string>();
     const errors: RuntimeDiagnosticError[] = [];
     const seenCallIds = new Set<string>();
     let sequence = 0;
     let transitions = 0;
-    const append = async (type: string, payload: JsonValue): Promise<void> => {
+    const auditableToolNames = new Set([
+      task.primaryTerminal.name,
+      ...this.components.tools.map((tool) => tool.name)
+    ]);
+    const append = async (
+      type: string,
+      payload: JsonValue,
+      auditExtras: Partial<RuntimeAuditEvent> = {}
+    ): Promise<void> => {
       const event: ExecutionJournalEvent = {
         eventId: this.ids.next(), invocationId, sequence: ++sequence, version: 1,
         occurredAt: new Date(this.clock.now()).toISOString(), type, payload
       };
       await this.components.executionJournal.append(event);
+      if (this.components.auditLog || this.components.traceSink) {
+        this.observe({
+          eventId: `audit:${event.eventId}`,
+          invocationId,
+          sequence: event.sequence,
+          projectId: project.projectId,
+          taskId: task.id,
+          taskVersion: task.version,
+          provider: this.components.provider.id,
+          model: this.components.provider.model,
+          eventType: type,
+          promptVersion: task.version,
+          schemaVersion: `${task.input.version}/${task.primaryTerminal.input.version}`,
+          occurredAt: event.occurredAt,
+          ...auditFields(payload, auditableToolNames),
+          ...compactAuditFields(auditExtras)
+        });
+      }
     };
     let finished = false;
     const finish = (status: "succeeded" | "cancelled" | "failed" | "emergency-stopped"): void => {
@@ -125,11 +158,22 @@ export class AgentRuntime {
 
     emit({ type: "invocation/started", invocationId });
     try {
+      const capabilities = this.components.provider.capabilities(this.components.provider.model);
+      const recovery = new ContextRecovery({
+        contentStore: this.contentStore,
+        countTokens: (request) => this.components.provider.countTokens(request),
+        nextId: () => this.ids.next(),
+        contextWindow: capabilities.contextWindow,
+        outputReserve: capabilities.maxOutputTokens
+      });
       const parsedInput = task.input.parse(input);
       messages.push({ id: this.ids.next(), role: "system", content: [{ type: "text", text: this.prompt(task) }] });
-      await append("invocation/started", { taskId: task.id, taskVersion: task.version, projectId: project.projectId });
+      await append(
+        "invocation/started",
+        { taskId: task.id, taskVersion: task.version, projectId: project.projectId },
+        { sourceRevision: project.currentDocumentRevision }
+      );
       const contributors = new Map((this.components.contextContributors ?? []).map((item) => [item.id, item]));
-      const capabilities = this.components.provider.capabilities(this.components.provider.model);
       for (const contributorId of task.context.contributors) {
         const contributor = contributors.get(contributorId);
         if (!contributor) throw new RuntimeError("validation", `Context contributor is unavailable: ${contributorId}`);
@@ -169,7 +213,25 @@ export class AgentRuntime {
         if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
         if (++transitions > EXTREME_TRANSITION_FUSE) throw new RuntimeError("emergency-stop", "Extreme runtime transition fuse reached");
         const requestId = this.ids.next();
-        const request = this.request(task, invocationId, requestId, messages);
+        let request = this.request(task, invocationId, requestId, messages);
+        const prepared = await recovery.prepare(request, true);
+        request = prepared.request;
+        messages.splice(0, messages.length, ...request.messages);
+        for (const event of prepared.events) {
+          if (event.type === "context/reduced" || event.type === "context/externalized") {
+            emit({ type: "context/reducing", invocationId });
+          } else if (event.type === "context/compacted") {
+            emit({ type: "context/compacting", invocationId });
+          }
+          await append(event.type, event as unknown as JsonValue);
+        }
+        await append("context/accounted", {
+          currentTokens: recovery.ledger.context.currentTokens,
+          peakTokens: recovery.ledger.context.peakTokens,
+          reducedTokens: recovery.ledger.context.reducedTokens,
+          compactions: recovery.ledger.context.compactions
+        });
+        await this.issueRequestEvidence(request.messages, invocationId, internalEvidence, evidencedMessages, append);
         await append("provider/requested", request as unknown as JsonValue);
         emit({ type: "provider/requested", invocationId, requestId });
         const assembled = await this.assemble(request, signal);
@@ -227,7 +289,14 @@ export class AgentRuntime {
           if (signal.aborted) {
             throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
           }
-          await append("invocation/completed", { status: "succeeded" });
+          await append("invocation/completed", { status: "succeeded" }, {
+            durationMs: this.clock.now() - startedAtMs,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            totalTokens: usage.totalTokens,
+            estimatedCostUsd: hasEstimatedCost ? estimatedCostUsd : undefined,
+            compactionCount: recovery.ledger.context.compactions
+          });
           finish("succeeded");
           return {
             value,
@@ -241,7 +310,7 @@ export class AgentRuntime {
               finishedAt: new Date(this.clock.now()).toISOString(),
               toolTrace,
               errors,
-              internalEvidence: [],
+              internalEvidence,
               sourceVersions
             }
           };
@@ -249,7 +318,11 @@ export class AgentRuntime {
         await this.executeCalls(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit);
       }
     } catch (cause) {
-      const error = cause instanceof RuntimeError ? cause : new RuntimeError("provider-contract", cause instanceof Error ? cause.message : "Runtime failure");
+      const error = cause instanceof RuntimeError
+        ? cause
+        : cause instanceof ContextRecoveryError
+          ? new RuntimeError(cause.code, cause.message)
+          : new RuntimeError("provider-contract", cause instanceof Error ? cause.message : "Runtime failure");
       const failedUsage = error.providerUsage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0 };
       const failedCost = error.estimatedCostUsd;
       error.withProviderDiagnostics({
@@ -260,13 +333,156 @@ export class AgentRuntime {
       }, hasEstimatedCost || failedCost !== undefined ? estimatedCostUsd + (failedCost ?? 0) : undefined);
       const status = error.code === "cancelled" ? "cancelled" : error.code === "emergency-stop" ? "emergency-stopped" : "failed";
       try {
-        await append("invocation/completed", { status, code: error.code });
+        await append("invocation/completed", { status, code: error.code }, {
+          durationMs: this.clock.now() - startedAtMs,
+          inputTokens: error.providerUsage?.inputTokens ?? 0,
+          outputTokens: error.providerUsage?.outputTokens ?? 0,
+          totalTokens: error.providerUsage?.totalTokens ?? 0,
+          estimatedCostUsd: error.estimatedCostUsd
+        });
       } catch {
         // A failed journal must not prevent the application from observing terminal state.
       }
       finish(status);
       throw error;
     }
+  }
+
+  private observe(event: RuntimeAuditEvent): void {
+    if (this.components.auditLog) {
+      try {
+        void Promise.resolve(this.components.auditLog.appendAudit(event)).catch(() => undefined);
+      } catch {
+        // Durable audit is best-effort and cannot change task authority or progression.
+      }
+    }
+    if (this.components.traceSink) {
+      try {
+        void Promise.resolve(this.components.traceSink.publish(toTraceEvent(event))).catch(() => undefined);
+      } catch {
+        // Trace is observational and cannot change task authority or progression.
+      }
+    }
+  }
+
+  private async issueEvidence(
+    invocationId: string,
+    sourceKind: string,
+    revisions: readonly SourceVersion[],
+    authority: EvidenceRecord["authority"],
+    content: unknown,
+    append: (type: string, payload: JsonValue, auditExtras?: Partial<RuntimeAuditEvent>) => Promise<void>
+  ): Promise<EvidenceRecord> {
+    const serialized = JSON.stringify(content);
+    const contentRef = await this.contentStore.writeContent(invocationId, serialized, {
+      mediaType: "application/json",
+      storageClass: "ephemeral"
+    });
+    const evidence: EvidenceRecord = {
+      id: this.ids.next(),
+      invocationId,
+      source: { kind: sourceKind, id: revisions[0]?.id ?? sourceKind },
+      revisions: [...revisions],
+      authority,
+      visibility: "model-visible",
+      contentRef,
+      contentHash: createHash("sha256").update(serialized).digest("hex")
+    };
+    await append("evidence/issued", {
+      evidenceId: evidence.id,
+      source: evidence.source,
+      revisions: [...evidence.revisions],
+      authority: evidence.authority,
+      visibility: evidence.visibility,
+      contentRef: evidence.contentRef,
+      contentHash: evidence.contentHash
+    }, {
+      contentHash: evidence.contentHash,
+      byteLength: evidence.contentRef.byteLength,
+      tokenLength: Math.ceil([...serialized].length / 3),
+      sourceRevision: evidence.revisions[0]?.revision
+    });
+    return evidence;
+  }
+
+  private async issueRequestEvidence(
+    messages: readonly CanonicalMessage[],
+    invocationId: string,
+    destination: EvidenceRecord[],
+    seen: Set<string>,
+    append: (type: string, payload: JsonValue, auditExtras?: Partial<RuntimeAuditEvent>) => Promise<void>
+  ): Promise<void> {
+    for (const message of messages) {
+      const descriptor = this.evidenceDescriptor(message);
+      if (!descriptor) continue;
+      const serialized = JSON.stringify(message.content);
+      const key = `${message.id}:${createHash("sha256").update(serialized).digest("hex")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      destination.push(await this.issueEvidence(
+        invocationId,
+        descriptor.kind,
+        descriptor.revisions,
+        descriptor.authority,
+        message.content,
+        append
+      ));
+    }
+  }
+
+  private evidenceDescriptor(message: CanonicalMessage): {
+    kind: string;
+    revisions: readonly SourceVersion[];
+    authority: EvidenceRecord["authority"];
+  } | undefined {
+    if (message.role === "tool" && message.status === "ok") {
+      const revisions = this.sourceVersionsFromToolMessage(message);
+      const tool = this.components.tools.find((candidate) => candidate.name === message.toolName);
+      const authority = tool?.access.includes("author-annotations:read")
+        ? "author-annotation"
+        : tool?.access.includes("project-memory:read")
+          ? "project-memory"
+          : "manuscript";
+      return { kind: `tool:${message.toolName}`, revisions, authority };
+    }
+    if (message.role === "context-summary") {
+      return { kind: "runtime-context-summary", revisions: [], authority: "ai-inference" };
+    }
+    if (message.role !== "user") return undefined;
+    for (const block of message.content) {
+      try {
+        const value = JSON.parse(block.text) as Record<string, unknown>;
+        if (typeof value.contextKind !== "string" || typeof value.authority !== "string") continue;
+        const revisions = Array.isArray(value.sourceVersions)
+          ? value.sourceVersions.filter((item): item is SourceVersion =>
+              !!item && typeof item === "object" &&
+              typeof (item as SourceVersion).source === "string" &&
+              typeof (item as SourceVersion).id === "string" &&
+              Number.isInteger((item as SourceVersion).revision))
+          : [];
+        return {
+          kind: value.contextKind,
+          revisions,
+          authority: value.authority as EvidenceRecord["authority"]
+        };
+      } catch {
+        continue;
+      }
+    }
+    return undefined;
+  }
+
+  private sourceVersionsFromToolMessage(message: ToolResultMessage): SourceVersion[] {
+    for (const block of message.content) {
+      if (block.type !== "json") continue;
+      const value = block.value;
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const direct = this.sourceVersionsFrom(value);
+      if (direct.length > 0) return direct;
+      const nested = value.sourceVersions;
+      if (Array.isArray(nested)) return this.sourceVersionsFrom({ sourceVersions: nested });
+    }
+    return [];
   }
 
   private prompt<Input, Result>(task: TaskProfile<Input, Result>): string {
@@ -574,18 +790,28 @@ export class AgentRuntime {
   }
 
   private collectSourceVersions(output: unknown, destination: SourceVersion[]): void {
-    if (!output || typeof output !== "object" || !("sourceVersions" in output)) return;
+    for (const version of this.sourceVersionsFrom(output)) {
+      if (!destination.some((item) => item.source === version.source && item.id === version.id && item.revision === version.revision)) {
+        destination.push(version);
+      }
+    }
+  }
+
+  private sourceVersionsFrom(output: unknown): SourceVersion[] {
+    if (!output || typeof output !== "object" || !("sourceVersions" in output)) return [];
     const versions = (output as { sourceVersions?: unknown }).sourceVersions;
-    if (!Array.isArray(versions)) return;
+    if (!Array.isArray(versions)) return [];
+    const result: SourceVersion[] = [];
     for (const version of versions) {
       if (!version || typeof version !== "object") continue;
       const candidate = version as Partial<SourceVersion>;
       if (typeof candidate.source !== "string" || typeof candidate.id !== "string" ||
           typeof candidate.revision !== "number" || !Number.isInteger(candidate.revision)) continue;
-      if (!destination.some((item) => item.source === candidate.source && item.id === candidate.id && item.revision === candidate.revision)) {
-        destination.push(candidate as SourceVersion);
+      if (!result.some((item) => item.source === candidate.source && item.id === candidate.id && item.revision === candidate.revision)) {
+        result.push(candidate as SourceVersion);
       }
     }
+    return result;
   }
 
   private async settleCancelledCalls(
@@ -628,6 +854,48 @@ export class AgentRuntime {
   private repair(text: string): CanonicalMessage {
     return { id: this.ids.next(), role: "user", content: [{ type: "text", text }] };
   }
+}
+
+function auditFields(payload: JsonValue, auditableToolNames: ReadonlySet<string>): Partial<RuntimeAuditEvent> {
+  if (!isRecord(payload)) return {};
+  const toolName = stringField(payload.toolName);
+  const terminalName = stringField(payload.terminalName);
+  return compactAuditFields({
+    status: stringField(payload.status),
+    requestId: stringField(payload.requestId),
+    toolName: toolName && auditableToolNames.has(toolName) ? toolName : undefined,
+    terminalName: terminalName && auditableToolNames.has(terminalName) ? terminalName : undefined,
+    durationMs: numberField(payload.durationMs),
+    inputTokens: numberField(payload.inputTokens),
+    outputTokens: numberField(payload.outputTokens),
+    totalTokens: numberField(payload.totalTokens),
+    estimatedCostUsd: numberField(payload.estimatedCostUsd),
+    retryCount: numberField(payload.retryCount),
+    compactionCount: numberField(payload.compactionCount),
+    errorCode: stringField(payload.code)
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stringField(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function numberField(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function compactAuditFields(value: Partial<RuntimeAuditEvent>): Partial<RuntimeAuditEvent> {
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
+}
+
+function toTraceEvent(event: RuntimeAuditEvent): RuntimeTraceEvent {
+  const { eventId, ...trace } = event;
+  void eventId;
+  return trace;
 }
 
 function createUsageAccumulator(): UsageAccumulator {

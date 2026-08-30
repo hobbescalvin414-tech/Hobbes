@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from "../shared/json";
+import type { AuditLog, ContentRef, ContentReferenceStore, TraceSink } from "./persistence";
 import type { Schema } from "./schema";
 
 export type TextBlock = { type: "text"; text: string };
@@ -154,7 +155,18 @@ export type SourceVersion = {
   revision: number;
 };
 
-export type AuthorityClass = "current-author" | "manuscript" | "author-annotation" | "project-memory";
+export type EvidenceRecord = {
+  id: string;
+  invocationId: string;
+  source: { kind: string; id: string };
+  revisions: readonly SourceVersion[];
+  authority: AuthorityClass;
+  visibility: "model-visible" | "application-only";
+  contentRef: ContentRef;
+  contentHash: string;
+};
+
+export type AuthorityClass = "current-author" | "manuscript" | "author-annotation" | "project-memory" | "ai-inference";
 
 export type ContextContribution = {
   kind: string;
@@ -254,6 +266,8 @@ export interface ExecutionJournal {
 export type RuntimeActivityEvent =
   | { type: "invocation/started"; invocationId: string }
   | { type: "context/preparing"; invocationId: string; contributorId?: string }
+  | { type: "context/reducing"; invocationId: string }
+  | { type: "context/compacting"; invocationId: string }
   | { type: "provider/requested"; invocationId: string; requestId: string }
   | { type: "tool/requested"; invocationId: string; callId: string; toolName: string }
   | { type: "tool/completed"; invocationId: string; callId: string; toolName: string; outcome: ToolResultMessage["status"] }
@@ -273,7 +287,7 @@ export type RuntimeDiagnostics = {
   finishedAt: string;
   toolTrace: readonly RuntimeToolTrace[];
   errors: readonly RuntimeDiagnosticError[];
-  internalEvidence: readonly never[];
+  internalEvidence: readonly EvidenceRecord[];
   sourceVersions: readonly SourceVersion[];
 };
 export type RuntimeOutcome<Result> = { value: Result; diagnostics: RuntimeDiagnostics };
@@ -289,6 +303,9 @@ export type RuntimeComponents = {
   tools: readonly ToolDefinition<unknown, unknown>[];
   contextContributors?: readonly ContextContributor[];
   executionJournal: ExecutionJournal;
+  contentReferenceStore?: ContentReferenceStore;
+  auditLog?: AuditLog;
+  traceSink?: TraceSink;
   ids?: { next(): string };
   clock?: { now(): number };
 };
