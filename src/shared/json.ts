@@ -6,6 +6,8 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
+export type JsonObject = { [key: string]: JsonValue };
+
 export function isJsonValue(value: unknown): value is JsonValue {
   if (value === null || ["boolean", "number", "string"].includes(typeof value)) {
     return true;

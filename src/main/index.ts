@@ -1,28 +1,40 @@
 import { app, BrowserWindow } from "electron";
 import { join } from "node:path";
-import { AgentCore } from "../agent/AgentCore";
-import { MockModel } from "../agent/mockModel";
-import { createTools } from "../agent/tools";
 import { DocumentService } from "../app/documentService";
 import { ProjectService } from "../app/projectService";
-import { StuckService } from "../app/stuckService";
+import { RuntimeStuckService } from "../app/runtimeStuck";
 import { TagService } from "../app/tagService";
+import { ProjectMemoryService } from "../app/projectMemory";
 import { channels } from "../shared/channels";
 import { SqliteStore } from "../storage/SqliteStore";
+import { AgentRuntime } from "../runtime/runtime";
+import { createProjectContextContributors, createProjectReadTools, createStoreProjectReader } from "../runtime/projectContext";
+import { stuckSessionContextContributor } from "../runtime/stuckTasks";
 import { clearIpc, registerIpc } from "./ipc";
+import { createConfiguredRuntimeProvider, FileModelConfigSource } from "./modelConfig";
 import { createWindow } from "./window";
 
 let closeStore: (() => void) | null = null;
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const store = new SqliteStore(join(app.getPath("userData"), "hobbes.sqlite"));
   closeStore = () => store.close();
-  const agent = new AgentCore(new MockModel(), createTools());
+  const provider = await createConfiguredRuntimeProvider(new FileModelConfigSource(join(app.getPath("userData"), "config.json")));
+  const projectReader = createStoreProjectReader(store);
+  const runtime = new AgentRuntime({
+    provider,
+    tools: createProjectReadTools(projectReader),
+    contextContributors: [...createProjectContextContributors(projectReader), stuckSessionContextContributor],
+    executionJournal: store,
+    contentReferenceStore: store,
+    auditLog: store
+  });
   const services = {
     project: new ProjectService(store),
     document: new DocumentService(store),
-    stuck: new StuckService(store, agent),
-    tag: new TagService(store)
+    stuck: new RuntimeStuckService(store, runtime),
+    tag: new TagService(store),
+    memory: new ProjectMemoryService(store)
   };
   const openWindow = (): void => {
     clearIpc();

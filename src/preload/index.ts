@@ -1,6 +1,33 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { channels } from "../shared/channels";
 import type { HobbesApi } from "../shared/ipc";
+import type { StuckActivityMessage } from "../shared/stuck";
+
+const activityStatuses = new Set([
+  "preparing", "reading-selection", "reading-chapter", "reading-manuscript",
+  "searching-manuscript", "reading-annotations", "reading-memory",
+  "organizing-context", "thinking", "preparing-result", "still-working"
+]);
+
+function parseStuckActivityMessage(value: unknown): StuckActivityMessage {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Stuck activity message");
+  const message = value as Record<string, unknown>;
+  if (typeof message.requestId !== "string" || Object.keys(message).some((key) => key !== "requestId" && key !== "activity")) {
+    throw new Error("Invalid Stuck activity message");
+  }
+  if (message.activity === null) return { requestId: message.requestId, activity: null };
+  if (!message.activity || typeof message.activity !== "object" || Array.isArray(message.activity)) {
+    throw new Error("Invalid Stuck activity message");
+  }
+  const activity = message.activity as Record<string, unknown>;
+  if ((activity.phase !== "question" && activity.phase !== "note") ||
+      typeof activity.status !== "string" || !activityStatuses.has(activity.status) ||
+      typeof activity.label !== "string" || activity.label.length < 1 || activity.label.length > 80 ||
+      Object.keys(activity).some((key) => key !== "phase" && key !== "status" && key !== "label")) {
+    throw new Error("Invalid Stuck activity message");
+  }
+  return { requestId: message.requestId, activity: activity as StuckActivityMessage["activity"] };
+}
 
 const api: HobbesApi = {
   openProject: () => ipcRenderer.invoke(channels.openProject),
@@ -15,8 +42,18 @@ const api: HobbesApi = {
   deleteTag: (input) => ipcRenderer.invoke(channels.deleteTag, input),
   startStuck: (input) => ipcRenderer.invoke(channels.startStuck, input),
   replyStuck: (input) => ipcRenderer.invoke(channels.replyStuck, input),
+  cancelStuck: (input) => ipcRenderer.invoke(channels.cancelStuck, input),
   saveStuck: (input) => ipcRenderer.invoke(channels.saveStuck, input),
-  discardStuck: (input) => ipcRenderer.invoke(channels.discardStuck, input)
+  discardStuck: (input) => ipcRenderer.invoke(channels.discardStuck, input),
+  onStuckActivity: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, message: unknown): void => callback(parseStuckActivityMessage(message));
+    ipcRenderer.on(channels.stuckActivity, listener);
+    return () => ipcRenderer.removeListener(channels.stuckActivity, listener);
+  },
+  correctMemory: (input) => ipcRenderer.invoke(channels.correctMemory, input),
+  forgetMemory: (input) => ipcRenderer.invoke(channels.forgetMemory, input),
+  clearMemory: (input) => ipcRenderer.invoke(channels.clearMemory, input),
+  undoMemory: (input) => ipcRenderer.invoke(channels.undoMemory, input)
 };
 
 contextBridge.exposeInMainWorld("hobbes", api);

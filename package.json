@@ -1,5 +1,6 @@
 {
   "name": "hobbes",
+  "productName": "Hobbes",
   "version": "0.1.0",
   "private": true,
   "description": "An author-first desktop writing environment",

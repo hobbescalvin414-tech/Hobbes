@@ -1,39 +1,60 @@
 # Hobbes
 
-Hobbes is an author-first desktop writing environment. The current code is a walking skeleton for one bounded **Stuck?** interaction.
+Hobbes is an author-first desktop writing environment. Its current implementation helps a novelist move through one bounded **Stuck?** interaction without surrendering authorship of the manuscript.
 
-## What works
+Agent Runtime V1 is implemented and production-wired. Automated and synthetic real-DeepSeek acceptance pass; author-run acceptance on *The Lake* is intentionally deferred while separate editor and frontend defects are addressed.
 
-- Electron desktop shell with a sandboxed renderer and narrow preload API.
-- React and Tiptap chapter editor.
-- Local SQLite storage through Node's built-in `node:sqlite` module.
-- A shared Agent Core configured by a Stuck task profile.
-- A deterministic mock model that performs read-only tool calls.
-- Selection → focused question → author answer → intent draft → explicit save.
-- Selected text has an **Add tag** context-menu action and an inline editor popover.
-- Saved annotations live in a separate collapsible lane beside the manuscript.
-- The collapsible Hobbes panel stays fixed while the manuscript scrolls.
-- Saving an intent never changes manuscript text.
-- Autosave is serialized per chapter, flushed at workflow/window boundaries, and protected by revision conflicts.
-- Persistent annotations are author-owned; AI guesses are not stored as visible tags.
+## What the current implementation does
 
-The first launch creates one local project and one chapter. The database is stored in Electron's application data directory.
+- Opens a local Electron project with a chapter editor built on React and Tiptap.
+- Saves manuscript content and author annotations to local SQLite storage.
+- Lets the author select text, describe why they are stuck, answer one focused question, and explicitly save a marginal note beside the passage.
+- Keeps saved annotations beside the manuscript; AI never edits manuscript text directly.
+- Uses a task-neutral Agent Runtime with native tool calls, local schema validation, cancellation, deadlines, retries, usage, evidence, journaling, ContentRefs, and automatic context recovery.
+- Uses native DeepSeek SSE when a local model configuration is present; other OpenAI-compatible endpoints require explicit capability declarations.
+- Keeps project memory readable and independently editable; Stuck? does not create or modify memory.
+- Records a short-lived content-bearing execution journal and a separate durable content-free audit log.
 
-## Development
+Cruising/background analysis, a knowledge graph or relationship view, and proactive AI comments are not implemented.
+
+## Run locally
 
 Requirements:
 
 - Node.js 22.12 or newer
 - npm 11 or newer
 
-Install and run:
-
 ```bash
 npm install
 npm run dev
 ```
 
-Checks:
+The first launch creates one local project and one chapter. The database lives in Electron's application data directory.
+
+## Configure DeepSeek
+
+Hobbes reads `config.json` only from Electron's local `userData` directory. It does not read a model key from the repository, project database, renderer, or environment variables.
+
+Typical paths:
+
+- macOS: `~/Library/Application Support/Hobbes/config.json`
+- Windows: `%APPDATA%\Hobbes\config.json`
+- Linux: `~/.config/Hobbes/config.json`
+
+Copy [docs/model-config.example.json](docs/model-config.example.json), replace the placeholder key, and restrict the file to the current user. On macOS/Linux:
+
+```bash
+mkdir -p "$HOME/Library/Application Support/Hobbes"
+install -m 600 docs/model-config.example.json "$HOME/Library/Application Support/Hobbes/config.json"
+```
+
+Restart `npm run dev` after editing the file. `baseURL` is the API root; Hobbes appends `/chat/completions`. The default is `deepseek-chat` at `https://api.deepseek.com`.
+
+Hobbes stores the API key as plaintext in this user-only configuration file. A missing file, invalid field, or group/world-readable permission on macOS/Linux disables AI with a clear error while editing and saving remain available. OS credential storage and a settings UI are later work.
+
+Using DeepSeek sends the bounded context required by Stuck? to an external provider. Do not use a manuscript whose disclosure policy you have not accepted.
+
+## Verify
 
 ```bash
 npm run lint
@@ -42,21 +63,8 @@ npm test
 npm run build
 ```
 
-## Structure
+## Documents
 
-```text
-src/main       Electron window, IPC, and app setup
-src/preload    Narrow renderer API
-src/renderer   React, Tiptap, and Stuck? UI
-src/domain     Project, document, and annotation types
-src/app        Small application services
-src/agent      Agent Core, task profile, tools, and mock model
-src/storage    Storage port and SQLite adapter
-src/shared     IPC contracts and JSON types
-```
-
-The dependency direction and deferred scope are recorded in [`docs/adr/0001-walking-skeleton.md`](docs/adr/0001-walking-skeleton.md).
-
-## Current limits
-
-This is not a complete writing product. It does not include a real model provider, full text-anchor recovery, version history, project bundles, import/export, cloud sync, MCP, sub-agents, or a knowledge graph.
+- [Product](docs/product.md): audience, principles, interaction model, and the validated real case.
+- [Implementation status](docs/v0.md): implemented scope, acceptance status, dogfood checklist, and deferred work.
+- [Architecture](docs/architecture.md): desktop boundaries, Agent runtime, memory, storage, and security.

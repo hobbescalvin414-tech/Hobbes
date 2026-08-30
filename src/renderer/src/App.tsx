@@ -3,6 +3,8 @@ import type { Annotation, AuthorTag } from "../../domain/annotation";
 import type { DocumentContent } from "../../domain/document";
 import type { ProjectData } from "../../domain/project";
 import type { StuckQuestion } from "../../shared/stuck";
+import type { StuckSaveResult } from "../../shared/stuck";
+import type { ProjectMemorySnapshot } from "../../domain/memory";
 import { Editor, type AnchorLayout, type Selection } from "./editor/Editor";
 import { AssistantPanel } from "./side/AssistantPanel";
 import { TagPanel } from "./side/TagPanel";
@@ -78,10 +80,10 @@ export function App(): React.JSX.Element {
     await saves.flush(active.id);
   };
 
-  const startStuck = async (currentSelection: Selection): Promise<StuckQuestion> => {
+  const startStuck = async (currentSelection: Selection, difficulty: string, requestId: string, sessionId: string): Promise<StuckQuestion> => {
     if (!active) throw new Error("No active document");
     await saveNow();
-    return window.hobbes.startStuck({ documentId: active.id, ...currentSelection });
+    return window.hobbes.startStuck({ documentId: active.id, requestId, sessionId, difficulty, ...currentSelection });
   };
 
   const addTag = async (text: string, currentSelection: Selection): Promise<AuthorTag> => {
@@ -92,6 +94,18 @@ export function App(): React.JSX.Element {
 
   const addAnnotation = (annotation: Annotation): void => {
     setData((current) => current ? { ...current, annotations: [...current.annotations, annotation] } : current);
+  };
+
+  const applyStuckSave = (result: StuckSaveResult): void => {
+    setData((current) => current ? {
+      ...current,
+      annotations: [...current.annotations, result.annotation],
+      memory: result.memory
+    } : current);
+  };
+
+  const updateMemory = (memory: ProjectMemorySnapshot): void => {
+    setData((current) => current ? { ...current, memory } : current);
   };
 
   const saveTag = async (text: string, currentSelection: Selection): Promise<void> => {
@@ -180,10 +194,13 @@ export function App(): React.JSX.Element {
       <AssistantPanel
         open={assistantOpen}
         documentId={active.id}
+        projectId={data.project.id}
+        memory={data.memory}
         selection={selection}
         onToggle={() => setAssistantOpen((value) => !value)}
         onStart={startStuck}
-        onSaved={addAnnotation}
+        onSaved={applyStuckSave}
+        onMemoryChanged={updateMemory}
       />
     </div>
   );

@@ -112,4 +112,183 @@ describe("SqliteStore", () => {
     ]);
     store.close();
   });
+
+  it("persists project memory, supersession, undo, and invocation records without content", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const store = new SqliteStore(path);
+    const opened = store.openProject();
+    const document = opened.documents[0];
+    const draft = {
+      text: "结尾才揭示",
+      anchor: { documentId: document.id, revision: document.revision, from: 1, to: 6, quote: "从这里开始" }
+    };
+    const saved = store.saveIntentWithMemory(opened.project.id, draft, {
+      topicKey: "ending",
+      kind: "constraint",
+      statement: "最后一节才揭示璇的结局。",
+      certainty: "confirmed",
+      authorQuote: "最后一节",
+      sourceSessionId: "session",
+      sourceDocumentId: document.id,
+      sourceRevision: document.revision,
+      expectedGeneration: 0
+    });
+    const corrected = store.correctProjectMemory(
+      opened.project.id,
+      saved.memoryUpdate!.item.id,
+      "倒数第二节揭示璇的结局。",
+      saved.memory.generation
+    );
+    const restored = store.undoProjectMemory(opened.project.id, corrected.items[0].id);
+    store.recordInvocation({
+      id: "invocation-1",
+      projectId: opened.project.id,
+      taskId: "stuck",
+      taskVersion: 2,
+      promptVersion: "stuck-v3",
+      schemaVersion: "stuck-output-v2",
+      provider: "deepseek",
+      model: "deepseek-chat",
+      loopCalls: 2,
+      providerRequests: 3,
+      toolNames: ["readSelection", "readProjectMemory"],
+      inputTokens: 120,
+      outputTokens: 20,
+      totalTokens: 140,
+      inputRevision: document.revision,
+      status: "succeeded",
+      trace: [{
+        number: 1,
+        mode: "explore",
+        finishReason: "tool_calls",
+        toolCalls: [{ name: "readSelection", outcome: "succeeded" }]
+      }],
+      startedAt: "2026-08-29T00:00:00.000Z",
+      finishedAt: "2026-08-29T00:00:01.000Z"
+    });
+    store.close();
+
+    const reopened = new SqliteStore(path);
+    expect(reopened.openProject().memory.items).toEqual([
+      expect.objectContaining({ statement: "最后一节才揭示璇的结局。", status: "active" })
+    ]);
+    expect(restored.items[0].statement).toBe("最后一节才揭示璇的结局。");
+    expect(reopened.listInvocations(opened.project.id)).toEqual([
+      expect.objectContaining({
+        id: "invocation-1",
+        providerRequests: 3,
+        loopCalls: 2,
+        status: "succeeded",
+        toolNames: ["readSelection", "readProjectMemory"],
+        trace: [expect.objectContaining({ number: 1, mode: "explore" })]
+      })
+    ]);
+    expect(JSON.stringify(reopened.listInvocations(opened.project.id))).not.toContain("从这里开始");
+    expect(JSON.stringify(reopened.listInvocations(opened.project.id))).not.toContain("apiKey");
+    reopened.close();
+  });
+
+  it("rolls back the author intent when a memory candidate is stale", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
+    paths.push(folder);
+    const store = new SqliteStore(join(folder, "project.sqlite"));
+    const opened = store.openProject();
+    const document = opened.documents[0];
+    const draft = {
+      text: "作者意图",
+      anchor: { documentId: document.id, revision: document.revision, from: 1, to: 6, quote: "从这里开始" }
+    };
+    const candidate = {
+      topicKey: "ending",
+      kind: "intent" as const,
+      statement: "结尾延后。",
+      certainty: "confirmed" as const,
+      authorQuote: "结尾",
+      sourceSessionId: "session",
+      sourceDocumentId: document.id,
+      sourceRevision: document.revision,
+      expectedGeneration: 0
+    };
+    store.saveIntentWithMemory(opened.project.id, draft, candidate);
+    const before = store.listAnnotations(document.id).length;
+
+    expect(() => store.saveIntentWithMemory(opened.project.id, draft, {
+      ...candidate,
+      statement: "迟到的更新",
+      expectedGeneration: 0
+    })).toThrow("memory changed");
+    expect(store.listAnnotations(document.id)).toHaveLength(before);
+    store.close();
+  });
+
+  it("keeps memory unchanged when a transactional correction fails", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
+    paths.push(folder);
+    const store = new SqliteStore(join(folder, "project.sqlite"));
+    const opened = store.openProject();
+    const before = store.getProjectMemory(opened.project.id);
+
+    expect(() => store.correctProjectMemory(opened.project.id, "missing", "修正", before.generation)).toThrow("not found");
+    expect(store.getProjectMemory(opened.project.id)).toEqual(before);
+    store.close();
+  });
+
+  it("migrates V3 invocation records to the original project and keeps later records isolated", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const database = new DatabaseSync(path);
+    for (const migration of migrations.filter((item) => item.version <= 3)) {
+      database.exec("BEGIN IMMEDIATE;");
+      database.exec(migration.sql);
+      database.prepare("INSERT INTO migrations (version, applied_at) VALUES (?, ?)")
+        .run(migration.version, new Date().toISOString());
+      database.exec(`PRAGMA user_version = ${migration.version}`);
+      database.exec("COMMIT;");
+    }
+    database.prepare("INSERT INTO projects (id, title, created_at) VALUES (?, ?, ?)")
+      .run("first-project", "First", "2026-08-29T00:00:00.000Z");
+    database.prepare("INSERT INTO projects (id, title, created_at) VALUES (?, ?, ?)")
+      .run("second-project", "Second", "2026-08-29T00:00:01.000Z");
+    database.prepare(
+      `INSERT INTO invocations (
+        id, task_id, task_version, prompt_version, schema_version, provider, model,
+        loop_calls, provider_requests, tool_names_json, input_tokens, output_tokens,
+        total_tokens, input_revision, status, error_kind, started_at, finished_at
+      ) VALUES ('legacy-invocation', 'stuck', 2, 'stuck-v3', 'stuck-output-v2',
+        'deepseek', 'deepseek-chat', 1, 1, '[]', 1, 1, 2, 1, 'succeeded', NULL,
+        '2026-08-29T00:00:00.000Z', '2026-08-29T00:00:01.000Z')`
+    ).run();
+    database.close();
+
+    const store = new SqliteStore(path);
+    const record = (id: string, projectId: string) => ({
+      id,
+      projectId,
+      taskId: "stuck",
+      taskVersion: 2,
+      promptVersion: "stuck-v3",
+      schemaVersion: "stuck-output-v2",
+      provider: "deepseek",
+      model: "deepseek-chat",
+      loopCalls: 1,
+      providerRequests: 1,
+      toolNames: [] as string[],
+      inputTokens: 1,
+      outputTokens: 1,
+      totalTokens: 2,
+      status: "succeeded" as const,
+      trace: [],
+      startedAt: "2026-08-29T00:00:00.000Z",
+      finishedAt: "2026-08-29T00:00:01.000Z"
+    });
+    store.recordInvocation(record("second-invocation", "second-project"));
+
+    expect(store.listInvocations("first-project").map((item) => item.id)).toEqual(["legacy-invocation"]);
+    expect(store.listInvocations("second-project").map((item) => item.id)).toEqual(["second-invocation"]);
+    expect(() => store.recordInvocation(record("orphan", "missing-project"))).toThrow("FOREIGN KEY");
+    store.close();
+  });
 });
