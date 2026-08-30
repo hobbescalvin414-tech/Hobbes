@@ -7,6 +7,7 @@ export type ReasoningBlock = { type: "reasoning"; value: JsonValue };
 export type ProviderOpaqueBlock = { type: "opaque"; value: JsonValue };
 export type ToolCallBlock = {
   type: "tool_call";
+  providerIndex?: number;
   callId?: string;
   toolName?: string;
   rawInput: string | JsonValue;
@@ -54,13 +55,43 @@ export type ProviderUsage = {
   providerRequests: number;
 };
 
+export type ProviderUsageDelta = Omit<ProviderUsage, "providerRequests"> & {
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+};
+
+export interface UsageAccumulator {
+  addRequest(): void;
+  addUsage(usage: ProviderUsageDelta): void;
+  snapshot(): ProviderUsage;
+}
+
+export interface CostAccumulator {
+  addUsd(amount: number): void;
+  snapshotUsd(): number | undefined;
+}
+
 export type ProviderCapabilities = {
   nativeTools: boolean;
+  toolChoice: ReadonlySet<"auto" | "required" | "specific" | "none">;
+  strictJsonSchema: "unsupported" | "best-effort" | "enforced";
   parallelToolCalls: boolean;
   mixedTextAndToolBlocks: boolean;
   streamingToolArguments: boolean;
+  nativeToolError: boolean;
+  systemRole: "system" | "developer" | "separate";
+  reasoningBlocks: boolean;
+  promptCaching: boolean;
+  responseResume: boolean;
   contextWindow: number;
   maxOutputTokens: number;
+  usage: {
+    input: boolean;
+    output: boolean;
+    cacheRead: boolean;
+    cacheWrite: boolean;
+    cost: boolean;
+  };
 };
 
 export type ProviderEvent =
@@ -68,10 +99,10 @@ export type ProviderEvent =
   | { type: "block-start"; index: number; block: "text" | "reasoning" | "tool-call" | "opaque" }
   | { type: "text-delta"; index: number; text: string }
   | { type: "reasoning-delta"; index: number; value: JsonValue }
-  | { type: "tool-call-start"; index: number; callId?: string; toolName?: string }
+  | { type: "tool-call-start"; index: number; providerIndex?: number; callId?: string; toolName?: string }
   | { type: "tool-arguments-delta"; index: number; raw: string }
   | { type: "block-end"; index: number }
-  | { type: "usage"; usage: Omit<ProviderUsage, "providerRequests"> }
+  | { type: "usage"; usage: ProviderUsageDelta }
   | { type: "response-end"; finishReason: ProviderFinishReason }
   | { type: "transport-error"; error: { code: string; message: string; retryable: boolean } };
 
@@ -107,6 +138,8 @@ export type ProviderCallContext = {
   signal: AbortSignal;
   deadline: number;
   resolvedCapabilities: ProviderCapabilities;
+  usage: UsageAccumulator;
+  cost: CostAccumulator;
 };
 
 export type ProjectContext = {
@@ -199,6 +232,7 @@ export type RuntimeDiagnostics = {
   provider: string;
   model: string;
   usage: ProviderUsage;
+  estimatedCostUsd?: number;
   startedAt: string;
   finishedAt: string;
   toolTrace: readonly RuntimeToolTrace[];

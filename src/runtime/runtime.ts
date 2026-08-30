@@ -6,6 +6,7 @@ import type {
   CanonicalRequest,
   ExecutionJournalEvent,
   ProviderEvent,
+  ProviderCapabilities,
   ProviderFinishReason,
   ProviderUsage,
   RuntimeActivityEvent,
@@ -18,21 +19,33 @@ import type {
   ToolCallBlock,
   ToolDefinition,
   ToolResultMessage,
-  ProjectContext
+  ProjectContext,
+  UsageAccumulator,
+  CostAccumulator
 } from "./types";
 
 const PROVIDER_REQUEST_MS = 60_000;
 const EXTREME_TRANSITION_FUSE = 10_000;
 
 export class RuntimeError extends Error {
+  providerUsage?: ProviderUsage;
+  estimatedCostUsd?: number;
+
   constructor(readonly code: "cancelled" | "provider-contract" | "tool" | "emergency-stop" | "validation", message: string) {
     super(message);
+  }
+
+  withProviderDiagnostics(usage: ProviderUsage, estimatedCostUsd?: number): this {
+    this.providerUsage = usage;
+    this.estimatedCostUsd = estimatedCostUsd;
+    return this;
   }
 }
 
 type AssembledResponse = {
   message: Extract<CanonicalMessage, { role: "assistant" }>;
-  usage: Omit<ProviderUsage, "providerRequests">;
+  usage: ProviderUsage;
+  estimatedCostUsd?: number;
 };
 
 export class AgentRuntime {
@@ -87,6 +100,8 @@ export class AgentRuntime {
     const startedAt = new Date(startedAtMs).toISOString();
     const messages: CanonicalMessage[] = [];
     const usage: ProviderUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0 };
+    let estimatedCostUsd = 0;
+    let hasEstimatedCost = false;
     const toolTrace: RuntimeToolTrace[] = [];
     const errors: RuntimeDiagnosticError[] = [];
     const seenCallIds = new Set<string>();
@@ -121,12 +136,18 @@ export class AgentRuntime {
         const request = this.request(task, invocationId, requestId, messages);
         await append("provider/requested", request as unknown as JsonValue);
         emit({ type: "provider/requested", invocationId, requestId });
-        usage.providerRequests += 1;
         const assembled = await this.assemble(request, signal);
         usage.inputTokens += assembled.usage.inputTokens;
         usage.outputTokens += assembled.usage.outputTokens;
         usage.totalTokens += assembled.usage.totalTokens;
-        const responseCalls = assembled.message.content.filter((block): block is ToolCallBlock => block.type === "tool_call");
+        usage.providerRequests += assembled.usage.providerRequests;
+        if (assembled.estimatedCostUsd !== undefined) {
+          estimatedCostUsd += assembled.estimatedCostUsd;
+          hasEstimatedCost = true;
+        }
+        const responseCalls = assembled.message.content
+          .filter((block): block is ToolCallBlock => block.type === "tool_call")
+          .sort((left, right) => (left.providerIndex ?? Number.MAX_SAFE_INTEGER) - (right.providerIndex ?? Number.MAX_SAFE_INTEGER));
         for (const call of responseCalls) {
           if (seenCallIds.has(call.callId!)) {
             throw new RuntimeError("provider-contract", `Provider reused tool call ID ${call.callId}`);
@@ -179,6 +200,7 @@ export class AgentRuntime {
               provider: this.components.provider.id,
               model: this.components.provider.model,
               usage,
+              estimatedCostUsd: hasEstimatedCost ? estimatedCostUsd : undefined,
               startedAt,
               finishedAt: new Date(this.clock.now()).toISOString(),
               toolTrace,
@@ -192,6 +214,14 @@ export class AgentRuntime {
       }
     } catch (cause) {
       const error = cause instanceof RuntimeError ? cause : new RuntimeError("provider-contract", cause instanceof Error ? cause.message : "Runtime failure");
+      const failedUsage = error.providerUsage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0 };
+      const failedCost = error.estimatedCostUsd;
+      error.withProviderDiagnostics({
+        inputTokens: usage.inputTokens + failedUsage.inputTokens,
+        outputTokens: usage.outputTokens + failedUsage.outputTokens,
+        totalTokens: usage.totalTokens + failedUsage.totalTokens,
+        providerRequests: usage.providerRequests + failedUsage.providerRequests
+      }, hasEstimatedCost || failedCost !== undefined ? estimatedCostUsd + (failedCost ?? 0) : undefined);
       const status = error.code === "cancelled" ? "cancelled" : error.code === "emergency-stop" ? "emergency-stopped" : "failed";
       try {
         await append("invocation/completed", { status, code: error.code });
@@ -208,6 +238,8 @@ export class AgentRuntime {
   }
 
   private request<Input, Result>(task: TaskProfile<Input, Result>, invocationId: string, requestId: string, messages: readonly CanonicalMessage[]): CanonicalRequest {
+    const capabilities = this.components.provider.capabilities(this.components.provider.model);
+    this.assertProviderRequirements(task.providerRequirements, capabilities);
     const granted = new Set(task.tools.map((grant) => grant.toolName));
     const tools = this.components.tools.filter((tool) => granted.has(tool.name)).map((tool) => this.providerTool(tool));
     return {
@@ -222,8 +254,21 @@ export class AgentRuntime {
         inputSchema: task.primaryTerminal.input.jsonSchema()
       },
       toolChoice: "required",
-      maxOutputTokens: this.components.provider.capabilities(this.components.provider.model).maxOutputTokens
+      maxOutputTokens: capabilities.maxOutputTokens
     };
+  }
+
+  private assertProviderRequirements(requirements: readonly string[], capabilities: ProviderCapabilities): void {
+    for (const requirement of requirements) {
+      const met = requirement === "native-tools" ? capabilities.nativeTools
+        : requirement === "parallel-tool-calls" ? capabilities.parallelToolCalls
+          : requirement === "mixed-text-and-tool-blocks" ? capabilities.mixedTextAndToolBlocks
+            : requirement === "streaming-tool-arguments" ? capabilities.streamingToolArguments
+              : requirement === "reasoning-blocks" ? capabilities.reasoningBlocks
+                : requirement === "required-tool-choice" ? capabilities.toolChoice.has("required")
+                  : false;
+      if (!met) throw new RuntimeError("validation", `Provider capability requirement is not met: ${requirement}`);
+    }
   }
 
   private providerTool(tool: ToolDefinition<unknown, unknown>) {
@@ -231,16 +276,17 @@ export class AgentRuntime {
   }
 
   private async assemble(request: CanonicalRequest, signal: AbortSignal): Promise<AssembledResponse> {
-    const blocks = new Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>();
+    const blocks = new Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; providerIndex?: number; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>();
     let finishReason: ProviderFinishReason | undefined;
     let responseId: string | undefined;
     let responseStarted = false;
     let responseEnded = false;
-    const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+    const usage = createUsageAccumulator();
+    const cost = createCostAccumulator();
     const deadline = this.clock.now() + PROVIDER_REQUEST_MS;
     const stream = this.components.provider.stream(request, {
       invocationId: request.invocationId, requestId: request.requestId, attempt: 1, signal, deadline,
-      resolvedCapabilities: this.components.provider.capabilities(request.model)
+      resolvedCapabilities: this.components.provider.capabilities(request.model), usage, cost
     });
     try {
       for await (const event of stream) {
@@ -252,16 +298,24 @@ export class AgentRuntime {
         } else if (event.type !== "transport-error" && !responseStarted) {
           throw new RuntimeError("provider-contract", "Provider emitted response content before response-start");
         }
-        this.consumeEvent(event, blocks, usage, (id) => { responseId = id; }, (reason) => { finishReason = reason; });
+        this.consumeEvent(event, blocks, usage, cost, (id) => { responseId = id; }, (reason) => { finishReason = reason; });
         if (event.type === "response-end") responseEnded = true;
       }
     } catch (cause) {
       if (signal.aborted) {
-        throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+        const cancelled = signal.reason instanceof RuntimeError
+          ? signal.reason
+          : new RuntimeError("cancelled", signal.reason instanceof Error ? signal.reason.message : "Invocation cancelled");
+        throw cancelled.withProviderDiagnostics(usage.snapshot(), cost.snapshotUsd());
       }
       throw cause;
     }
-    if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+    if (signal.aborted) {
+      const cancelled = signal.reason instanceof RuntimeError
+        ? signal.reason
+        : new RuntimeError("cancelled", signal.reason instanceof Error ? signal.reason.message : "Invocation cancelled");
+      throw cancelled.withProviderDiagnostics(usage.snapshot(), cost.snapshotUsd());
+    }
     if (!responseStarted) throw new RuntimeError("provider-contract", "Provider stream ended before response-start");
     if (!responseEnded || !finishReason) throw new RuntimeError("provider-contract", "Provider stream ended before response-end");
     if (finishReason === "length") {
@@ -285,7 +339,7 @@ export class AgentRuntime {
       let parseError: { code: string; message: string } | undefined;
       try { parsedInput = JSON.parse(block.text) as JsonValue; }
       catch { parseError = { code: "invalid-json", message: "Tool arguments are not valid JSON" }; }
-      return { type: "tool_call", callId: block.callId, toolName: block.toolName, rawInput: block.text, parsedInput, parseError, completeness: "complete" };
+      return { type: "tool_call", providerIndex: block.providerIndex, callId: block.callId, toolName: block.toolName, rawInput: block.text, parsedInput, parseError, completeness: "complete" };
     });
     const calls = content.filter((block): block is ToolCallBlock => block.type === "tool_call");
     const callIds = new Set<string>();
@@ -303,14 +357,16 @@ export class AgentRuntime {
         id: this.ids.next(), role: "assistant", content, completeness: "complete", stop: finishReason,
         provider: { provider: this.components.provider.id, model: this.components.provider.model, responseId }
       },
-      usage
+      usage: usage.snapshot(),
+      estimatedCostUsd: cost.snapshotUsd()
     };
   }
 
   private consumeEvent(
     event: ProviderEvent,
-    blocks: Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>,
-    usage: Omit<ProviderUsage, "providerRequests">,
+    blocks: Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; providerIndex?: number; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>,
+    usage: UsageAccumulator,
+    cost: CostAccumulator,
     response: (id?: string) => void,
     finish: (reason: ProviderFinishReason) => void
   ): void {
@@ -326,7 +382,7 @@ export class AgentRuntime {
         if (!block || block.kind !== "tool-call") throw new RuntimeError("provider-contract", "Tool call started outside a tool block");
         if (block.ended) throw new RuntimeError("provider-contract", "Tool call started after its block ended");
         if (block.toolStarted) throw new RuntimeError("provider-contract", "Tool call started more than once");
-        block.toolStarted = true; block.callId = event.callId; block.toolName = event.toolName; break;
+        block.toolStarted = true; block.providerIndex = event.providerIndex; block.callId = event.callId; block.toolName = event.toolName; break;
       }
       case "text-delta": {
         const block = blocks.get(event.index);
@@ -345,7 +401,7 @@ export class AgentRuntime {
         const block = blocks.get(event.index);
         if (!block || block.kind !== "reasoning") throw new RuntimeError("provider-contract", "Reasoning delta has no reasoning block");
         if (block.ended) throw new RuntimeError("provider-contract", "Reasoning delta arrived after its block ended");
-        block.text += JSON.stringify(event.value); break;
+        block.text += typeof event.value === "string" ? event.value : JSON.stringify(event.value); break;
       }
       case "block-end": {
         const block = blocks.get(event.index);
@@ -353,9 +409,12 @@ export class AgentRuntime {
         if (block.ended) throw new RuntimeError("provider-contract", "Provider ended a block more than once");
         block.ended = true; break;
       }
-      case "usage": Object.assign(usage, event.usage); break;
+      case "usage": usage.addUsage(event.usage); break;
       case "response-end": finish(event.finishReason); break;
-      case "transport-error": throw new RuntimeError("provider-contract", event.error.message);
+      case "transport-error": {
+        throw new RuntimeError("provider-contract", event.error.message)
+          .withProviderDiagnostics(usage.snapshot(), cost.snapshotUsd());
+      }
     }
   }
 
@@ -516,4 +575,30 @@ export class AgentRuntime {
   private repair(text: string): CanonicalMessage {
     return { id: this.ids.next(), role: "user", content: [{ type: "text", text }] };
   }
+}
+
+function createUsageAccumulator(): UsageAccumulator {
+  const value: ProviderUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0 };
+  return {
+    addRequest() { value.providerRequests += 1; },
+    addUsage(usage) {
+      value.inputTokens += usage.inputTokens;
+      value.outputTokens += usage.outputTokens;
+      value.totalTokens += usage.totalTokens;
+    },
+    snapshot() { return { ...value }; }
+  };
+}
+
+function createCostAccumulator(): CostAccumulator {
+  let total = 0;
+  let hasCost = false;
+  return {
+    addUsd(amount) {
+      if (!Number.isFinite(amount) || amount < 0) return;
+      total += amount;
+      hasCost = true;
+    },
+    snapshotUsd() { return hasCost ? total : undefined; }
+  };
 }

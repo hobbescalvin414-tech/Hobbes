@@ -11,15 +11,24 @@ export class FakeProvider implements ProviderAdapter {
   capabilities(): ProviderCapabilities {
     return {
       nativeTools: true,
+      toolChoice: new Set(["auto", "required", "specific", "none"]),
+      strictJsonSchema: "enforced",
       parallelToolCalls: true,
       mixedTextAndToolBlocks: true,
       streamingToolArguments: true,
+      nativeToolError: true,
+      systemRole: "system",
+      reasoningBlocks: true,
+      promptCaching: false,
+      responseResume: false,
       contextWindow: 128_000,
-      maxOutputTokens: 8_192
+      maxOutputTokens: 8_192,
+      usage: { input: true, output: true, cacheRead: false, cacheWrite: false, cost: false }
     };
   }
 
   async *stream(request: CanonicalRequest, context: ProviderCallContext): AsyncIterable<ProviderEvent> {
+    context.usage.addRequest();
     this.requests.push(structuredClone(request));
     const response = this.responses[this.index++];
     if (!response) throw new Error("Fake Provider has no remaining response");
