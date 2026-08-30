@@ -15,6 +15,7 @@ import type {
   RuntimeHandle,
   RuntimeOutcome,
   RuntimeToolTrace,
+  SourceVersion,
   TaskProfile,
   ToolCallBlock,
   ToolDefinition,
@@ -103,6 +104,7 @@ export class AgentRuntime {
     let estimatedCostUsd = 0;
     let hasEstimatedCost = false;
     const toolTrace: RuntimeToolTrace[] = [];
+    const sourceVersions: SourceVersion[] = [];
     const errors: RuntimeDiagnosticError[] = [];
     const seenCallIds = new Set<string>();
     let sequence = 0;
@@ -124,11 +126,45 @@ export class AgentRuntime {
     emit({ type: "invocation/started", invocationId });
     try {
       const parsedInput = task.input.parse(input);
-      messages.push(
-        { id: this.ids.next(), role: "system", content: [{ type: "text", text: this.prompt(task) }] },
-        { id: this.ids.next(), role: "user", content: [{ type: "text", text: JSON.stringify(parsedInput) }] }
-      );
+      messages.push({ id: this.ids.next(), role: "system", content: [{ type: "text", text: this.prompt(task) }] });
       await append("invocation/started", { taskId: task.id, taskVersion: task.version, projectId: project.projectId });
+      const contributors = new Map((this.components.contextContributors ?? []).map((item) => [item.id, item]));
+      const capabilities = this.components.provider.capabilities(this.components.provider.model);
+      for (const contributorId of task.context.contributors) {
+        const contributor = contributors.get(contributorId);
+        if (!contributor) throw new RuntimeError("validation", `Context contributor is unavailable: ${contributorId}`);
+        emit({ type: "context/preparing", invocationId, contributorId });
+        const contributions = await contributor.contribute(parsedInput, project, {
+          providerContextWindow: capabilities.contextWindow,
+          reservedOutputTokens: capabilities.maxOutputTokens
+        });
+        for (const contribution of contributions) {
+          messages.push({
+            id: this.ids.next(),
+            role: "user",
+            content: [{
+              type: "text",
+              text: JSON.stringify({
+                contextKind: contribution.kind,
+                authority: contribution.authority,
+                content: contribution.content,
+                sourceVersions: contribution.sourceVersions ?? []
+              })
+            }]
+          });
+          for (const version of contribution.sourceVersions ?? []) {
+            if (!sourceVersions.some((item) => item.source === version.source && item.id === version.id && item.revision === version.revision)) {
+              sourceVersions.push(version);
+            }
+          }
+          await append("context/added", {
+            contributorId,
+            kind: contribution.kind,
+            authority: contribution.authority,
+            sourceVersions: [...(contribution.sourceVersions ?? [])]
+          });
+        }
+      }
       for (;;) {
         if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
         if (++transitions > EXTREME_TRANSITION_FUSE) throw new RuntimeError("emergency-stop", "Extreme runtime transition fuse reached");
@@ -206,11 +242,11 @@ export class AgentRuntime {
               toolTrace,
               errors,
               internalEvidence: [],
-              sourceVersions: []
+              sourceVersions
             }
           };
         }
-        await this.executeCalls(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, append, emit);
+        await this.executeCalls(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit);
       }
     } catch (cause) {
       const error = cause instanceof RuntimeError ? cause : new RuntimeError("provider-contract", cause instanceof Error ? cause.message : "Runtime failure");
@@ -429,6 +465,7 @@ export class AgentRuntime {
   private async executeCalls<Input, Result>(
     task: TaskProfile<Input, Result>, calls: readonly ToolCallBlock[], project: ProjectContext, invocationId: string,
     requestId: string, signal: AbortSignal, messages: CanonicalMessage[], trace: RuntimeToolTrace[], errors: RuntimeDiagnosticError[],
+    sourceVersions: SourceVersion[],
     append: (type: string, payload: JsonValue) => Promise<void>, emit: (event: RuntimeActivityEvent) => void
   ): Promise<void> {
     for (const [index, call] of calls.entries()) {
@@ -495,6 +532,7 @@ export class AgentRuntime {
         const rawOutput = await tool.run(parsed, context);
         if (signal.aborted) throw signal.reason;
         const output = tool.output.parse(rawOutput);
+        this.collectSourceVersions(output, sourceVersions);
         if (signal.aborted) {
           await this.settleCancelledCalls([call], "cancelled", messages, trace, append, emit, invocationId);
           await this.settleCancelledCalls(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
@@ -531,6 +569,21 @@ export class AgentRuntime {
         messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "error" });
         await append("tool/completed", result as unknown as JsonValue);
         emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "error" });
+      }
+    }
+  }
+
+  private collectSourceVersions(output: unknown, destination: SourceVersion[]): void {
+    if (!output || typeof output !== "object" || !("sourceVersions" in output)) return;
+    const versions = (output as { sourceVersions?: unknown }).sourceVersions;
+    if (!Array.isArray(versions)) return;
+    for (const version of versions) {
+      if (!version || typeof version !== "object") continue;
+      const candidate = version as Partial<SourceVersion>;
+      if (typeof candidate.source !== "string" || typeof candidate.id !== "string" ||
+          typeof candidate.revision !== "number" || !Number.isInteger(candidate.revision)) continue;
+      if (!destination.some((item) => item.source === candidate.source && item.id === candidate.id && item.revision === candidate.revision)) {
+        destination.push(candidate as SourceVersion);
       }
     }
   }

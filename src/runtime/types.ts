@@ -148,6 +148,41 @@ export type ProjectContext = {
   currentDocumentRevision: number;
 };
 
+export type SourceVersion = {
+  source: string;
+  id: string;
+  revision: number;
+};
+
+export type AuthorityClass = "current-author" | "manuscript" | "author-annotation" | "project-memory";
+
+export type ContextContribution = {
+  kind: string;
+  content: JsonValue;
+  authority: AuthorityClass;
+  sourceVersions?: readonly SourceVersion[];
+};
+
+export type ContextAssemblyContext = {
+  providerContextWindow: number;
+  reservedOutputTokens: number;
+};
+
+export interface ContextContributor {
+  readonly id: string;
+  readonly version: string;
+  contribute(input: unknown, project: ProjectContext, context?: ContextAssemblyContext): Promise<readonly ContextContribution[]>;
+}
+
+export type ContextPage<T extends JsonValue = JsonValue> = {
+  items: T[];
+  nextCursor?: string;
+  complete: boolean;
+  truncated: boolean;
+  sourceVersions: SourceVersion[];
+  estimatedTokens: number;
+};
+
 export type AccessScope =
   | "manuscript:read"
   | "author-annotations:read"
@@ -218,6 +253,7 @@ export interface ExecutionJournal {
 
 export type RuntimeActivityEvent =
   | { type: "invocation/started"; invocationId: string }
+  | { type: "context/preparing"; invocationId: string; contributorId?: string }
   | { type: "provider/requested"; invocationId: string; requestId: string }
   | { type: "tool/requested"; invocationId: string; callId: string; toolName: string }
   | { type: "tool/completed"; invocationId: string; callId: string; toolName: string; outcome: ToolResultMessage["status"] }
@@ -238,7 +274,7 @@ export type RuntimeDiagnostics = {
   toolTrace: readonly RuntimeToolTrace[];
   errors: readonly RuntimeDiagnosticError[];
   internalEvidence: readonly never[];
-  sourceVersions: readonly never[];
+  sourceVersions: readonly SourceVersion[];
 };
 export type RuntimeOutcome<Result> = { value: Result; diagnostics: RuntimeDiagnostics };
 
@@ -251,6 +287,7 @@ export interface RuntimeHandle<Result> {
 export type RuntimeComponents = {
   provider: ProviderAdapter;
   tools: readonly ToolDefinition<unknown, unknown>[];
+  contextContributors?: readonly ContextContributor[];
   executionJournal: ExecutionJournal;
   ids?: { next(): string };
   clock?: { now(): number };
