@@ -61,7 +61,6 @@ describe("RuntimeStuckService", () => {
     expect(JSON.stringify(provider.requests[1].messages)).toContain(question.recognition);
     expect(JSON.stringify(provider.requests[1].messages)).toContain(question.question);
     expect(JSON.stringify(provider.requests[1].messages)).toContain("先明确人物为什么不愿意离开");
-    expect(draft.memoryCandidate).toBeNull();
   });
 
   it("persists only an author note after explicit save and never changes manuscript text", async () => {
@@ -92,7 +91,6 @@ describe("RuntimeStuckService", () => {
     expect(saved.annotation.kind).toBe("author-note");
     expect(saved.annotation.text).toBe("这个停顿可以保留，让动作承担转场。");
     expect(saved.memory).toEqual(originalMemory);
-    expect(saved.memoryUpdate).toBeUndefined();
     expect(store.getDocument(document.id)?.content).toEqual(original);
   });
 

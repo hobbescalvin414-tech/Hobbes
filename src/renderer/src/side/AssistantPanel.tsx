@@ -32,7 +32,7 @@ export function AssistantPanel({ open, documentId, projectId, memory, selection,
         <span>Hobbes</span>
         <button className="panel-toggle" aria-label="收起 Hobbes 侧边栏" onClick={onToggle}>›</button>
       </header>
-      <StuckPanel documentId={documentId} selection={selection} onStart={onStart} onSaved={onSaved} onMemoryChanged={onMemoryChanged} />
+      <StuckPanel documentId={documentId} selection={selection} onStart={onStart} onSaved={onSaved} />
       <ProjectMemoryPanel projectId={projectId} memory={memory} onChange={onMemoryChanged} />
     </aside>
   );

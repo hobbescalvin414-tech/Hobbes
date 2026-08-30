@@ -1,8 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
 import { z } from "zod";
-import { AgentError } from "../agent/AgentError";
-import type { ModelGateway, ModelRequest, ModelStep } from "../agent/ModelGateway";
-import { OpenAICompatibleModel, type OpenAICompatibleConfig } from "../agent/OpenAICompatibleModel";
 import { DeepSeekChatAdapter, OpenAICompatibleChatAdapter, deepSeekCapabilities } from "../runtime/deepSeekProvider";
 import type { CanonicalRequest, ProviderAdapter, ProviderCallContext, ProviderCapabilities, ProviderEvent } from "../runtime/types";
 
@@ -32,9 +29,16 @@ const configSchema = z.object({
   }).strict().optional()
 }).strict();
 
-type RuntimeModelConfig = OpenAICompatibleConfig & {
+export type RuntimeModelConfig = {
+  provider: string;
+  baseURL: string;
+  model: string;
+  apiKey: string;
+  maxRetries?: number;
   runtimeCapabilities?: z.infer<typeof configSchema>["runtimeCapabilities"];
 };
+
+class ModelConfigurationError extends Error {}
 
 export interface ModelConfigSource {
   load(): Promise<RuntimeModelConfig>;
@@ -43,48 +47,29 @@ export interface ModelConfigSource {
 export class FileModelConfigSource implements ModelConfigSource {
   constructor(readonly path: string) {}
 
-  async load(): Promise<OpenAICompatibleConfig> {
+  async load(): Promise<RuntimeModelConfig> {
     let info;
     try {
       info = await stat(this.path);
     } catch (cause) {
-      throw new AgentError("provider", `Model config not found at ${this.path}`, false, { cause });
+      throw new ModelConfigurationError(`Model config not found at ${this.path}`, { cause });
     }
-    if (!info.isFile()) throw new AgentError("provider", `Model config path is not a file: ${this.path}`);
+    if (!info.isFile()) throw new ModelConfigurationError(`Model config path is not a file: ${this.path}`);
     if (process.platform !== "win32" && (info.mode & 0o077) !== 0) {
-      throw new AgentError("provider", `Model config permissions are too broad at ${this.path}; run chmod 600`);
+      throw new ModelConfigurationError(`Model config permissions are too broad at ${this.path}; run chmod 600`);
     }
     let value: unknown;
     try {
       value = JSON.parse(await readFile(this.path, "utf8"));
     } catch (cause) {
-      throw new AgentError("provider", `Model config is not valid JSON at ${this.path}`, false, { cause });
+      throw new ModelConfigurationError(`Model config is not valid JSON at ${this.path}`, { cause });
     }
     const result = configSchema.safeParse(value);
     if (!result.success) {
       const fields = [...new Set(result.error.issues.map((issue) => issue.path.join(".") || "config"))].join(", ");
-      throw new AgentError("provider", `Model config has invalid fields at ${this.path}: ${fields}`);
+      throw new ModelConfigurationError(`Model config has invalid fields at ${this.path}: ${fields}`);
     }
     return result.data;
-  }
-}
-
-export class UnavailableModel implements ModelGateway {
-  constructor(private readonly cause: AgentError) {}
-
-  async next(request: ModelRequest): Promise<ModelStep> {
-    void request;
-    throw this.cause;
-  }
-}
-
-export async function createConfiguredModel(source: ModelConfigSource): Promise<ModelGateway> {
-  try {
-    return new OpenAICompatibleModel(await source.load());
-  } catch (cause) {
-    return new UnavailableModel(
-      cause instanceof AgentError ? cause : new AgentError("provider", "Could not load the local model configuration", false, { cause })
-    );
   }
 }
 
@@ -92,7 +77,7 @@ class UnavailableProvider implements ProviderAdapter {
   readonly id = "unavailable";
   readonly model = "unavailable";
 
-  constructor(private readonly cause: AgentError) {}
+  constructor(private readonly cause: Error) {}
 
   capabilities(): ProviderCapabilities {
     return deepSeekCapabilities();
@@ -113,8 +98,7 @@ export async function createConfiguredRuntimeProvider(source: ModelConfigSource)
     const config = await source.load();
     if (config.provider.toLocaleLowerCase() === "deepseek") return new DeepSeekChatAdapter(config);
     if (!config.runtimeCapabilities) {
-      return new UnavailableProvider(new AgentError(
-        "provider",
+      return new UnavailableProvider(new ModelConfigurationError(
         "Non-DeepSeek OpenAI-compatible providers require explicit runtimeCapabilities"
       ));
     }
@@ -127,7 +111,7 @@ export async function createConfiguredRuntimeProvider(source: ModelConfigSource)
     });
   } catch (cause) {
     return new UnavailableProvider(
-      cause instanceof AgentError ? cause : new AgentError("provider", "Could not load the local model configuration", false, { cause })
+      cause instanceof Error ? cause : new ModelConfigurationError("Could not load the local model configuration")
     );
   }
 }

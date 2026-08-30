@@ -1,4 +1,13 @@
-import type { AgentErrorKind } from "../agent/AgentError";
+export type AgentErrorKind =
+  | "cancelled"
+  | "deadline"
+  | "budget"
+  | "tool"
+  | "validation"
+  | "authentication"
+  | "rate-limit"
+  | "network"
+  | "provider";
 
 export type InvocationStatus = "succeeded" | "cancelled" | "deadline" | "failed";
 

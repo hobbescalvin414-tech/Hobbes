@@ -1,9 +1,11 @@
 # Agent Runtime
 
-- Status: Proposed target architecture; not a description of the current V0 implementation
+- Status: Implemented Runtime V1 architecture; author-run *The Lake* product acceptance remains deferred
 - Scope: a clean replacement for the V0 `AgentCore`
 - Product surface: Stuck? first; chapter review, character discussion, AI comments, reader understanding, and cruising later
 - Documentation rule: this document may replace the Agent runtime section of `docs/architecture.md` only after the implementation and acceptance criteria described here pass
+
+Implementation note (2026-08-31): the author explicitly deferred *The Lake* acceptance because separate editor and frontend defects remain, and explicitly authorized deletion of the legacy `AgentCore` and local integration. This exception changes sequencing, not the outstanding product-acceptance status.
 
 ## 1. Decision
 

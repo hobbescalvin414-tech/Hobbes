@@ -1,19 +1,19 @@
 # Hobbes
 
-Hobbes is an author-first desktop writing environment. Its first complete slice helps a novelist move through one bounded **Stuck?** interaction without surrendering authorship of the manuscript.
+Hobbes is an author-first desktop writing environment. Its current implementation helps a novelist move through one bounded **Stuck?** interaction without surrendering authorship of the manuscript.
 
-V0 code is complete. Real DeepSeek dogfooding is still pending; see [docs/v0.md](docs/v0.md) for the release boundary and the remaining hands-on checks.
+Agent Runtime V1 is implemented and production-wired. Automated and synthetic real-DeepSeek acceptance pass; author-run acceptance on *The Lake* is intentionally deferred while separate editor and frontend defects are addressed.
 
-## What V0 does
+## What the current implementation does
 
 - Opens a local Electron project with a chapter editor built on React and Tiptap.
 - Saves manuscript content and author annotations to local SQLite storage.
 - Lets the author select text, describe why they are stuck, answer one focused question, and explicitly save a marginal note beside the passage.
 - Keeps saved annotations beside the manuscript; AI never edits manuscript text directly.
-- Uses a bounded, provider-neutral Agent Core with structured output, tool allowlists, cancellation, deadlines, retries, usage, and provenance.
-- Uses DeepSeek's OpenAI-compatible API when a local model configuration is present.
-- Maintains small, project-scoped working memory derived only from explicit author statements, with inspect, correct, forget, clear, and immediate undo controls.
-- Records content-free invocation audit metadata such as provider, model, task/schema versions, tools, status, timing, and token counts.
+- Uses a task-neutral Agent Runtime with native tool calls, local schema validation, cancellation, deadlines, retries, usage, evidence, journaling, ContentRefs, and automatic context recovery.
+- Uses native DeepSeek SSE when a local model configuration is present; other OpenAI-compatible endpoints require explicit capability declarations.
+- Keeps project memory readable and independently editable; Stuck? does not create or modify memory.
+- Records a short-lived content-bearing execution journal and a separate durable content-free audit log.
 
 Cruising/background analysis, a knowledge graph or relationship view, and proactive AI comments are not implemented.
 
@@ -48,9 +48,9 @@ mkdir -p "$HOME/Library/Application Support/Hobbes"
 install -m 600 docs/model-config.example.json "$HOME/Library/Application Support/Hobbes/config.json"
 ```
 
-Restart `npm run dev` after editing the file. `baseURL` is the API root; Hobbes appends `/chat/completions`. The V0 default is `deepseek-chat` at `https://api.deepseek.com`.
+Restart `npm run dev` after editing the file. `baseURL` is the API root; Hobbes appends `/chat/completions`. The default is `deepseek-chat` at `https://api.deepseek.com`.
 
-V0 stores the API key as plaintext in this user-only configuration file. A missing file, invalid field, or group/world-readable permission on macOS/Linux disables AI with a clear error while editing and saving remain available. OS credential storage and a settings UI are later work.
+Hobbes stores the API key as plaintext in this user-only configuration file. A missing file, invalid field, or group/world-readable permission on macOS/Linux disables AI with a clear error while editing and saving remain available. OS credential storage and a settings UI are later work.
 
 Using DeepSeek sends the bounded context required by Stuck? to an external provider. Do not use a manuscript whose disclosure policy you have not accepted.
 
@@ -66,5 +66,5 @@ npm run build
 ## Documents
 
 - [Product](docs/product.md): audience, principles, interaction model, and the validated real case.
-- [V0](docs/v0.md): implemented scope, acceptance status, dogfood checklist, and deferred work.
+- [Implementation status](docs/v0.md): implemented scope, acceptance status, dogfood checklist, and deferred work.
 - [Architecture](docs/architecture.md): desktop boundaries, Agent runtime, memory, storage, and security.

@@ -1,9 +1,11 @@
 # Agent Runtime V1 Implementation Plan
 
-- Status: Ready for implementation
+- Status: Implemented through C9; author-run *The Lake* acceptance deferred by explicit product decision
 - Date: 2026-08-30
 - Design authority: `docs/agent-runtime.md`
 - Delivery shape: one complete Runtime V1 delivery with internal checkpoints
+
+Implementation note (2026-08-31): the author explicitly deferred *The Lake* acceptance and authorized legacy deletion and local integration before that manual product check. The acceptance record remains open and Runtime V1 is not described as fully product-accepted.
 
 ## 1. Execution summary
 

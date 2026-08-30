@@ -1,5 +1,5 @@
 import type { TagDraft } from "../domain/annotation";
-import type { ProjectMemoryCandidate, ProjectMemorySnapshot, ProjectMemoryUpdate } from "../domain/memory";
+import type { ProjectMemorySnapshot } from "../domain/memory";
 import type { Annotation } from "../domain/annotation";
 
 export type StuckTrace = {
@@ -35,12 +35,10 @@ export type StuckDraft = StuckTrace & {
   draftId: string;
   recognition: string;
   draft: TagDraft;
-  memoryCandidate: ProjectMemoryCandidate | null;
 };
 
 export type StuckSaveResult = {
   annotation: Annotation;
-  memoryUpdate?: ProjectMemoryUpdate;
   memory: ProjectMemorySnapshot;
 };
 

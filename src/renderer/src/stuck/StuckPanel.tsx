@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import type { ProjectMemorySnapshot, ProjectMemoryUpdate } from "../../../domain/memory";
 import type { StuckActivity, StuckDraft, StuckQuestion } from "../../../shared/stuck";
 import type { StuckSaveResult } from "../../../shared/stuck";
 import type { Selection } from "../editor/Editor";
@@ -9,7 +8,6 @@ type Props = {
   selection: Selection | null;
   onStart(selection: Selection, difficulty: string, requestId: string, sessionId: string): Promise<StuckQuestion>;
   onSaved(result: StuckSaveResult): void;
-  onMemoryChanged(memory: ProjectMemorySnapshot): void;
 };
 
 export function resolveStuckSessionId(
@@ -37,14 +35,13 @@ export function presentStuckError(cause: unknown, fallback: string): string {
   return fallback;
 }
 
-export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryChanged }: Props): React.JSX.Element {
+export function StuckPanel({ documentId, selection, onStart, onSaved }: Props): React.JSX.Element {
   const [question, setQuestion] = useState<StuckQuestion | null>(null);
   const [draft, setDraft] = useState<StuckDraft | null>(null);
   const [difficulty, setDifficulty] = useState("");
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [memoryUpdate, setMemoryUpdate] = useState<ProjectMemoryUpdate | null>(null);
   const [activity, setActivity] = useState<StuckActivity | null>(null);
   const session = useRef<string | null>(null);
   const activeRequest = useRef<string | null>(null);
@@ -133,7 +130,6 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
     try {
       const result = await window.hobbes.saveStuck({ sessionId: draft.sessionId, draftId: draft.draftId });
       onSaved(result);
-      setMemoryUpdate(result.memoryUpdate ?? null);
       close();
     } catch (cause) {
       setError(presentStuckError(cause, "无法保存文边标注，请重试。"));
@@ -165,18 +161,6 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
   if (!question) {
     return (
       <section className="stuck-panel quiet-panel">
-        {memoryUpdate && (
-          <p className="memory-notice">
-            Hobbes 更新了项目理解。
-            <button className="text-button" onClick={() => void window.hobbes.undoMemory({
-              projectId: memoryUpdate.item.projectId,
-              id: memoryUpdate.item.id
-            }).then((memory) => {
-              onMemoryChanged(memory);
-              setMemoryUpdate(null);
-            }).catch((cause: unknown) => setError(presentStuckError(cause, "无法撤销项目理解，请重试。")))}>撤销</button>
-          </p>
-        )}
         <p>选择一段正文，告诉 Hobbes 你卡在哪里。</p>
         <textarea
           value={difficulty}

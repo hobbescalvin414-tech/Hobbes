@@ -138,7 +138,6 @@ export class RuntimeStuckService {
         draftId,
         recognition: session.recognition,
         draft,
-        memoryCandidate: null,
         ...trace(outcome, stuckNoteTask.version, stuckNoteTask.primaryTerminal.input.version, document.revision)
       };
     } catch (cause) {
