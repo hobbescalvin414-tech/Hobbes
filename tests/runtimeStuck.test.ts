@@ -1,0 +1,235 @@
+import { describe, expect, it } from "vitest";
+import { RuntimeStuckService } from "../src/app/runtimeStuck";
+import {
+  AgentRuntime,
+  FakeProvider,
+  MemoryExecutionJournal,
+  createProjectContextContributors,
+  createProjectReadTools,
+  createStoreProjectReader,
+  toolCallEvents,
+  type ToolDefinition
+} from "../src/runtime";
+import { stuckSessionContextContributor } from "../src/runtime/stuckTasks";
+import { MemoryStore } from "../src/storage/MemoryStore";
+
+function setup(responses: readonly (readonly ReturnType<typeof toolCallEvents>[number][])[]) {
+  const store = new MemoryStore();
+  const reader = createStoreProjectReader(store);
+  const provider = new FakeProvider(responses);
+  const runtime = new AgentRuntime({
+    provider,
+    tools: createProjectReadTools(reader) as ToolDefinition<unknown, unknown>[],
+    contextContributors: [...createProjectContextContributors(reader), stuckSessionContextContributor],
+    executionJournal: new MemoryExecutionJournal()
+  });
+  return { store, provider, service: new RuntimeStuckService(store, runtime) };
+}
+
+describe("RuntimeStuckService", () => {
+  it("runs the two phases as isolated invocations with explicit application-owned transfer", async () => {
+    const { store, provider, service } = setup([
+      toolCallEvents("question-terminal", "present_stuck_question", {
+        recognition: "这段把停顿落在人物不愿离开的动作上。",
+        question: "这个停顿要保护的是离开的困难，还是留下的代价？"
+      }),
+      toolCallEvents("intent-terminal", "propose_author_intent", {
+        intent: "让人物先通过行动显出不愿离开，再进入下一个场景。"
+      })
+    ]);
+    const document = store.openProject().documents[0];
+    const question = await service.start({
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "我不知道怎样自然地转入下一个场景"
+    });
+    const draft = await service.reply(question.sessionId, "先明确人物为什么不愿意离开");
+
+    expect(question.provenance.invocationId).not.toBe(draft.provenance.invocationId);
+    expect(provider.requests).toHaveLength(2);
+    expect(provider.requests[0].messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        role: "user",
+        content: [expect.objectContaining({ text: expect.stringContaining("从这里开始") })]
+      })
+    ]));
+    expect(JSON.stringify(provider.requests[0].messages)).toContain("focus-manuscript");
+    expect(JSON.stringify(provider.requests[0].messages)).toContain("nearby-manuscript");
+    expect(provider.requests[1].messages.some((message) => message.role === "assistant" || message.role === "tool")).toBe(false);
+    expect(JSON.stringify(provider.requests[1].messages)).toContain(question.recognition);
+    expect(JSON.stringify(provider.requests[1].messages)).toContain(question.question);
+    expect(JSON.stringify(provider.requests[1].messages)).toContain("先明确人物为什么不愿意离开");
+    expect(draft.memoryCandidate).toBeNull();
+  });
+
+  it("persists only an author intent after explicit save and never changes manuscript text", async () => {
+    const { store, service } = setup([
+      toolCallEvents("question-terminal", "present_stuck_question", {
+        recognition: "场景已经建立了停顿。",
+        question: "接下来最需要确认的变化是什么？"
+      }),
+      toolCallEvents("intent-terminal", "propose_author_intent", {
+        intent: "保留停顿，让动作承担转场。"
+      })
+    ]);
+    const document = store.openProject().documents[0];
+    const original = structuredClone(document.content);
+    const originalMemory = store.getProjectMemory(document.projectId);
+    const question = await service.start({
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "转场太突然"
+    });
+    const draft = await service.reply(question.sessionId, "让动作承担转场");
+
+    expect(store.listAnnotations(document.id)).toEqual([]);
+    const saved = service.save(question.sessionId, draft.draftId);
+
+    expect(saved.intent.kind).toBe("author-intent");
+    expect(saved.memory).toEqual(originalMemory);
+    expect(saved.memoryUpdate).toBeUndefined();
+    expect(store.getDocument(document.id)?.content).toEqual(original);
+  });
+
+  it("rejects stale saves and lets discard close a product session", async () => {
+    const { store, service } = setup([
+      toolCallEvents("question-terminal", "present_stuck_question", {
+        recognition: "这里的停顿已经可见。",
+        question: "你想让读者先感到什么？"
+      }),
+      toolCallEvents("intent-terminal", "propose_author_intent", {
+        intent: "先让读者感到迟疑。"
+      }),
+      toolCallEvents("question-terminal-2", "present_stuck_question", {
+        recognition: "动作形成了一个清楚的间隙。",
+        question: "这个间隙之后要发生什么变化？"
+      })
+    ]);
+    const document = store.openProject().documents[0];
+    const question = await service.start({
+      documentId: document.id, from: 1, to: 6, quote: "从这里开始", difficulty: "节奏不稳"
+    });
+    const draft = await service.reply(question.sessionId, "先保留迟疑");
+    store.saveDocument(document.id, document.content, document.revision);
+
+    expect(() => service.save(question.sessionId, draft.draftId)).toThrow("Document changed");
+    expect(store.listAnnotations(document.id)).toEqual([]);
+
+    const current = store.getDocument(document.id)!;
+    const discarded = await service.start({
+      documentId: current.id, from: 1, to: 6, quote: "从这里开始", difficulty: "再看一次"
+    });
+    service.discard(discarded.sessionId);
+    await expect(service.reply(discarded.sessionId, "回答")).rejects.toThrow("not found");
+  });
+
+  it("propagates cancellation into the Runtime before a result can become session state", async () => {
+    const { store, service } = setup([
+      toolCallEvents("never", "present_stuck_question", {
+        recognition: "不会返回",
+        question: "不会返回？"
+      })
+    ]);
+    const document = store.openProject().documents[0];
+    const controller = new AbortController();
+    controller.abort(new Error("author cancelled"));
+
+    await expect(service.start({
+      documentId: document.id, from: 1, to: 6, quote: "从这里开始", difficulty: "取消测试", sessionId: "cancelled"
+    }, controller.signal)).rejects.toThrow("author cancelled");
+    expect(() => service.save("cancelled", "missing")).toThrow("not found");
+  });
+
+  it("cancels an in-flight Runtime invocation when all Stuck sessions are discarded", async () => {
+    const store = new MemoryStore();
+    const reader = createStoreProjectReader(store);
+    const provider = new FakeProvider([]);
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    let observedAbort = false;
+    provider.stream = async function* (_request, context) {
+      entered();
+      await new Promise<void>((_resolve, reject) => {
+        const abort = (): void => {
+          observedAbort = true;
+          reject(context.signal.reason);
+        };
+        context.signal.addEventListener("abort", abort, { once: true });
+        if (context.signal.aborted) abort();
+      });
+      yield { type: "response-start" };
+    };
+    const runtime = new AgentRuntime({
+      provider,
+      tools: createProjectReadTools(reader) as ToolDefinition<unknown, unknown>[],
+      contextContributors: [...createProjectContextContributors(reader), stuckSessionContextContributor],
+      executionJournal: new MemoryExecutionJournal()
+    });
+    const service = new RuntimeStuckService(store, runtime);
+    const document = store.openProject().documents[0];
+    const pending = service.start({
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "窗口即将关闭",
+      sessionId: "closing"
+    });
+    await started;
+
+    service.discardAll();
+
+    await expect(pending).rejects.toThrow("Stuck sessions were closed");
+    expect(observedAbort).toBe(true);
+    expect(() => service.save("closing", "missing")).toThrow("not found");
+  });
+
+  it("rejects duplicate starts and concurrent replies without sharing invocation state", async () => {
+    const { store, provider, service } = setup([
+      toolCallEvents("question-terminal", "present_stuck_question", {
+        recognition: "停顿来自人物还没有作出选择。",
+        question: "这个选择首先要改变什么？"
+      }),
+      toolCallEvents("intent-terminal", "propose_author_intent", {
+        intent: "先明确选择带来的关系变化。"
+      })
+    ]);
+    const document = store.openProject().documents[0];
+    const input = {
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "不知道下一步写什么",
+      sessionId: "one-session"
+    };
+
+    const firstStart = service.start(input);
+    await expect(service.start(input)).rejects.toThrow("Duplicate Stuck session ID");
+    const question = await firstStart;
+    const firstReply = service.reply(question.sessionId, "让关系先发生变化");
+    await expect(service.reply(question.sessionId, "重复回答")).rejects.toThrow("already being processed");
+    await firstReply;
+
+    expect(provider.requests).toHaveLength(2);
+    expect(provider.requests[0].invocationId).not.toBe(provider.requests[1].invocationId);
+  });
+
+  it("rejects blank author input before starting an invocation", async () => {
+    const { store, provider, service } = setup([]);
+    const document = store.openProject().documents[0];
+
+    await expect(service.start({
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "   "
+    })).rejects.toThrow("Difficulty is required");
+    expect(provider.requests).toHaveLength(0);
+  });
+});
