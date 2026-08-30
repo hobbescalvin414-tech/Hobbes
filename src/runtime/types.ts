@@ -1,0 +1,223 @@
+import type { JsonObject, JsonValue } from "../shared/json";
+import type { Schema } from "./schema";
+
+export type TextBlock = { type: "text"; text: string };
+export type ProgressBlock = { type: "progress"; text: string };
+export type ReasoningBlock = { type: "reasoning"; value: JsonValue };
+export type ProviderOpaqueBlock = { type: "opaque"; value: JsonValue };
+export type ToolCallBlock = {
+  type: "tool_call";
+  callId?: string;
+  toolName?: string;
+  rawInput: string | JsonValue;
+  parsedInput?: JsonValue;
+  parseError?: { code: string; message: string };
+  completeness: "complete" | "truncated" | "unknown";
+};
+
+export type AssistantContentBlock =
+  | TextBlock
+  | ProgressBlock
+  | ReasoningBlock
+  | ToolCallBlock
+  | ProviderOpaqueBlock;
+
+export type ProviderFinishReason = "stop" | "tool_calls" | "length" | "cancelled" | "error" | "unknown";
+export type ProviderProvenance = { provider: string; model: string; responseId?: string };
+
+export type CanonicalMessage =
+  | { id: string; role: "system" | "user"; content: readonly TextBlock[] }
+  | {
+      id: string;
+      role: "assistant";
+      content: readonly AssistantContentBlock[];
+      completeness: "complete" | "incomplete";
+      stop: ProviderFinishReason;
+      provider: ProviderProvenance;
+    }
+  | ToolResultMessage
+  | { id: string; role: "context-summary"; content: readonly TextBlock[] };
+
+export type ToolResultMessage = {
+  id: string;
+  role: "tool";
+  callId: string;
+  toolName: string;
+  status: "ok" | "error" | "cancelled" | "rejected" | "skipped";
+  content: readonly ({ type: "json"; value: JsonValue } | TextBlock)[];
+};
+
+export type ProviderUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  providerRequests: number;
+};
+
+export type ProviderCapabilities = {
+  nativeTools: boolean;
+  parallelToolCalls: boolean;
+  mixedTextAndToolBlocks: boolean;
+  streamingToolArguments: boolean;
+  contextWindow: number;
+  maxOutputTokens: number;
+};
+
+export type ProviderEvent =
+  | { type: "response-start"; providerResponseId?: string }
+  | { type: "block-start"; index: number; block: "text" | "reasoning" | "tool-call" | "opaque" }
+  | { type: "text-delta"; index: number; text: string }
+  | { type: "reasoning-delta"; index: number; value: JsonValue }
+  | { type: "tool-call-start"; index: number; callId?: string; toolName?: string }
+  | { type: "tool-arguments-delta"; index: number; raw: string }
+  | { type: "block-end"; index: number }
+  | { type: "usage"; usage: Omit<ProviderUsage, "providerRequests"> }
+  | { type: "response-end"; finishReason: ProviderFinishReason }
+  | { type: "transport-error"; error: { code: string; message: string; retryable: boolean } };
+
+export type ProviderToolDefinition = {
+  name: string;
+  description: string;
+  inputSchema: JsonObject;
+};
+
+export type CanonicalRequest = {
+  invocationId: string;
+  requestId: string;
+  model: string;
+  messages: readonly CanonicalMessage[];
+  tools: readonly ProviderToolDefinition[];
+  primaryTerminal: ProviderToolDefinition;
+  toolChoice: "auto" | "required" | { specific: string };
+  maxOutputTokens: number;
+};
+
+export interface ProviderAdapter {
+  readonly id: string;
+  readonly model: string;
+  capabilities(model: string): ProviderCapabilities;
+  stream(request: CanonicalRequest, context: ProviderCallContext): AsyncIterable<ProviderEvent>;
+  countTokens(request: CanonicalRequest): Promise<{ inputTokens: number }>;
+}
+
+export type ProviderCallContext = {
+  invocationId: string;
+  requestId: string;
+  attempt: number;
+  signal: AbortSignal;
+  deadline: number;
+  resolvedCapabilities: ProviderCapabilities;
+};
+
+export type ProjectContext = {
+  projectId: string;
+  currentDocumentId: string;
+  currentDocumentRevision: number;
+};
+
+export type AccessScope =
+  | "manuscript:read"
+  | "author-annotations:read"
+  | "project-memory:read"
+  | "runtime-content:read"
+  | "application-action:request";
+
+export type ToolContext = {
+  invocationId: string;
+  requestId: string;
+  signal: AbortSignal;
+  deadline: number;
+  project: ProjectContext;
+};
+
+export interface ToolDefinition<Input, Output> {
+  readonly name: string;
+  readonly version: string;
+  readonly description: string;
+  readonly input: Schema<Input>;
+  readonly output: Schema<Output>;
+  readonly access: readonly AccessScope[];
+  readonly effect: "none" | "external-transient" | "external-durable" | "local-durable";
+  readonly authority: "observe" | "suggest" | "request-application-action";
+  readonly approval: "never" | "task-grant" | "per-call" | "explicit-author-confirmation";
+  readonly parallelSafety: "parallel-safe" | "sequential";
+  readonly idempotency: "idempotent" | "idempotent-with-key" | "non-idempotent";
+  readonly repeatability: "repeatable" | "cursor-repeatable" | "single-use-by-domain";
+  validate?(input: Input, context: ToolContext): Promise<{ ok: true } | { ok: false; code: string; message: string; retryableByModel: boolean }>;
+  run(input: Input, context: ToolContext): Promise<Output>;
+}
+
+export type ToolGrant = {
+  toolName: string;
+  access: readonly AccessScope[];
+  allowedEffects: readonly ToolDefinition<unknown, unknown>["effect"][];
+  approvalOverride?: ToolDefinition<unknown, unknown>["approval"];
+};
+
+export type PromptSection = { id: string; text: string };
+export type TaskProfile<Input, Result> = {
+  id: string;
+  version: string;
+  input: Schema<Input>;
+  objective: string;
+  instructions: readonly PromptSection[];
+  context: { contributors: readonly string[]; availableSources: readonly string[] };
+  tools: readonly ToolGrant[];
+  primaryTerminal: { name: string; description: string; input: Schema<Result> };
+  providerRequirements: readonly string[];
+  activityMappingKey: string;
+};
+
+export type ExecutionJournalEvent = {
+  eventId: string;
+  invocationId: string;
+  sequence: number;
+  version: number;
+  occurredAt: string;
+  type: string;
+  payload: JsonValue;
+};
+
+export interface ExecutionJournal {
+  append(event: ExecutionJournalEvent): Promise<void>;
+  read(invocationId: string): Promise<readonly ExecutionJournalEvent[]>;
+}
+
+export type RuntimeActivityEvent =
+  | { type: "invocation/started"; invocationId: string }
+  | { type: "provider/requested"; invocationId: string; requestId: string }
+  | { type: "tool/requested"; invocationId: string; callId: string; toolName: string }
+  | { type: "tool/completed"; invocationId: string; callId: string; toolName: string; outcome: ToolResultMessage["status"] }
+  | { type: "protocol/repairing"; invocationId: string; category: string }
+  | { type: "terminal/preparing"; invocationId: string; terminalName: string }
+  | { type: "invocation/completed"; invocationId: string; status: "succeeded" | "cancelled" | "failed" | "emergency-stopped" };
+
+export type RuntimeToolTrace = { callId: string; toolName: string; outcome: ToolResultMessage["status"] };
+export type RuntimeDiagnosticError = { code: string; message: string };
+export type RuntimeDiagnostics = {
+  invocationId: string;
+  provider: string;
+  model: string;
+  usage: ProviderUsage;
+  startedAt: string;
+  finishedAt: string;
+  toolTrace: readonly RuntimeToolTrace[];
+  errors: readonly RuntimeDiagnosticError[];
+  internalEvidence: readonly never[];
+  sourceVersions: readonly never[];
+};
+export type RuntimeOutcome<Result> = { value: Result; diagnostics: RuntimeDiagnostics };
+
+export interface RuntimeHandle<Result> {
+  result: Promise<RuntimeOutcome<Result>>;
+  subscribe(listener: (event: RuntimeActivityEvent) => void): () => void;
+  cancel(reason?: string): void;
+}
+
+export type RuntimeComponents = {
+  provider: ProviderAdapter;
+  tools: readonly ToolDefinition<unknown, unknown>[];
+  executionJournal: ExecutionJournal;
+  ids?: { next(): string };
+  clock?: { now(): number };
+};

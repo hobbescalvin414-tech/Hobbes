@@ -1,0 +1,519 @@
+import { randomUUID } from "node:crypto";
+import type { JsonValue } from "../shared/json";
+import type {
+  AssistantContentBlock,
+  CanonicalMessage,
+  CanonicalRequest,
+  ExecutionJournalEvent,
+  ProviderEvent,
+  ProviderFinishReason,
+  ProviderUsage,
+  RuntimeActivityEvent,
+  RuntimeComponents,
+  RuntimeDiagnosticError,
+  RuntimeHandle,
+  RuntimeOutcome,
+  RuntimeToolTrace,
+  TaskProfile,
+  ToolCallBlock,
+  ToolDefinition,
+  ToolResultMessage,
+  ProjectContext
+} from "./types";
+
+const PROVIDER_REQUEST_MS = 60_000;
+const EXTREME_TRANSITION_FUSE = 10_000;
+
+export class RuntimeError extends Error {
+  constructor(readonly code: "cancelled" | "provider-contract" | "tool" | "emergency-stop" | "validation", message: string) {
+    super(message);
+  }
+}
+
+type AssembledResponse = {
+  message: Extract<CanonicalMessage, { role: "assistant" }>;
+  usage: Omit<ProviderUsage, "providerRequests">;
+};
+
+export class AgentRuntime {
+  private readonly ids: { next(): string };
+  private readonly clock: { now(): number };
+
+  constructor(private readonly components: RuntimeComponents) {
+    this.ids = components.ids ?? { next: randomUUID };
+    this.clock = components.clock ?? { now: Date.now };
+  }
+
+  start<Input, Result>(task: TaskProfile<Input, Result>, input: Input, project: ProjectContext): RuntimeHandle<Result> {
+    const invocationId = this.ids.next();
+    const controller = new AbortController();
+    const listeners = new Set<(event: RuntimeActivityEvent) => void>();
+    let closed = false;
+    const emit = (event: RuntimeActivityEvent): void => {
+      if (closed && event.type !== "invocation/completed") return;
+      for (const listener of listeners) {
+        try { listener(event); } catch { /* listener failures are isolated */ }
+      }
+      if (event.type === "invocation/completed") closed = true;
+    };
+    const result = Promise.resolve().then(() => this.run(task, input, project, invocationId, controller.signal, emit));
+    return {
+      result,
+      subscribe(listener) {
+        if (closed) return () => undefined;
+        listeners.add(listener);
+        let subscribed = true;
+        return () => {
+          if (!subscribed) return;
+          subscribed = false;
+          listeners.delete(listener);
+        };
+      },
+      cancel(reason) {
+        if (!controller.signal.aborted) controller.abort(new RuntimeError("cancelled", reason ?? "Invocation cancelled"));
+      }
+    };
+  }
+
+  private async run<Input, Result>(
+    task: TaskProfile<Input, Result>,
+    input: Input,
+    project: ProjectContext,
+    invocationId: string,
+    signal: AbortSignal,
+    emit: (event: RuntimeActivityEvent) => void
+  ): Promise<RuntimeOutcome<Result>> {
+    const startedAtMs = this.clock.now();
+    const startedAt = new Date(startedAtMs).toISOString();
+    const messages: CanonicalMessage[] = [];
+    const usage: ProviderUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0 };
+    const toolTrace: RuntimeToolTrace[] = [];
+    const errors: RuntimeDiagnosticError[] = [];
+    const seenCallIds = new Set<string>();
+    let sequence = 0;
+    let transitions = 0;
+    const append = async (type: string, payload: JsonValue): Promise<void> => {
+      const event: ExecutionJournalEvent = {
+        eventId: this.ids.next(), invocationId, sequence: ++sequence, version: 1,
+        occurredAt: new Date(this.clock.now()).toISOString(), type, payload
+      };
+      await this.components.executionJournal.append(event);
+    };
+    let finished = false;
+    const finish = (status: "succeeded" | "cancelled" | "failed" | "emergency-stopped"): void => {
+      if (finished) return;
+      finished = true;
+      emit({ type: "invocation/completed", invocationId, status });
+    };
+
+    emit({ type: "invocation/started", invocationId });
+    try {
+      const parsedInput = task.input.parse(input);
+      messages.push(
+        { id: this.ids.next(), role: "system", content: [{ type: "text", text: this.prompt(task) }] },
+        { id: this.ids.next(), role: "user", content: [{ type: "text", text: JSON.stringify(parsedInput) }] }
+      );
+      await append("invocation/started", { taskId: task.id, taskVersion: task.version, projectId: project.projectId });
+      for (;;) {
+        if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+        if (++transitions > EXTREME_TRANSITION_FUSE) throw new RuntimeError("emergency-stop", "Extreme runtime transition fuse reached");
+        const requestId = this.ids.next();
+        const request = this.request(task, invocationId, requestId, messages);
+        await append("provider/requested", request as unknown as JsonValue);
+        emit({ type: "provider/requested", invocationId, requestId });
+        usage.providerRequests += 1;
+        const assembled = await this.assemble(request, signal);
+        usage.inputTokens += assembled.usage.inputTokens;
+        usage.outputTokens += assembled.usage.outputTokens;
+        usage.totalTokens += assembled.usage.totalTokens;
+        const responseCalls = assembled.message.content.filter((block): block is ToolCallBlock => block.type === "tool_call");
+        for (const call of responseCalls) {
+          if (seenCallIds.has(call.callId!)) {
+            throw new RuntimeError("provider-contract", `Provider reused tool call ID ${call.callId}`);
+          }
+        }
+        for (const call of responseCalls) seenCallIds.add(call.callId!);
+        messages.push(assembled.message);
+        await append("assistant/completed", assembled.message as unknown as JsonValue);
+
+        const calls = responseCalls;
+        if (calls.length === 0) {
+          messages.push(this.repair("Use a granted tool or finish with the declared primary terminal action."));
+          emit({ type: "protocol/repairing", invocationId, category: "missing-tool-call" });
+          continue;
+        }
+        const terminalCalls = calls.filter((call) => call.toolName === task.primaryTerminal.name);
+        if (terminalCalls.length > 0) {
+          if (calls.length !== 1 || terminalCalls.length !== 1) {
+            await this.rejectCalls(calls, "The primary terminal action must be called alone.", messages, toolTrace, append, emit, invocationId);
+            continue;
+          }
+          const call = terminalCalls[0];
+          const invalid = this.validateCall(call, task.primaryTerminal.input);
+          if (invalid) {
+            messages.push(this.toolError(call, invalid));
+            await append("tool/rejected", messages.at(-1) as unknown as JsonValue);
+            toolTrace.push({ callId: call.callId!, toolName: call.toolName!, outcome: "rejected" });
+            emit({ type: "protocol/repairing", invocationId, category: "invalid-terminal" });
+            continue;
+          }
+          emit({ type: "terminal/preparing", invocationId, terminalName: task.primaryTerminal.name });
+          const value = task.primaryTerminal.input.parse(call.parsedInput);
+          const terminalResult: ToolResultMessage = {
+            id: this.ids.next(), role: "tool", callId: call.callId!, toolName: call.toolName!, status: "ok",
+            content: [{ type: "json", value: { accepted: true } }]
+          };
+          messages.push(terminalResult);
+          toolTrace.push({ callId: call.callId!, toolName: call.toolName!, outcome: "ok" });
+          await append("tool/completed", terminalResult as unknown as JsonValue);
+          await append("terminal/proposed", { callId: call.callId!, terminalName: call.toolName! });
+          if (signal.aborted) {
+            throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+          }
+          await append("invocation/completed", { status: "succeeded" });
+          finish("succeeded");
+          return {
+            value,
+            diagnostics: {
+              invocationId,
+              provider: this.components.provider.id,
+              model: this.components.provider.model,
+              usage,
+              startedAt,
+              finishedAt: new Date(this.clock.now()).toISOString(),
+              toolTrace,
+              errors,
+              internalEvidence: [],
+              sourceVersions: []
+            }
+          };
+        }
+        await this.executeCalls(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, append, emit);
+      }
+    } catch (cause) {
+      const error = cause instanceof RuntimeError ? cause : new RuntimeError("provider-contract", cause instanceof Error ? cause.message : "Runtime failure");
+      const status = error.code === "cancelled" ? "cancelled" : error.code === "emergency-stop" ? "emergency-stopped" : "failed";
+      try {
+        await append("invocation/completed", { status, code: error.code });
+      } catch {
+        // A failed journal must not prevent the application from observing terminal state.
+      }
+      finish(status);
+      throw error;
+    }
+  }
+
+  private prompt<Input, Result>(task: TaskProfile<Input, Result>): string {
+    return [task.objective, ...task.instructions.map((section) => section.text), `Finish only by calling ${task.primaryTerminal.name}.`].join("\n\n");
+  }
+
+  private request<Input, Result>(task: TaskProfile<Input, Result>, invocationId: string, requestId: string, messages: readonly CanonicalMessage[]): CanonicalRequest {
+    const granted = new Set(task.tools.map((grant) => grant.toolName));
+    const tools = this.components.tools.filter((tool) => granted.has(tool.name)).map((tool) => this.providerTool(tool));
+    return {
+      invocationId,
+      requestId,
+      model: this.components.provider.model,
+      messages,
+      tools,
+      primaryTerminal: {
+        name: task.primaryTerminal.name,
+        description: task.primaryTerminal.description,
+        inputSchema: task.primaryTerminal.input.jsonSchema()
+      },
+      toolChoice: "required",
+      maxOutputTokens: this.components.provider.capabilities(this.components.provider.model).maxOutputTokens
+    };
+  }
+
+  private providerTool(tool: ToolDefinition<unknown, unknown>) {
+    return { name: tool.name, description: tool.description, inputSchema: tool.input.jsonSchema() };
+  }
+
+  private async assemble(request: CanonicalRequest, signal: AbortSignal): Promise<AssembledResponse> {
+    const blocks = new Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>();
+    let finishReason: ProviderFinishReason | undefined;
+    let responseId: string | undefined;
+    let responseStarted = false;
+    let responseEnded = false;
+    const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+    const deadline = this.clock.now() + PROVIDER_REQUEST_MS;
+    const stream = this.components.provider.stream(request, {
+      invocationId: request.invocationId, requestId: request.requestId, attempt: 1, signal, deadline,
+      resolvedCapabilities: this.components.provider.capabilities(request.model)
+    });
+    try {
+      for await (const event of stream) {
+        if (signal.aborted) throw signal.reason;
+        if (responseEnded) throw new RuntimeError("provider-contract", "Provider emitted an event after response-end");
+        if (event.type === "response-start") {
+          if (responseStarted) throw new RuntimeError("provider-contract", "Provider emitted response-start more than once");
+          responseStarted = true;
+        } else if (event.type !== "transport-error" && !responseStarted) {
+          throw new RuntimeError("provider-contract", "Provider emitted response content before response-start");
+        }
+        this.consumeEvent(event, blocks, usage, (id) => { responseId = id; }, (reason) => { finishReason = reason; });
+        if (event.type === "response-end") responseEnded = true;
+      }
+    } catch (cause) {
+      if (signal.aborted) {
+        throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+      }
+      throw cause;
+    }
+    if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+    if (!responseStarted) throw new RuntimeError("provider-contract", "Provider stream ended before response-start");
+    if (!responseEnded || !finishReason) throw new RuntimeError("provider-contract", "Provider stream ended before response-end");
+    if (finishReason === "length") {
+      throw new RuntimeError("provider-contract", "Provider response was truncated by its output limit");
+    }
+    if (finishReason === "cancelled") {
+      throw new RuntimeError("cancelled", "Provider response was cancelled");
+    }
+    if (finishReason === "error") {
+      throw new RuntimeError("provider-contract", "Provider ended the response with an error");
+    }
+    if (finishReason === "unknown") {
+      throw new RuntimeError("provider-contract", "Provider ended the response without a usable finish reason");
+    }
+    if ([...blocks.values()].some((block) => !block.ended)) throw new RuntimeError("provider-contract", "Provider stream ended with an incomplete block");
+    const content: AssistantContentBlock[] = [...blocks.entries()].sort(([a], [b]) => a - b).map(([, block]) => {
+      if (block.kind === "text") return { type: "text", text: block.text };
+      if (block.kind === "reasoning") return { type: "reasoning", value: block.text };
+      if (block.kind === "opaque") return { type: "opaque", value: block.text };
+      let parsedInput: JsonValue | undefined;
+      let parseError: { code: string; message: string } | undefined;
+      try { parsedInput = JSON.parse(block.text) as JsonValue; }
+      catch { parseError = { code: "invalid-json", message: "Tool arguments are not valid JSON" }; }
+      return { type: "tool_call", callId: block.callId, toolName: block.toolName, rawInput: block.text, parsedInput, parseError, completeness: "complete" };
+    });
+    const calls = content.filter((block): block is ToolCallBlock => block.type === "tool_call");
+    const callIds = new Set<string>();
+    for (const call of calls) {
+      if (!call.callId || !call.toolName) {
+        throw new RuntimeError("provider-contract", "Provider omitted tool call identity");
+      }
+      if (callIds.has(call.callId)) {
+        throw new RuntimeError("provider-contract", `Provider reused tool call ID ${call.callId}`);
+      }
+      callIds.add(call.callId);
+    }
+    return {
+      message: {
+        id: this.ids.next(), role: "assistant", content, completeness: "complete", stop: finishReason,
+        provider: { provider: this.components.provider.id, model: this.components.provider.model, responseId }
+      },
+      usage
+    };
+  }
+
+  private consumeEvent(
+    event: ProviderEvent,
+    blocks: Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>,
+    usage: Omit<ProviderUsage, "providerRequests">,
+    response: (id?: string) => void,
+    finish: (reason: ProviderFinishReason) => void
+  ): void {
+    switch (event.type) {
+      case "response-start": response(event.providerResponseId); break;
+      case "block-start": {
+        if (blocks.has(event.index)) throw new RuntimeError("provider-contract", `Provider reused block index ${event.index}`);
+        blocks.set(event.index, { kind: event.block, text: "", toolStarted: false, ended: false });
+        break;
+      }
+      case "tool-call-start": {
+        const block = blocks.get(event.index);
+        if (!block || block.kind !== "tool-call") throw new RuntimeError("provider-contract", "Tool call started outside a tool block");
+        if (block.ended) throw new RuntimeError("provider-contract", "Tool call started after its block ended");
+        if (block.toolStarted) throw new RuntimeError("provider-contract", "Tool call started more than once");
+        block.toolStarted = true; block.callId = event.callId; block.toolName = event.toolName; break;
+      }
+      case "text-delta": {
+        const block = blocks.get(event.index);
+        if (!block || block.kind !== "text") throw new RuntimeError("provider-contract", "Text delta has no text block");
+        if (block.ended) throw new RuntimeError("provider-contract", "Text delta arrived after its block ended");
+        block.text += event.text; break;
+      }
+      case "tool-arguments-delta": {
+        const block = blocks.get(event.index);
+        if (!block || block.kind !== "tool-call") throw new RuntimeError("provider-contract", "Tool arguments have no tool block");
+        if (block.ended) throw new RuntimeError("provider-contract", "Tool arguments arrived after their block ended");
+        if (!block.toolStarted) throw new RuntimeError("provider-contract", "Tool arguments arrived before the tool call started");
+        block.text += event.raw; break;
+      }
+      case "reasoning-delta": {
+        const block = blocks.get(event.index);
+        if (!block || block.kind !== "reasoning") throw new RuntimeError("provider-contract", "Reasoning delta has no reasoning block");
+        if (block.ended) throw new RuntimeError("provider-contract", "Reasoning delta arrived after its block ended");
+        block.text += JSON.stringify(event.value); break;
+      }
+      case "block-end": {
+        const block = blocks.get(event.index);
+        if (!block) throw new RuntimeError("provider-contract", "Unknown block ended");
+        if (block.ended) throw new RuntimeError("provider-contract", "Provider ended a block more than once");
+        block.ended = true; break;
+      }
+      case "usage": Object.assign(usage, event.usage); break;
+      case "response-end": finish(event.finishReason); break;
+      case "transport-error": throw new RuntimeError("provider-contract", event.error.message);
+    }
+  }
+
+  private validateCall(call: ToolCallBlock, schema: { safeParse(value: unknown): { success: boolean } }): string | undefined {
+    if (!call.callId) return "Provider omitted the tool call ID.";
+    if (!call.toolName) return "Provider omitted the tool name.";
+    if (call.parseError) return call.parseError.message;
+    if (!schema.safeParse(call.parsedInput).success) return "Tool arguments failed local schema validation.";
+    return undefined;
+  }
+
+  private async executeCalls<Input, Result>(
+    task: TaskProfile<Input, Result>, calls: readonly ToolCallBlock[], project: ProjectContext, invocationId: string,
+    requestId: string, signal: AbortSignal, messages: CanonicalMessage[], trace: RuntimeToolTrace[], errors: RuntimeDiagnosticError[],
+    append: (type: string, payload: JsonValue) => Promise<void>, emit: (event: RuntimeActivityEvent) => void
+  ): Promise<void> {
+    for (const [index, call] of calls.entries()) {
+      if (!call.callId) throw new RuntimeError("provider-contract", "Provider omitted the tool call ID");
+      if (!call.toolName) throw new RuntimeError("provider-contract", "Provider omitted the tool name");
+      if (signal.aborted) {
+        await this.settleCancelledCalls(calls.slice(index), "skipped", messages, trace, append, emit, invocationId);
+        throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+      }
+      const grant = task.tools.find((candidate) => candidate.toolName === call.toolName);
+      const tool = this.components.tools.find((candidate) => candidate.name === call.toolName);
+      let rejection: { message: string; retryableByModel: boolean } | undefined;
+      if (!grant || !tool) {
+        rejection = { message: "Tool is not granted for this task.", retryableByModel: true };
+      } else {
+        const invalid = this.validateCall(call, tool.input);
+        if (invalid) rejection = { message: invalid, retryableByModel: true };
+      }
+      if (!rejection && tool && grant) {
+        if (!grant.allowedEffects.includes(tool.effect) || tool.access.some((scope) => !grant.access.includes(scope))) {
+          rejection = { message: "Tool grant does not permit this access or effect.", retryableByModel: false };
+        }
+        const approval = tool.approval === "explicit-author-confirmation"
+          ? tool.approval
+          : (grant.approvalOverride ?? tool.approval);
+        if (!rejection && (approval === "per-call" || approval === "explicit-author-confirmation")) {
+          rejection = {
+            message: `Tool requires ${approval} approval, which is not available in this invocation.`,
+            retryableByModel: false
+          };
+        }
+      }
+      if (rejection || !tool) {
+        const result = this.toolError(
+          call,
+          rejection?.message ?? "Tool is unavailable.",
+          "invalid-tool-call",
+          rejection?.retryableByModel ?? false
+        );
+        messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "rejected" });
+        await append("tool/rejected", result as unknown as JsonValue);
+        emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "rejected" });
+        continue;
+      }
+      emit({ type: "tool/requested", invocationId, callId: call.callId, toolName: call.toolName });
+      await append("tool/requested", { callId: call.callId, toolName: call.toolName });
+      try {
+        const parsed = tool.input.parse(call.parsedInput);
+        const context = { invocationId, requestId, signal, deadline: this.clock.now() + PROVIDER_REQUEST_MS, project };
+        const domain = await tool.validate?.(parsed, context);
+        if (signal.aborted) throw signal.reason;
+        if (signal.aborted) {
+          await this.settleCancelledCalls([call], "cancelled", messages, trace, append, emit, invocationId);
+          await this.settleCancelledCalls(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
+          throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+        }
+        if (domain && !domain.ok) {
+          const result = this.toolError(call, domain.message, domain.code, domain.retryableByModel);
+          messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "rejected" });
+          await append("tool/rejected", result as unknown as JsonValue);
+          emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "rejected" });
+          continue;
+        }
+        const rawOutput = await tool.run(parsed, context);
+        if (signal.aborted) throw signal.reason;
+        const output = tool.output.parse(rawOutput);
+        if (signal.aborted) {
+          await this.settleCancelledCalls([call], "cancelled", messages, trace, append, emit, invocationId);
+          await this.settleCancelledCalls(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
+          throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+        }
+        const result: ToolResultMessage = {
+          id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "ok",
+          content: [{ type: "json", value: output as JsonValue }]
+        };
+        messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "ok" });
+        await append("tool/completed", result as unknown as JsonValue);
+        emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "ok" });
+      } catch (cause) {
+        if (signal.aborted) {
+          if (trace.some((entry) => entry.callId === call.callId)) {
+            throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+          }
+          const result: ToolResultMessage = {
+            id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "cancelled",
+            content: [{ type: "json", value: { error: { code: "cancelled", message: "Tool call was cancelled" } } }]
+          };
+          messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "cancelled" });
+          await append("tool/completed", result as unknown as JsonValue);
+          emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "cancelled" });
+          await this.settleCancelledCalls(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
+          throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
+        }
+        const message = cause instanceof Error ? cause.message : "Tool execution failed";
+        errors.push({ code: "tool", message });
+        const result: ToolResultMessage = {
+          id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "error",
+          content: [{ type: "json", value: { error: { code: "tool-error", message } } }]
+        };
+        messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "error" });
+        await append("tool/completed", result as unknown as JsonValue);
+        emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "error" });
+      }
+    }
+  }
+
+  private async settleCancelledCalls(
+    calls: readonly ToolCallBlock[], status: "cancelled" | "skipped", messages: CanonicalMessage[], trace: RuntimeToolTrace[],
+    append: (type: string, payload: JsonValue) => Promise<void>, emit: (event: RuntimeActivityEvent) => void, invocationId: string
+  ): Promise<void> {
+    for (const call of calls) {
+      if (!call.callId || !call.toolName) throw new RuntimeError("provider-contract", "Provider omitted call identity");
+      const result: ToolResultMessage = {
+        id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status,
+        content: [{ type: "json", value: { error: { code: status, message: status === "cancelled" ? "Tool call was cancelled" : "Tool call was skipped after cancellation" } } }]
+      };
+      messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: status });
+      await append("tool/completed", result as unknown as JsonValue);
+      emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: status });
+    }
+  }
+
+  private async rejectCalls(
+    calls: readonly ToolCallBlock[], reason: string, messages: CanonicalMessage[], trace: RuntimeToolTrace[],
+    append: (type: string, payload: JsonValue) => Promise<void>, emit: (event: RuntimeActivityEvent) => void, invocationId: string
+  ): Promise<void> {
+    for (const call of calls) {
+      if (!call.callId || !call.toolName) throw new RuntimeError("provider-contract", "Provider omitted call identity");
+      const result = this.toolError(call, reason);
+      messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "rejected" });
+      await append("tool/rejected", result as unknown as JsonValue);
+      emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "rejected" });
+    }
+  }
+
+  private toolError(call: ToolCallBlock, message: string, code = "invalid-tool-call", retryableByModel = true): ToolResultMessage {
+    if (!call.callId || !call.toolName) throw new RuntimeError("provider-contract", "Cannot return a result without call identity");
+    return {
+      id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "rejected",
+      content: [{ type: "json", value: { error: { code, message, retryableByModel } } }]
+    };
+  }
+
+  private repair(text: string): CanonicalMessage {
+    return { id: this.ids.next(), role: "user", content: [{ type: "text", text }] };
+  }
+}
