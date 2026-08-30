@@ -339,11 +339,36 @@ describe("project read tools", () => {
     expect(page.complete).toBe(true);
     expect(page.truncated).toBe(false);
     expect(page.items).toEqual([
-      expect.objectContaining({ scope: "project", projectId: "project-a", chapterCount: 2, characterCount: 30 }),
-      expect.objectContaining({ scope: "chapter", documentId: "chapter-1", order: 1, revision: 7, characterCount: 16 }),
-      expect.objectContaining({ scope: "chapter", documentId: "chapter-2", order: 2, revision: 3 })
+      expect.objectContaining({
+        scope: "project",
+        projectId: "project-a",
+        chapterCount: 2,
+        characterCount: 30,
+        annotationCount: 3,
+        annotationCounts: { authorNote: 2, authorIntent: 1 }
+      }),
+      expect.objectContaining({
+        scope: "chapter",
+        documentId: "chapter-1",
+        order: 1,
+        revision: 7,
+        characterCount: 16,
+        annotationCount: 2,
+        annotationCounts: { authorNote: 1, authorIntent: 1 }
+      }),
+      expect.objectContaining({
+        scope: "chapter",
+        documentId: "chapter-2",
+        order: 2,
+        revision: 3,
+        annotationCount: 1,
+        annotationCounts: { authorNote: 1, authorIntent: 0 }
+      })
     ]);
     expect(page.items).not.toEqual(expect.arrayContaining([expect.objectContaining({ documentId: "foreign" })]));
+    expect(page.sourceVersions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: "author-annotations", id: "project-a" })
+    ]));
   });
 
   it("reads a long full manuscript completely through explicit repeatable pages", async () => {

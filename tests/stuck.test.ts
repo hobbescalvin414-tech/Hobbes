@@ -28,7 +28,7 @@ describe("StuckService", () => {
 
     const intent = service.save(question.sessionId, draft.draftId);
 
-    expect(intent.intent.kind).toBe("author-intent");
+    expect(intent.annotation.kind).toBe("author-intent");
     expect(store.listAnnotations(document.id)).toHaveLength(1);
     expect(store.getDocument(document.id)?.content).toEqual(originalContent);
   });
@@ -113,7 +113,7 @@ describe("StuckService", () => {
     const draft = await first;
     expect(() => service.save(draft.sessionId, "another-draft")).toThrow("does not match");
     expect(store.listAnnotations(document.id)).toEqual([]);
-    expect(service.save(draft.sessionId, draft.draftId).intent.kind).toBe("author-intent");
+    expect(service.save(draft.sessionId, draft.draftId).annotation.kind).toBe("author-intent");
   });
 
   it("does not leave a draft when a session is discarded during a reply", async () => {

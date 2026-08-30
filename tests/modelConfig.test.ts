@@ -2,7 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
-import { FileModelConfigSource } from "../src/main/modelConfig";
+import { createConfiguredRuntimeProvider, FileModelConfigSource } from "../src/main/modelConfig";
 
 const directories: string[] = [];
 
@@ -17,6 +17,42 @@ async function tempPath(): Promise<string> {
 }
 
 describe("FileModelConfigSource", () => {
+  it("requires and honors explicit capabilities for non-DeepSeek providers", async () => {
+    const unavailable = await createConfiguredRuntimeProvider({
+      async load() {
+        return { provider: "local-compatible", baseURL: "https://example.invalid/v1", model: "model", apiKey: "secret" };
+      }
+    });
+    expect(unavailable.id).toBe("unavailable");
+
+    const provider = await createConfiguredRuntimeProvider({
+      async load() {
+        return {
+          provider: "local-compatible", baseURL: "https://example.invalid/v1", model: "model", apiKey: "secret",
+          runtimeCapabilities: {
+            nativeTools: true,
+            toolChoice: ["required" as const],
+            strictJsonSchema: "best-effort" as const,
+            parallelToolCalls: false,
+            mixedTextAndToolBlocks: true,
+            streamingToolArguments: true,
+            nativeToolError: false,
+            systemRole: "system" as const,
+            reasoningBlocks: false,
+            promptCaching: false,
+            responseResume: false,
+            contextWindow: 16_000,
+            maxOutputTokens: 1_000,
+            usage: { input: true, output: true, cacheRead: false, cacheWrite: false, cost: false }
+          }
+        };
+      }
+    });
+    expect(provider.id).toBe("local-compatible");
+    expect(provider.constructor.name).toBe("OpenAICompatibleChatAdapter");
+    expect(provider.capabilities("model").parallelToolCalls).toBe(false);
+  });
+
   it("loads a user-only local config without exposing the key in errors", async () => {
     const path = await tempPath();
     await writeFile(path, JSON.stringify({

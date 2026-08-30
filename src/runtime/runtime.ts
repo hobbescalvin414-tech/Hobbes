@@ -30,6 +30,7 @@ import type {
 
 const PROVIDER_REQUEST_MS = 60_000;
 const EXTREME_TRANSITION_FUSE = 10_000;
+const TERMINAL_PREPARATION_TURN = 8;
 
 export class RuntimeError extends Error {
   providerUsage?: ProviderUsage;
@@ -116,6 +117,8 @@ export class AgentRuntime {
     const seenCallIds = new Set<string>();
     let sequence = 0;
     let transitions = 0;
+    let modelTurns = 0;
+    let requireTerminal = false;
     const auditableToolNames = new Set([
       task.primaryTerminal.name,
       ...this.components.tools.map((tool) => tool.name)
@@ -177,7 +180,7 @@ export class AgentRuntime {
       for (const contributorId of task.context.contributors) {
         const contributor = contributors.get(contributorId);
         if (!contributor) throw new RuntimeError("validation", `Context contributor is unavailable: ${contributorId}`);
-        emit({ type: "context/preparing", invocationId, contributorId });
+        emit({ type: "context/preparing", invocationId, activityKey: contributor.activity?.key });
         const contributions = await contributor.contribute(parsedInput, project, {
           providerContextWindow: capabilities.contextWindow,
           reservedOutputTokens: capabilities.maxOutputTokens
@@ -213,7 +216,7 @@ export class AgentRuntime {
         if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
         if (++transitions > EXTREME_TRANSITION_FUSE) throw new RuntimeError("emergency-stop", "Extreme runtime transition fuse reached");
         const requestId = this.ids.next();
-        let request = this.request(task, invocationId, requestId, messages);
+        let request = this.request(task, invocationId, requestId, messages, requireTerminal);
         const prepared = await recovery.prepare(request, true);
         request = prepared.request;
         messages.splice(0, messages.length, ...request.messages);
@@ -235,6 +238,7 @@ export class AgentRuntime {
         await append("provider/requested", request as unknown as JsonValue);
         emit({ type: "provider/requested", invocationId, requestId });
         const assembled = await this.assemble(request, signal);
+        modelTurns += 1;
         usage.inputTokens += assembled.usage.inputTokens;
         usage.outputTokens += assembled.usage.outputTokens;
         usage.totalTokens += assembled.usage.totalTokens;
@@ -258,6 +262,10 @@ export class AgentRuntime {
         const calls = responseCalls;
         if (calls.length === 0) {
           messages.push(this.repair("Use a granted tool or finish with the declared primary terminal action."));
+          if (modelTurns >= TERMINAL_PREPARATION_TURN) {
+            messages.push(this.terminalPreparation(task.primaryTerminal.name));
+            requireTerminal = true;
+          }
           emit({ type: "protocol/repairing", invocationId, category: "missing-tool-call" });
           continue;
         }
@@ -316,6 +324,11 @@ export class AgentRuntime {
           };
         }
         await this.executeCalls(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit);
+        if (modelTurns >= TERMINAL_PREPARATION_TURN && !requireTerminal) {
+          messages.push(this.terminalPreparation(task.primaryTerminal.name));
+          requireTerminal = true;
+          emit({ type: "protocol/repairing", invocationId, category: "terminal-preparation-threshold" });
+        }
       }
     } catch (cause) {
       const error = cause instanceof RuntimeError
@@ -489,11 +502,19 @@ export class AgentRuntime {
     return [task.objective, ...task.instructions.map((section) => section.text), `Finish only by calling ${task.primaryTerminal.name}.`].join("\n\n");
   }
 
-  private request<Input, Result>(task: TaskProfile<Input, Result>, invocationId: string, requestId: string, messages: readonly CanonicalMessage[]): CanonicalRequest {
+  private request<Input, Result>(
+    task: TaskProfile<Input, Result>,
+    invocationId: string,
+    requestId: string,
+    messages: readonly CanonicalMessage[],
+    requireTerminal = false
+  ): CanonicalRequest {
     const capabilities = this.components.provider.capabilities(this.components.provider.model);
     this.assertProviderRequirements(task.providerRequirements, capabilities);
     const granted = new Set(task.tools.map((grant) => grant.toolName));
-    const tools = this.components.tools.filter((tool) => granted.has(tool.name)).map((tool) => this.providerTool(tool));
+    const tools = requireTerminal
+      ? []
+      : this.components.tools.filter((tool) => granted.has(tool.name)).map((tool) => this.providerTool(tool));
     return {
       invocationId,
       requestId,
@@ -505,7 +526,7 @@ export class AgentRuntime {
         description: task.primaryTerminal.description,
         inputSchema: task.primaryTerminal.input.jsonSchema()
       },
-      toolChoice: "required",
+      toolChoice: requireTerminal ? { specific: task.primaryTerminal.name } : "required",
       maxOutputTokens: capabilities.maxOutputTokens
     };
   }
@@ -726,7 +747,14 @@ export class AgentRuntime {
         emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "rejected" });
         continue;
       }
-      emit({ type: "tool/requested", invocationId, callId: call.callId, toolName: call.toolName });
+      emit({
+        type: "tool/requested",
+        invocationId,
+        callId: call.callId,
+        toolName: call.toolName,
+        activityKey: tool.activity?.key,
+        resourceScope: tool.activity?.resourceType
+      });
       await append("tool/requested", { callId: call.callId, toolName: call.toolName });
       try {
         const parsed = tool.input.parse(call.parsedInput);
@@ -853,6 +881,12 @@ export class AgentRuntime {
 
   private repair(text: string): CanonicalMessage {
     return { id: this.ids.next(), role: "user", content: [{ type: "text", text }] };
+  }
+
+  private terminalPreparation(terminalName: string): CanonicalMessage {
+    return this.repair(
+      `The exploration threshold has been reached. Do not read or search again. On the next turn, use the information already available and call ${terminalName}.`
+    );
   }
 }
 

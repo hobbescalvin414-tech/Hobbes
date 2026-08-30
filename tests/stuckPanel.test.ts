@@ -24,7 +24,7 @@ describe("StuckPanel error presentation", () => {
   });
 
   it("uses a safe contextual fallback for unknown failures", () => {
-    expect(presentStuckError(new Error("private implementation detail"), "无法生成意图草稿，请重试。"))
-      .toBe("无法生成意图草稿，请重试。");
+    expect(presentStuckError(new Error("private implementation detail"), "无法生成文边标注，请重试。"))
+      .toBe("无法生成文边标注，请重试。");
   });
 });

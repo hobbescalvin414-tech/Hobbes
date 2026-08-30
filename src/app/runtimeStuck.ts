@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
-import type { IntentDraft, TextAnchor } from "../domain/annotation";
+import type { TagDraft, TextAnchor } from "../domain/annotation";
 import { getDocumentText } from "../domain/document";
 import {
-  stuckIntentTask,
+  stuckNoteTask,
   stuckQuestionTask,
-  type StuckIntentTaskInput,
+  type StuckNoteTaskInput,
   type StuckQuestionTaskInput
 } from "../runtime/stuckTasks";
 import type { AgentRuntime } from "../runtime/runtime";
-import type { RuntimeHandle, RuntimeOutcome } from "../runtime/types";
+import type { RuntimeActivityEvent, RuntimeHandle, RuntimeOutcome } from "../runtime/types";
 import type { StuckDraft, StuckQuestion, StuckSaveResult, StuckTrace } from "../shared/stuck";
 import type { Store } from "../storage/Store";
 
@@ -19,7 +19,7 @@ type StuckSession = {
   recognition: string;
   question: string;
   state: "question-ready" | "replying" | "draft-ready";
-  draft: { id: string; value: IntentDraft } | null;
+  draft: { id: string; value: TagDraft } | null;
 };
 
 export class RuntimeStuckService {
@@ -34,7 +34,8 @@ export class RuntimeStuckService {
 
   async start(
     input: { documentId: string; from: number; to: number; quote: string; difficulty: string; sessionId?: string },
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onActivity?: (event: RuntimeActivityEvent) => void
   ): Promise<StuckQuestion> {
     const sessionId = input.sessionId ?? randomUUID();
     if (this.sessions.has(sessionId) || this.pendingSessionIds.has(sessionId)) throw new Error("Duplicate Stuck session ID");
@@ -51,7 +52,7 @@ export class RuntimeStuckService {
         quote: input.quote.trim()
       };
       if (!difficulty) throw new Error("Difficulty is required");
-      if (!anchor.quote || !getDocumentText(document.content).includes(anchor.quote)) {
+      if (!anchor.quote || !normalizeText(getDocumentText(document.content)).includes(normalizeText(anchor.quote))) {
         throw new Error("Selection does not match the saved document");
       }
       const taskInput: StuckQuestionTaskInput = {
@@ -66,7 +67,7 @@ export class RuntimeStuckService {
         currentDocumentRevision: document.revision
       });
       this.active.set(sessionId, handle);
-      const outcome = await waitFor(handle, signal);
+      const outcome = await waitFor(handle, signal, onActivity);
       const currentDocument = this.store.getDocument(document.id);
       if (!currentDocument || currentDocument.revision !== anchor.revision) {
         throw new Error("Document changed while Stuck? was open");
@@ -92,7 +93,7 @@ export class RuntimeStuckService {
     }
   }
 
-  async reply(sessionId: string, answer: string, signal?: AbortSignal): Promise<StuckDraft> {
+  async reply(sessionId: string, answer: string, signal?: AbortSignal, onActivity?: (event: RuntimeActivityEvent) => void): Promise<StuckDraft> {
     const session = this.getSession(sessionId);
     if (session.state !== "question-ready") {
       throw new Error(session.state === "replying" ? "A Stuck reply is already being processed" : "Stuck session already has a draft");
@@ -104,7 +105,7 @@ export class RuntimeStuckService {
     if (!authorAnswer) throw new Error("Author answer is required");
     session.state = "replying";
     try {
-      const taskInput: StuckIntentTaskInput = {
+      const taskInput: StuckNoteTaskInput = {
         difficulty: session.difficulty,
         selectedText: session.anchor.quote,
         nearbyText: "",
@@ -113,13 +114,13 @@ export class RuntimeStuckService {
         authorAnswer,
         anchor: session.anchor
       };
-      const handle = this.runtime.start(stuckIntentTask, taskInput, {
+      const handle = this.runtime.start(stuckNoteTask, taskInput, {
         projectId: session.projectId,
         currentDocumentId: document.id,
         currentDocumentRevision: document.revision
       });
       this.active.set(sessionId, handle);
-      const outcome = await waitFor(handle, signal);
+      const outcome = await waitFor(handle, signal, onActivity);
       if (this.sessions.get(sessionId) !== session || session.state !== "replying") {
         throw new Error("Stuck session was closed");
       }
@@ -129,7 +130,7 @@ export class RuntimeStuckService {
         throw new Error("Document changed while Stuck? was open");
       }
       const draftId = randomUUID();
-      const draft: IntentDraft = { text: outcome.value.intent, anchor: session.anchor };
+      const draft: TagDraft = { text: outcome.value.note, anchor: session.anchor };
       session.draft = { id: draftId, value: draft };
       session.state = "draft-ready";
       return {
@@ -138,7 +139,7 @@ export class RuntimeStuckService {
         recognition: session.recognition,
         draft,
         memoryCandidate: null,
-        ...trace(outcome, stuckIntentTask.version, stuckIntentTask.primaryTerminal.input.version, document.revision)
+        ...trace(outcome, stuckNoteTask.version, stuckNoteTask.primaryTerminal.input.version, document.revision)
       };
     } catch (cause) {
       if (this.sessions.get(sessionId) === session && session.state === "replying") session.state = "question-ready";
@@ -150,14 +151,14 @@ export class RuntimeStuckService {
 
   save(sessionId: string, draftId: string): StuckSaveResult {
     const session = this.getSession(sessionId);
-    if (session.state !== "draft-ready" || !session.draft) throw new Error("No intent draft to save");
-    if (session.draft.id !== draftId) throw new Error("Intent draft does not match the displayed draft");
+    if (session.state !== "draft-ready" || !session.draft) throw new Error("No marginal note draft to save");
+    if (session.draft.id !== draftId) throw new Error("Marginal note draft does not match the displayed draft");
     const document = this.store.getDocument(session.anchor.documentId);
     if (!document || document.revision !== session.anchor.revision) throw new Error("Document changed while Stuck? was open");
-    const intent = this.store.saveIntent(session.projectId, session.draft.value);
+    const annotation = this.store.saveTag(session.projectId, session.draft.value);
     const memory = this.store.getProjectMemory(session.projectId);
     this.sessions.delete(sessionId);
-    return { intent, memory };
+    return { annotation, memory };
   }
 
   discard(sessionId: string): void {
@@ -181,13 +182,19 @@ export class RuntimeStuckService {
   }
 }
 
-async function waitFor<Result>(handle: RuntimeHandle<Result>, signal?: AbortSignal): Promise<RuntimeOutcome<Result>> {
+function normalizeText(value: string): string {
+  return value.trim().replace(/\s+/g, " ");
+}
+
+async function waitFor<Result>(handle: RuntimeHandle<Result>, signal?: AbortSignal, onActivity?: (event: RuntimeActivityEvent) => void): Promise<RuntimeOutcome<Result>> {
   const cancel = (): void => handle.cancel(signal?.reason instanceof Error ? signal.reason.message : "Invocation cancelled");
+  const unsubscribe = onActivity ? handle.subscribe(onActivity) : () => undefined;
   if (signal?.aborted) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
   try {
     return await handle.result;
   } finally {
+    unsubscribe();
     signal?.removeEventListener("abort", cancel);
   }
 }

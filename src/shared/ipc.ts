@@ -3,7 +3,7 @@ import type { AuthorTag } from "../domain/annotation";
 import type { ProjectMemorySnapshot } from "../domain/memory";
 import type { Document, DocumentContent } from "../domain/document";
 import type { ProjectData } from "../domain/project";
-import type { StuckDraft, StuckQuestion, StuckSaveResult } from "./stuck";
+import type { StuckActivityMessage, StuckDraft, StuckQuestion, StuckSaveResult } from "./stuck";
 import type { JsonValue } from "./json";
 export { channels } from "./channels";
 
@@ -60,6 +60,21 @@ export const cancelStuckSchema = z.object({
   requestId: z.string().min(1)
 });
 
+export const stuckActivitySchema = z.object({
+  phase: z.enum(["question", "note"]),
+  status: z.enum([
+    "preparing", "reading-selection", "reading-chapter", "reading-manuscript",
+    "searching-manuscript", "reading-annotations", "reading-memory",
+    "organizing-context", "thinking", "preparing-result", "still-working"
+  ]),
+  label: z.string().min(1).max(80)
+}).strict();
+
+export const stuckActivityMessageSchema = z.object({
+  requestId: z.string().min(1),
+  activity: stuckActivitySchema.nullable()
+}).strict();
+
 export const sessionSchema = z.object({
   sessionId: z.string().min(1)
 });
@@ -102,6 +117,7 @@ export interface HobbesApi {
   cancelStuck(input: z.input<typeof cancelStuckSchema>): Promise<void>;
   saveStuck(input: z.input<typeof saveStuckSchema>): Promise<StuckSaveResult>;
   discardStuck(input: z.input<typeof sessionSchema>): Promise<void>;
+  onStuckActivity(callback: (message: StuckActivityMessage) => void): () => void;
   correctMemory(input: z.input<typeof correctMemorySchema>): Promise<ProjectMemorySnapshot>;
   forgetMemory(input: z.input<typeof forgetMemorySchema>): Promise<ProjectMemorySnapshot>;
   clearMemory(input: z.input<typeof clearMemorySchema>): Promise<ProjectMemorySnapshot>;

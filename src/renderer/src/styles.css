@@ -79,9 +79,10 @@ button:disabled { cursor: default; opacity: 0.45; }
 .memory-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .memory-actions button, .clear-memory { padding: 5px 8px; border: 1px solid #9d9385; border-radius: 5px; background: transparent; color: #625b51; font-size: 12px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.intent-draft { padding: 12px 14px; border-left: 3px solid #a49368; background: #fffaf0; line-height: 1.6; }
+.note-draft { padding: 12px 14px; border-left: 3px solid #a49368; background: #fffaf0; line-height: 1.6; }
 .trace { margin-top: 22px; color: #91897d; font-size: 11px; line-height: 1.5; }
 .error { color: #a33b32; font-size: 13px; }
+.activity { margin: 10px 0 0; color: #81796d; font-size: 12px; line-height: 1.5; }
 .tag-list { position: relative; flex: 1; }
 .tag-card { position: absolute; left: 10px; right: 10px; padding: 11px 34px 11px 12px; border: 1px solid #ddd4c7; border-radius: 8px; background: #fffaf0; }
 .tag-card p { margin: 0; line-height: 1.55; }

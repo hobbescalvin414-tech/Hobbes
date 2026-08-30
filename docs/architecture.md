@@ -53,7 +53,7 @@ SQLite is the canonical source; Markdown, HTML, DOCX, project bundles, backups, 
 
 One Agent invocation may contain several provider calls and read-only tool calls. It maintains full model/tool message history inside the invocation, propagates cancellation and deadlines, validates the final result, and returns normalized usage and provenance. Read tools declare bounded call counts and disappear after successful use, preventing a model from spending the whole budget rereading identical context. Exploration and completion repair have separate budgets: after bounded exploration, only the completion tool remains available. A task finishes only through its completion tool; plain assistant text is not accepted as a structured result.
 
-The Core does not schedule background work, own UI session state, confirm author decisions, or write manuscript/author data. `StuckService` owns the two visible turns, revision checks, intent draft, and explicit save. Tools receive only scoped context and cannot mutate manuscript text.
+The Runtime does not own UI session state, confirm author decisions, or write manuscript/author data. `RuntimeStuckService` owns the two visible turns, revision checks, marginal-note draft, and explicit save. Tools receive only scoped context and cannot mutate manuscript text.
 
 The OpenAI-compatible gateway appends `/chat/completions`, supplies strict function schemas, requires a tool call, retries only bounded retryable provider failures, and aggregates usage. DeepSeek is the V0 default, but provider SDK types do not escape the gateway.
 
@@ -64,13 +64,13 @@ selection + author's difficulty
   -> flush current manuscript save
   -> Agent invocation: recognition + focused question
   -> author's answer
-  -> Agent invocation: intent draft + optional memory candidate
+  -> Runtime invocation: marginal-note draft
   -> application validation
   -> explicit Save
-  -> author-intent annotation and eligible memory update in one transaction
+  -> anchored author-note; manuscript and project memory remain unchanged
 ```
 
-The first and second turns use different completion tools and schemas: `present_stuck_question` accepts only recognition plus one question, while `propose_author_intent` accepts only an intent plus an optional memory candidate. Both invocations bind to the document revision. The memory candidate also binds to the memory generation. A changed input makes the result stale and prevents commit.
+The first and second turns use different terminal tools and schemas: `present_stuck_question` accepts only recognition plus one question, while `propose_marginal_note` accepts only one note. Both invocations bind to the document revision, and a changed manuscript prevents commit. The first task can use selected project reads but does not receive `search_manuscript`; its prompt requires it to stop after at most one complete manuscript read and one relevant annotation read. The second task receives explicit application-owned session state and has no read tools.
 
 ## Project memory
 

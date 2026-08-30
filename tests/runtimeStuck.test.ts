@@ -33,8 +33,8 @@ describe("RuntimeStuckService", () => {
         recognition: "这段把停顿落在人物不愿离开的动作上。",
         question: "这个停顿要保护的是离开的困难，还是留下的代价？"
       }),
-      toolCallEvents("intent-terminal", "propose_author_intent", {
-        intent: "让人物先通过行动显出不愿离开，再进入下一个场景。"
+      toolCallEvents("note-terminal", "propose_marginal_note", {
+        note: "人物先通过行动显出不愿离开，再进入下一个场景。"
       })
     ]);
     const document = store.openProject().documents[0];
@@ -64,14 +64,14 @@ describe("RuntimeStuckService", () => {
     expect(draft.memoryCandidate).toBeNull();
   });
 
-  it("persists only an author intent after explicit save and never changes manuscript text", async () => {
+  it("persists only an author note after explicit save and never changes manuscript text", async () => {
     const { store, service } = setup([
       toolCallEvents("question-terminal", "present_stuck_question", {
         recognition: "场景已经建立了停顿。",
         question: "接下来最需要确认的变化是什么？"
       }),
-      toolCallEvents("intent-terminal", "propose_author_intent", {
-        intent: "保留停顿，让动作承担转场。"
+      toolCallEvents("note-terminal", "propose_marginal_note", {
+        note: "这个停顿可以保留，让动作承担转场。"
       })
     ]);
     const document = store.openProject().documents[0];
@@ -89,7 +89,8 @@ describe("RuntimeStuckService", () => {
     expect(store.listAnnotations(document.id)).toEqual([]);
     const saved = service.save(question.sessionId, draft.draftId);
 
-    expect(saved.intent.kind).toBe("author-intent");
+    expect(saved.annotation.kind).toBe("author-note");
+    expect(saved.annotation.text).toBe("这个停顿可以保留，让动作承担转场。");
     expect(saved.memory).toEqual(originalMemory);
     expect(saved.memoryUpdate).toBeUndefined();
     expect(store.getDocument(document.id)?.content).toEqual(original);
@@ -101,8 +102,8 @@ describe("RuntimeStuckService", () => {
         recognition: "这里的停顿已经可见。",
         question: "你想让读者先感到什么？"
       }),
-      toolCallEvents("intent-terminal", "propose_author_intent", {
-        intent: "先让读者感到迟疑。"
+      toolCallEvents("note-terminal", "propose_marginal_note", {
+        note: "这里先让读者感到迟疑。"
       }),
       toolCallEvents("question-terminal-2", "present_stuck_question", {
         recognition: "动作形成了一个清楚的间隙。",
@@ -194,8 +195,8 @@ describe("RuntimeStuckService", () => {
         recognition: "停顿来自人物还没有作出选择。",
         question: "这个选择首先要改变什么？"
       }),
-      toolCallEvents("intent-terminal", "propose_author_intent", {
-        intent: "先明确选择带来的关系变化。"
+      toolCallEvents("note-terminal", "propose_marginal_note", {
+        note: "这里可以先明确选择带来的关系变化。"
       })
     ]);
     const document = store.openProject().documents[0];
@@ -231,5 +232,33 @@ describe("RuntimeStuckService", () => {
       difficulty: "   "
     })).rejects.toThrow("Difficulty is required");
     expect(provider.requests).toHaveLength(0);
+  });
+
+  it("accepts a selection spanning paragraph boundaries", async () => {
+    const { store, service } = setup([
+      toolCallEvents("question-terminal", "present_stuck_question", {
+        recognition: "两段之间已经形成了推进。",
+        question: "你希望下一段补充哪一个具体变化？"
+      })
+    ]);
+    const original = store.openProject().documents[0];
+    const document = store.saveDocument(original.id, {
+      schemaVersion: 1,
+      value: {
+        type: "doc",
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "第一段" }] },
+          { type: "paragraph", content: [{ type: "text", text: "第二段" }] }
+        ]
+      }
+    }, original.revision);
+
+    await expect(service.start({
+      documentId: document.id,
+      from: 1,
+      to: 8,
+      quote: "第一段 第二段",
+      difficulty: "两段衔接太单薄"
+    })).resolves.toMatchObject({ question: "你希望下一段补充哪一个具体变化？" });
   });
 });

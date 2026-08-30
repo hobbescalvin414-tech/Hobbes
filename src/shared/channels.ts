@@ -10,6 +10,7 @@ export const channels = {
   cancelStuck: "stuck:cancel",
   saveStuck: "stuck:save",
   discardStuck: "stuck:discard",
+  stuckActivity: "stuck:activity",
   correctMemory: "memory:correct",
   forgetMemory: "memory:forget",
   clearMemory: "memory:clear",

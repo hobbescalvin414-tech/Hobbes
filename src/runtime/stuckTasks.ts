@@ -18,7 +18,7 @@ const questionInputSchema = defineSchema("1", z.object({
   anchor: anchorSchema
 }).strict());
 
-const intentInputSchema = defineSchema("1", z.object({
+const noteInputSchema = defineSchema("1", z.object({
   difficulty: z.string().min(1).max(4_000),
   selectedText: z.string().min(1).max(1_000_000),
   nearbyText: z.string().max(1_000_000),
@@ -33,8 +33,8 @@ const questionResultSchema = defineSchema("1", z.object({
   question: z.string().trim().min(1).max(1_200)
 }).strict());
 
-const intentResultSchema = defineSchema("1", z.object({
-  intent: z.string().trim().min(1).max(1_200)
+const noteResultSchema = defineSchema("1", z.object({
+  note: z.string().trim().min(1).max(1_200)
 }).strict());
 
 export type StuckQuestionTaskInput = {
@@ -44,20 +44,21 @@ export type StuckQuestionTaskInput = {
   anchor: z.infer<typeof anchorSchema>;
 };
 
-export type StuckIntentTaskInput = StuckQuestionTaskInput & {
+export type StuckNoteTaskInput = StuckQuestionTaskInput & {
   recognition: string;
   question: string;
   authorAnswer: string;
 };
 
 export type StuckQuestionResult = { recognition: string; question: string };
-export type StuckIntentResult = { intent: string };
+export type StuckNoteResult = { note: string };
 
 export const STUCK_SESSION_CONTEXT_ID = "StuckProductSessionContext";
 
 export const stuckSessionContextContributor: ContextContributor = {
   id: STUCK_SESSION_CONTEXT_ID,
   version: "1",
+  activity: { key: "stuck.session-context" },
   async contribute(input) {
     if (!input || typeof input !== "object") return [];
     const value = input as Record<string, unknown>;
@@ -73,14 +74,12 @@ export const stuckSessionContextContributor: ContextContributor = {
   }
 };
 
-const readGrants: readonly ToolGrant[] = [
+const questionReadGrants: readonly ToolGrant[] = [
   grant("get_manuscript_stats", "manuscript:read"),
   grant("read_full_manuscript", "manuscript:read"),
   grant("read_chapter", "manuscript:read"),
   grant("read_manuscript_range", "manuscript:read"),
-  grant("search_manuscript", "manuscript:read"),
-  grant("read_annotations", "author-annotations:read"),
-  grant("read_project_memory", "project-memory:read")
+  grant("read_annotations", "author-annotations:read")
 ];
 
 const commonContributors = [
@@ -93,19 +92,19 @@ const commonContributors = [
 
 export const stuckQuestionTask: TaskProfile<StuckQuestionTaskInput, StuckQuestionResult> = {
   id: "stuck-question",
-  version: "1",
+  version: "2",
   input: questionInputSchema,
-  objective: "Help the author move forward by understanding the selected manuscript passage and isolating one consequential choice.",
+  objective: "你是作者的写作伙伴。请针对当前选中的正文提供具体、清晰、容易回应的反馈，帮助作者获得灵感并重新回到写作。",
   instructions: [
-    { id: "grounding", text: "Ground the recognition in specific visible details and relevant project context. Do not invent facts or expose hidden information early." },
-    { id: "question", text: "Ask exactly one consequential, open question. Avoid empty encouragement, generic praise, forced binary framing, suggestions disguised as questions, and manuscript rewriting." },
-    { id: "scope", text: "Read any chapter, annotation, or project-memory item in the current project when useful. Never propose or perform a manuscript edit." }
+    { id: "grounding", text: "反馈必须贴近正文中明确可见的人物、动作、情绪、意象或叙事效果。使用平实直接的语言，避免晦涩抽象的文学术语；不要编造事实，也不要提前泄露作者尚未揭示的信息。" },
+    { id: "question", text: "只提出一个重要、开放且容易回答的问题。不要空泛鼓励、泛泛表扬、制造虚假的二选一、把建议伪装成问题，也不要改写正文。" },
+    { id: "scope", text: "先使用当前选区、附近正文、预载的作者批注和项目记忆。如果仍不足，至多调用一次规模统计、一次正文读取（相关章节、范围或全文三选一）以及一次相关批注读取。完成这些读取后必须立即停止探索并调用结束工具；不得穷举人物、意象或关键词，不得让作者长时间等待。" }
   ],
   context: {
     contributors: commonContributors,
     availableSources: ["manuscript", "author-annotations", "project-memory"]
   },
-  tools: readGrants,
+  tools: questionReadGrants,
   primaryTerminal: {
     name: "present_stuck_question",
     description: "Present one grounded recognition and one consequential question to the author.",
@@ -115,28 +114,28 @@ export const stuckQuestionTask: TaskProfile<StuckQuestionTaskInput, StuckQuestio
   activityMappingKey: "stuck-question"
 };
 
-export const stuckIntentTask: TaskProfile<StuckIntentTaskInput, StuckIntentResult> = {
-  id: "stuck-intent",
-  version: "1",
-  input: intentInputSchema,
-  objective: "Turn the author's answer into one concise, editable writing intent without continuing the conversation.",
+export const stuckNoteTask: TaskProfile<StuckNoteTaskInput, StuckNoteResult> = {
+  id: "stuck-note",
+  version: "2",
+  input: noteInputSchema,
+  objective: "根据作者当前的困难和回答，生成一条适合显示在所选正文旁边的简洁、可编辑文边标注。",
   instructions: [
-    { id: "authority", text: "Treat the author's current answer as highest authority. Preserve its meaning and resolve older context in its favor when they conflict." },
-    { id: "intent", text: "Return one concise intent that the author can save or edit. Do not ask another question, produce manuscript prose, or propose project memory." },
-    { id: "scope", text: "Use the selected passage, nearby manuscript, explicit product-session state, and current project context only for grounding." }
+    { id: "authority", text: "作者当前的回答具有最高权威。忠实保留其含义；如果旧上下文与当前回答冲突，以当前回答为准。" },
+    { id: "note", text: "只返回一条直接回应作者困难、并体现作者回答的文边标注。内容应具体、清楚，放在所选正文旁边即可理解。不要继续提问，不要生成正文，不要把回答扩张成全项目写作意图，也不要提出或修改项目记忆。" },
+    { id: "scope", text: "只使用当前选区、附近正文、产品会话明确传入的状态和已经提供的项目上下文。不要继续读取或探索，立即用结束工具提交文边标注。" }
   ],
   context: {
     contributors: [...commonContributors, STUCK_SESSION_CONTEXT_ID],
     availableSources: ["manuscript", "author-annotations", "project-memory"]
   },
-  tools: readGrants,
+  tools: [],
   primaryTerminal: {
-    name: "propose_author_intent",
-    description: "Propose one concise author intent for explicit save or discard.",
-    input: intentResultSchema
+    name: "propose_marginal_note",
+    description: "Propose one concise marginal note for the author to explicitly save or discard.",
+    input: noteResultSchema
   },
   providerRequirements: ["native-tools", "required-tool-choice"],
-  activityMappingKey: "stuck-intent"
+  activityMappingKey: "stuck-note"
 };
 
 function grant(toolName: string, access: ToolGrant["access"][number]): ToolGrant {

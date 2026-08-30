@@ -1,6 +1,6 @@
-import type { IntentDraft } from "../domain/annotation";
+import type { TagDraft } from "../domain/annotation";
 import type { ProjectMemoryCandidate, ProjectMemorySnapshot, ProjectMemoryUpdate } from "../domain/memory";
-import type { AuthorIntent } from "../domain/annotation";
+import type { Annotation } from "../domain/annotation";
 
 export type StuckTrace = {
   steps: number;
@@ -34,12 +34,34 @@ export type StuckDraft = StuckTrace & {
   sessionId: string;
   draftId: string;
   recognition: string;
-  draft: IntentDraft;
+  draft: TagDraft;
   memoryCandidate: ProjectMemoryCandidate | null;
 };
 
 export type StuckSaveResult = {
-  intent: AuthorIntent;
+  annotation: Annotation;
   memoryUpdate?: ProjectMemoryUpdate;
   memory: ProjectMemorySnapshot;
+};
+
+export type StuckActivity = {
+  phase: "question" | "note";
+  status:
+    | "preparing"
+    | "reading-selection"
+    | "reading-chapter"
+    | "reading-manuscript"
+    | "searching-manuscript"
+    | "reading-annotations"
+    | "reading-memory"
+    | "organizing-context"
+    | "thinking"
+    | "preparing-result"
+    | "still-working";
+  label: string;
+};
+
+export type StuckActivityMessage = {
+  requestId: string;
+  activity: StuckActivity | null;
 };

@@ -183,6 +183,7 @@ export type ContextAssemblyContext = {
 export interface ContextContributor {
   readonly id: string;
   readonly version: string;
+  readonly activity?: { key: string; resourceType?: string };
   contribute(input: unknown, project: ProjectContext, context?: ContextAssemblyContext): Promise<readonly ContextContribution[]>;
 }
 
@@ -223,6 +224,7 @@ export interface ToolDefinition<Input, Output> {
   readonly parallelSafety: "parallel-safe" | "sequential";
   readonly idempotency: "idempotent" | "idempotent-with-key" | "non-idempotent";
   readonly repeatability: "repeatable" | "cursor-repeatable" | "single-use-by-domain";
+  readonly activity?: { key: string; resourceType?: string };
   validate?(input: Input, context: ToolContext): Promise<{ ok: true } | { ok: false; code: string; message: string; retryableByModel: boolean }>;
   run(input: Input, context: ToolContext): Promise<Output>;
 }
@@ -265,11 +267,11 @@ export interface ExecutionJournal {
 
 export type RuntimeActivityEvent =
   | { type: "invocation/started"; invocationId: string }
-  | { type: "context/preparing"; invocationId: string; contributorId?: string }
+  | { type: "context/preparing"; invocationId: string; activityKey?: string }
   | { type: "context/reducing"; invocationId: string }
   | { type: "context/compacting"; invocationId: string }
   | { type: "provider/requested"; invocationId: string; requestId: string }
-  | { type: "tool/requested"; invocationId: string; callId: string; toolName: string }
+  | { type: "tool/requested"; invocationId: string; callId: string; toolName: string; activityKey?: string; resourceScope?: string }
   | { type: "tool/completed"; invocationId: string; callId: string; toolName: string; outcome: ToolResultMessage["status"] }
   | { type: "protocol/repairing"; invocationId: string; category: string }
   | { type: "terminal/preparing"; invocationId: string; terminalName: string }

@@ -535,6 +535,24 @@ describe("AgentRuntime", () => {
     expect(provider.requests).toHaveLength(2);
   });
 
+  it("switches the next turn to the primary terminal after the Runtime exploration threshold", async () => {
+    const responses = [
+      ...Array.from({ length: 8 }, (_, index) => toolCallEvents(`read-${index}`, "read_context", { query: `q-${index}` })),
+      toolCallEvents("finish", "finish_test", { answer: "bounded result" })
+    ];
+    const provider = new FakeProvider(responses);
+    const { runtime: agent } = runtime(provider);
+
+    await expect(agent.start(task(), { topic: "x" }, project).result).resolves.toMatchObject({
+      value: { answer: "bounded result" }
+    });
+
+    expect(provider.requests).toHaveLength(9);
+    expect(provider.requests[8].tools).toEqual([]);
+    expect(provider.requests[8].toolChoice).toEqual({ specific: "finish_test" });
+    expect(JSON.stringify(provider.requests[8].messages)).toContain("exploration threshold has been reached");
+  });
+
   it("aggregates usage across every Provider request", async () => {
     const provider = new FakeProvider([
       toolCallEvents("read", "read_context", { query: "x" }),

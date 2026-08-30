@@ -282,7 +282,7 @@ Runtime Invocation A
   -> present_stuck_question
 author answers in the application
 Runtime Invocation B
-  -> propose_author_intent
+  -> propose_marginal_note
 author saves or discards
 Product Session closes
 ```
@@ -533,7 +533,7 @@ For Stuck?, these are exactly:
 
 ```text
 present_stuck_question({ recognition, question })
-propose_author_intent({ intent })
+propose_marginal_note({ note })
 ```
 
 These terminal actions remain extremely narrow because the product results themselves are small. They do not establish a rule that every future Task must return only one or two strings.
@@ -695,7 +695,7 @@ interface TaskProfile<Input, Result> {
 }
 ```
 
-The Runtime understands only that the invoked Task Profile has one declared primary terminal action. It does not impose a global `complete`, `final`, or other business payload. A multi-phase product interaction uses a separate declarative Task Profile for each independently invoked phase. Stuck? therefore uses `stuckQuestionTask` and `stuckIntentTask`, with different terminal schemas.
+The Runtime understands only that the invoked Task Profile has one declared primary terminal action. It does not impose a global `complete`, `final`, or other business payload. A multi-phase product interaction uses a separate declarative Task Profile for each independently invoked phase. Stuck? therefore uses `stuckQuestionTask` and `stuckNoteTask`, with different terminal schemas.
 
 A Task Profile contains declarations only. It selects context contributors/sources, tool grants, one terminal schema, Provider capability requirements, and an activity mapping key. It cannot provide a custom loop, recursively invoke itself, or bypass canonical protocol and Runtime guardrails.
 
@@ -790,8 +790,8 @@ type StuckQuestionResult = {
   question: string;
 };
 
-type StuckIntentResult = {
-  intent: string;
+type StuckNoteResult = {
+  note: string;
 };
 ```
 
@@ -799,12 +799,12 @@ The terminal tool names are declared separately by the Task Profiles:
 
 ```text
 present_stuck_question({ recognition, question })
-propose_author_intent({ intent })
+propose_marginal_note({ note })
 ```
 
 They contain no usage, trace, evidence, memory candidate, Provider data, or Runtime fields. Runtime metadata is returned through `RuntimeOutcome.diagnostics`.
 
-Automatic project-memory extraction is not part of the Stuck? critical path in V1. The application may later derive memory deterministically from explicit author text, or a separate Task may propose memory. Failure of that work cannot invalidate or delay a valid intent result. Project memory remains available as a read-only Context Source.
+Automatic project-memory extraction is not part of the Stuck? critical path in V1. A separate future Task may propose memory under explicit author control. Project memory remains available as a read-only Context Source.
 
 ## 10. Runtime-issued evidence
 
@@ -917,6 +917,8 @@ read_project_memory({ query?, kinds?, cursor?, limit? })
 
 `get_manuscript_stats` returns project/chapter word counts, character counts, chapter order, and approximate sizes so the Agent can choose a reading strategy.
 
+It also returns project-level and per-chapter Author Annotation counts, split between `author-note` and `author-intent`.
+
 `read_full_manuscript` requests the whole current project. If it fits the available context allocation, it returns the complete manuscript. If it does not fit, it explicitly returns ContentRefs and/or segmented continuation results with source revisions; it never silently truncates and claims completeness.
 
 `read_chapter` may return an entire chapter or a large requested portion. `read_manuscript_range` and `search_manuscript` support targeted follow-up. Pagination and cursors exist for correctness when material is too large, not to force small reads.
@@ -926,6 +928,8 @@ The same tool may be called repeatedly with the same or different arguments. It 
 There is no universal page or small-character limit. Defaults are tuning values, not protocol invariants.
 
 Future relationship, clue, reader-understanding, timeline, and world-state tools register through the same ToolDefinition/implementation/grant path without changing the Loop.
+
+The generic Runtime still provides `search_manuscript`, but Stuck? does not receive a grant for it. Its first turn starts with preloaded focus context, annotations, and project memory and, only if necessary, may make at most one size check, one additional manuscript-content read, and one relevant-annotation read before it must respond. Its second turn has no read-tool grants.
 
 ### 12.4 Result envelope
 
@@ -1248,7 +1252,7 @@ An application-layer Activity Projector maps Runtime facts using the active Task
 - 正在回顾项目理解……
 - 正在梳理你的问题……
 - 正在组织一个关键问题……
-- 正在整理作者意图……
+- 正在整理文边标注……
 
 The Activity Projector belongs to the application/presentation layer. The generic Runtime knows activity keys and factual state transitions, but it does not know Stuck? wording, Chinese copy, animation, layout, or whether a particular state should be shown.
 
@@ -1425,13 +1429,13 @@ It must contain one grounded recognition and one consequential question, without
 
 The application stores the validated question candidate and displays it. The author answer closes Invocation A's product step and becomes input to a new Invocation B. It does not resume Invocation A.
 
-### 18.3 Invocation B: intent
+### 18.3 Invocation B: marginal note
 
 The application starts a new invocation with the Product Session's explicit shared state:
 
 ```ts
 const handle = runtime.start(
-  stuckIntentTask,
+  stuckNoteTask,
   {
     difficulty,
     selectedText,
@@ -1447,7 +1451,7 @@ const handle = runtime.start(
 The terminal tool is exactly:
 
 ```text
-propose_author_intent({ intent })
+propose_marginal_note({ note })
 ```
 
 The application:
@@ -1455,7 +1459,7 @@ The application:
 - checks the current document revision and any source revisions/generations required by the result;
 - unwraps `RuntimeOutcome.value` as the product result;
 - uses diagnostics only for internal trace, usage/activity projection, and debugging;
-- displays a short editable intent candidate;
+- displays a short editable marginal-note candidate;
 - saves only after author confirmation;
 - returns focus to the manuscript and closes the Product Session.
 
@@ -1506,7 +1510,7 @@ Deliver:
 - Stuck?-specific Activity Projector and typed Electron IPC delivery with delay, debounce, minimum display time, and cancellation;
 - Stuck? Invocation A and B;
 - `present_stuck_question({ recognition, question })`;
-- `propose_author_intent({ intent })`;
+- `propose_marginal_note({ note })`;
 - stable application port implemented only by the new Runtime at cutover;
 - minimal Execution Journal, RuntimeOutcome diagnostics, and content references required by V1;
 - content-free Audit Log.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProjectMemorySnapshot, ProjectMemoryUpdate } from "../../../domain/memory";
-import type { StuckDraft, StuckQuestion } from "../../../shared/stuck";
+import type { StuckActivity, StuckDraft, StuckQuestion } from "../../../shared/stuck";
 import type { StuckSaveResult } from "../../../shared/stuck";
 import type { Selection } from "../editor/Editor";
 
@@ -45,8 +45,10 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [memoryUpdate, setMemoryUpdate] = useState<ProjectMemoryUpdate | null>(null);
+  const [activity, setActivity] = useState<StuckActivity | null>(null);
   const session = useRef<string | null>(null);
   const activeRequest = useRef<string | null>(null);
+  const activityRequest = useRef<string | null>(null);
 
   useEffect(() => {
     setQuestion(null);
@@ -54,6 +56,8 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
     setDifficulty("");
     setAnswer("");
     setError(null);
+    setActivity(null);
+    activityRequest.current = null;
     return () => {
       if (activeRequest.current) {
         void window.hobbes.cancelStuck({ requestId: activeRequest.current });
@@ -66,13 +70,21 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
     };
   }, [documentId]);
 
+  useEffect(() => window.hobbes.onStuckActivity((message) => {
+    if (message.requestId !== activityRequest.current) return;
+    setActivity(message.activity);
+    if (!message.activity) activityRequest.current = null;
+  }), []);
+
   const start = async (): Promise<void> => {
     if (!selection || !difficulty.trim()) return;
     setBusy(true);
+    setActivity(null);
     setError(null);
     const requestId = crypto.randomUUID();
     const sessionId = crypto.randomUUID();
     activeRequest.current = requestId;
+    activityRequest.current = requestId;
     session.current = sessionId;
     try {
       const started = await onStart(selection, difficulty.trim(), requestId, sessionId);
@@ -95,15 +107,17 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
   const reply = async (): Promise<void> => {
     if (!question || !answer.trim()) return;
     setBusy(true);
+    setActivity(null);
     setError(null);
     const requestId = crypto.randomUUID();
     activeRequest.current = requestId;
+    activityRequest.current = requestId;
     try {
       const nextDraft = await window.hobbes.replyStuck({ sessionId: question.sessionId, requestId, text: answer });
       if (activeRequest.current === requestId) setDraft(nextDraft);
     } catch (cause) {
       if (activeRequest.current === requestId) {
-        setError(presentStuckError(cause, "无法生成意图草稿，请重试。"));
+        setError(presentStuckError(cause, "无法生成文边标注，请重试。"));
       }
     } finally {
       if (activeRequest.current === requestId) {
@@ -122,7 +136,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
       setMemoryUpdate(result.memoryUpdate ?? null);
       close();
     } catch (cause) {
-      setError(presentStuckError(cause, "无法保存作者意图，请重试。"));
+      setError(presentStuckError(cause, "无法保存文边标注，请重试。"));
     } finally {
       setBusy(false);
     }
@@ -143,6 +157,8 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
     setDifficulty("");
     setAnswer("");
     setBusy(false);
+    setActivity(null);
+    activityRequest.current = null;
     setError(null);
   };
 
@@ -178,6 +194,7 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
             {busy ? "正在阅读…" : "Stuck?"}
           </button>
         </div>
+        {activity && <p className="activity" role="status">{activity.label}</p>}
         {error && <p className="error">{error}</p>}
       </section>
     );
@@ -202,14 +219,15 @@ export function StuckPanel({ documentId, selection, onStart, onSaved, onMemoryCh
               {busy ? "整理中…" : "继续"}
             </button>
           </div>
+          {activity && <p className="activity" role="status">{activity.label}</p>}
         </>
       ) : (
         <>
-          <p className="label">候选作者意图</p>
-          <p className="intent-draft">{draft.draft.text}</p>
+          <p className="label">候选文边标注</p>
+          <p className="note-draft">{draft.draft.text}</p>
           <div className="actions">
             <button className="secondary" onClick={close}>放弃</button>
-            <button disabled={busy} onClick={() => void save()}>{busy ? "保存中…" : "保存意图"}</button>
+            <button disabled={busy} onClick={() => void save()}>{busy ? "保存中…" : "保存标注"}</button>
           </div>
         </>
       )}

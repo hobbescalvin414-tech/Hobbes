@@ -179,7 +179,7 @@ Move the complete Stuck? interaction to Runtime V1 and switch the production com
 
 **Main modules**
 
-- `stuckQuestionTask` and `stuckIntentTask`.
+- `stuckQuestionTask` and `stuckNoteTask`.
 - Stable application-facing Runtime port.
 - Stuck Product Session state.
 - Runtime activity events and Stuck?-specific Activity Projector.
@@ -189,11 +189,11 @@ Move the complete Stuck? interaction to Runtime V1 and switch the production com
 **Key behavior**
 
 - Invocation A terminates through `present_stuck_question({ recognition, question })`.
-- Invocation B terminates through `propose_author_intent({ intent })`.
+- Invocation B terminates through `propose_marginal_note({ note })`.
 - Invocation B receives only application-owned shared state: difficulty, selected and nearby text, recognition, question, author answer, identity, revision, and required generation facts.
 - Invocation B does not receive Invocation A's messages, tool results, hidden reasoning, or Provider-opaque continuation data.
 - Stuck? no longer produces a model-generated project-memory candidate. Existing project memory remains readable and independently editable.
-- Saving an intent still requires explicit author confirmation and a current document revision.
+- Saving the marginal note as an anchored `author-note` requires explicit author confirmation and a current document revision.
 - Activity IPC exposes only factual, narrow state. It does not expose reasoning, raw JSON arguments, Provider protocol details, or streamed model text.
 - Activity display includes a short delay, merging/debounce, minimum visible duration, a neutral quiet state, and cancellation.
 - The new Stuck implementation is first tested through the application port without production wiring. The following commit performs the only composition-root switch. No runtime feature flag or dual writes are introduced.
@@ -240,8 +240,8 @@ Prove the complete product path with real DeepSeek and real manuscript context, 
 - The response does not reveal Xuan's death early or contradict the delayed-disclosure decision.
 - It does not treat the water, bicycle-bell, time, muddy-water, or cleanliness motifs as isolated details.
 - The first phase returns one grounded recognition and one consequential question.
-- The second phase reflects the author's answer and returns one concise intent without opening another chat turn.
-- Saving creates an `author-intent` and does not alter manuscript content.
+- The second phase reflects the author's answer and returns one concise marginal note without opening another chat turn.
+- Saving creates an anchored `author-note` and does not alter manuscript content or project memory.
 - The actual first request includes the focus context without requiring a read tool.
 - The Agent can repeatedly read another project chapter.
 - The acceptance record contains results and conclusions only—not manuscript text, API keys, request bodies, Journal content, or Provider response bodies.
@@ -364,7 +364,7 @@ The initial plan was revised after parallel protocol, context/journal, Stuck/Ele
 - ContentRefs, tool-result reduction, compaction, continuation, and circuit breaking were grouped into one complete recovery capability rather than deferred as isolated patches.
 - Real DeepSeek validation was split into a synthetic SSE smoke test before cutover and complete manuscript acceptance after cutover.
 - SQLite verification now explicitly covers upgrades from historical versions 1 and 3 and the current version 5.
-- `propose_author_intent` is explicitly limited to `intent`; automatic Project Memory suggestion is removed from the Stuck? critical path.
+- `propose_marginal_note` is explicitly limited to `note`; automatic Project Memory suggestion is removed from the Stuck? critical path.
 - The implementation branch is based on `a2fdcbf` because the existing local `feat/agent-runtime-v1` branch predates the latest protocol fixes.
 - Commits 7–9 are treated as one ordered review chain: switch, accept, then delete.
 

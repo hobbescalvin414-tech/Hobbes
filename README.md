@@ -8,7 +8,7 @@ V0 code is complete. Real DeepSeek dogfooding is still pending; see [docs/v0.md]
 
 - Opens a local Electron project with a chapter editor built on React and Tiptap.
 - Saves manuscript content and author annotations to local SQLite storage.
-- Lets the author select text, describe why they are stuck, answer one focused question, and explicitly save an intent.
+- Lets the author select text, describe why they are stuck, answer one focused question, and explicitly save a marginal note beside the passage.
 - Keeps saved annotations beside the manuscript; AI never edits manuscript text directly.
 - Uses a bounded, provider-neutral Agent Core with structured output, tool allowlists, cancellation, deadlines, retries, usage, and provenance.
 - Uses DeepSeek's OpenAI-compatible API when a local model configuration is present.

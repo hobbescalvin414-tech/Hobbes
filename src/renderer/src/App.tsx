@@ -99,7 +99,7 @@ export function App(): React.JSX.Element {
   const applyStuckSave = (result: StuckSaveResult): void => {
     setData((current) => current ? {
       ...current,
-      annotations: [...current.annotations, result.intent],
+      annotations: [...current.annotations, result.annotation],
       memory: result.memory
     } : current);
   };

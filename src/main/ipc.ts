@@ -1,10 +1,12 @@
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import type { DocumentService } from "../app/documentService";
 import type { ProjectService } from "../app/projectService";
-import type { StuckService } from "../app/stuckService";
+import { StuckActivityProjector } from "../app/stuckActivity";
 import type { TagService } from "../app/tagService";
 import type { ProjectMemoryService } from "../app/projectMemory";
 import { channels } from "../shared/channels";
+import type { StuckDraft, StuckQuestion, StuckSaveResult } from "../shared/stuck";
+import type { RuntimeActivityEvent } from "../runtime/types";
 import {
   addTagSchema,
   cancelStuckSchema,
@@ -17,13 +19,20 @@ import {
   saveStuckSchema,
   sessionSchema,
   startStuckSchema,
+  stuckActivityMessageSchema,
   undoMemorySchema
 } from "../shared/ipc";
 
 type Services = {
   project: ProjectService;
   document: DocumentService;
-  stuck: StuckService;
+  stuck: {
+    start(input: { documentId: string; from: number; to: number; quote: string; difficulty: string; sessionId?: string }, signal?: AbortSignal, onActivity?: (event: RuntimeActivityEvent) => void): Promise<StuckQuestion>;
+    reply(sessionId: string, answer: string, signal?: AbortSignal, onActivity?: (event: RuntimeActivityEvent) => void): Promise<StuckDraft>;
+    save(sessionId: string, draftId: string): StuckSaveResult;
+    discard(sessionId: string): void;
+    discardAll(): void;
+  };
   tag: TagService;
   memory: ProjectMemoryService;
 };
@@ -70,12 +79,42 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.startStuck, async (event, value: unknown) => {
     assertSender(event, window);
     const input = startStuckSchema.parse(value);
-    return runStuck(input.requestId, input.sessionId, (signal) => services.stuck.start(input, signal));
+    const projector = new StuckActivityProjector("question", (activity) => {
+      if (!window.webContents.isDestroyed()) window.webContents.send(
+        channels.stuckActivity,
+        stuckActivityMessageSchema.parse({ requestId: input.requestId, activity })
+      );
+    });
+    return runStuck(input.requestId, input.sessionId, async (signal) => {
+      try {
+        const result = await services.stuck.start(input, signal, (event) => projector.accept(event));
+        projector.finish();
+        return result;
+      } catch (error) {
+        projector.fail();
+        throw error;
+      }
+    });
   });
   ipcMain.handle(channels.replyStuck, async (event, value: unknown) => {
     assertSender(event, window);
     const input = replyStuckSchema.parse(value);
-    return runStuck(input.requestId, input.sessionId, (signal) => services.stuck.reply(input.sessionId, input.text, signal));
+    const projector = new StuckActivityProjector("note", (activity) => {
+      if (!window.webContents.isDestroyed()) window.webContents.send(
+        channels.stuckActivity,
+        stuckActivityMessageSchema.parse({ requestId: input.requestId, activity })
+      );
+    });
+    return runStuck(input.requestId, input.sessionId, async (signal) => {
+      try {
+        const result = await services.stuck.reply(input.sessionId, input.text, signal, (event) => projector.accept(event));
+        projector.finish();
+        return result;
+      } catch (error) {
+        projector.fail();
+        throw error;
+      }
+    });
   });
   ipcMain.handle(channels.cancelStuck, (event, value: unknown) => {
     assertSender(event, window);

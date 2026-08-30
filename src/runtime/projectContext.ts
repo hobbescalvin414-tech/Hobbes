@@ -176,18 +176,22 @@ const pageOutput = defineSchema("1", z.object({
 }).strict());
 
 function manuscriptStatsTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("get_manuscript_stats", "Get project and chapter word and character counts.", emptyInput, async (_input, context) => {
+  return readTool("get_manuscript_stats", "Get project and chapter size plus author-annotation counts.", emptyInput, async (_input, context) => {
     const data = readProject(reader, context.project);
     const documents = orderedDocuments(data);
+    const annotations = data.annotations.filter((item) => item.projectId === context.project.projectId);
     const chapters = documents.map((document) => {
       const text = getDocumentText(document.content);
+      const chapterAnnotations = annotations.filter((item) => item.documentId === document.id);
       return {
         documentId: document.id,
         title: document.title,
         order: document.order,
         revision: document.revision,
         characterCount: [...text].length,
-        wordCount: wordCount(text)
+        wordCount: wordCount(text),
+        annotationCount: chapterAnnotations.length,
+        annotationCounts: countAnnotations(chapterAnnotations)
       };
     });
     const project = {
@@ -196,10 +200,24 @@ function manuscriptStatsTool(reader: ProjectContextReader): ToolDefinition<unkno
       chapterCount: chapters.length,
       characterCount: chapters.reduce((total, chapter) => total + chapter.characterCount, 0),
       wordCount: chapters.reduce((total, chapter) => total + chapter.wordCount, 0),
+      annotationCount: annotations.length,
+      annotationCounts: countAnnotations(annotations),
       estimatedTokens: chapters.reduce((total, chapter) => total + Math.ceil(chapter.characterCount / CHARS_PER_TOKEN), 0)
     };
-    return page([project, ...chapters.map((chapter) => ({ scope: "chapter", ...chapter }))], undefined, documents.map(documentVersion));
+    return page(
+      [project, ...chapters.map((chapter) => ({ scope: "chapter", ...chapter }))],
+      undefined,
+      [...documents.map(documentVersion), annotationVersion(data, context.project.projectId)]
+    );
   }, projectValidator(reader));
+}
+
+function countAnnotations(annotations: readonly ProjectData["annotations"][number][]): { authorNote: number; authorIntent: number } {
+  return annotations.reduce((counts, annotation) => {
+    if (annotation.kind === "author-note") counts.authorNote += 1;
+    else counts.authorIntent += 1;
+    return counts;
+  }, { authorNote: 0, authorIntent: 0 });
 }
 
 function fullManuscriptTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
@@ -410,13 +428,26 @@ function readTool(
     parallelSafety: "parallel-safe",
     idempotency: "idempotent",
     repeatability: name.includes("stats") ? "repeatable" : "cursor-repeatable",
+    activity: {
+      key: name === "search_manuscript" ? "manuscript.search"
+        : name === "read_annotations" ? "author-annotations.read"
+          : name === "read_project_memory" ? "project-memory.read"
+            : name === "get_manuscript_stats" ? "manuscript.stats"
+              : "manuscript.read",
+      resourceType: name
+    },
     validate,
     run
   };
 }
 
 function contributor(id: string, contribute: ContextContributor["contribute"]): ContextContributor {
-  return { id, version: "1", contribute };
+  const key = id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.focus ? "manuscript.focus"
+    : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby ? "manuscript.nearby"
+      : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput ? "author-input.current"
+        : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations ? "author-annotations.read"
+          : "project-memory.read";
+  return { id, version: "1", activity: { key }, contribute };
 }
 
 function readProject(reader: ProjectContextReader, project: ProjectContext): ProjectData {
@@ -518,10 +549,23 @@ function selectionAnchor(input: unknown, document: Document, text: string, selec
     occurrences.push(found);
     offset = found + Math.max(1, selectedText.length);
   }
+  if (occurrences.length === 0) {
+    const parts = selectedText.trim().split(/\s+/).filter(Boolean).map(escapeRegExp);
+    if (parts.length > 0) {
+      const pattern = new RegExp(parts.join("\\s+"), "gu");
+      for (const match of text.matchAll(pattern)) {
+        if (match.index !== undefined) occurrences.push(match.index);
+      }
+    }
+  }
   if (occurrences.length === 0) throw new Error("Selection does not match the current document");
   return occurrences.reduce((nearest, candidate) =>
     Math.abs(candidate - position) < Math.abs(nearest - position) ? candidate : nearest
   );
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function adaptiveNearbyText(text: string, selectionStart: number, targetChars: number): string {

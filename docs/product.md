@@ -39,14 +39,14 @@ The author selects a passage and opens **Stuck?**:
 1. The author describes the difficulty.
 2. Hobbes names something specific the passage already accomplishes and asks one focusing question.
 3. The author answers.
-4. Hobbes produces a concise intent draft.
-5. The author saves or discards it; saving never changes manuscript text.
+4. Hobbes produces a concise marginal-note draft that responds to the author's need and answer.
+5. The author saves or discards it; saving creates an anchored `author-note` and never changes manuscript text.
 
-The visible exchange is deliberately bounded. Internally, one Agent invocation may use several model and read-only tool calls within a task budget.
+The visible exchange is deliberately bounded. Hobbes speaks as a practical writing partner, uses concrete and direct language, and avoids abstract literary jargon. In the first turn it starts from the selection, nearby text, preloaded annotations, and preloaded project memory; if more context is necessary, it may make at most one size check, one additional manuscript-content read, and one relevant-annotation read before it must respond. Manuscript search is not available to Stuck?. The second turn uses already assembled context and does not continue exploring.
 
 ### Project understanding
 
-Hobbes may retain small project-memory items when the author's own Stuck? answer states a reusable intent, constraint, or open question. Memory is a working hypothesis, not an instruction file or canonical truth. The author can inspect, correct, forget, clear, or undo it.
+Stuck? does not create or modify project memory. Memory-building remains a separate future workflow. Existing memory is a readable working hypothesis, not an instruction file or canonical truth; the author can inspect, correct, forget, clear, or undo it.
 
 Authority is:
 

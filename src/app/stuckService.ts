@@ -159,7 +159,7 @@ export class StuckService {
     }
     const result = this.store.saveIntentWithMemory(session.projectId, session.draft.value, session.draft.memoryCandidate);
     this.sessions.delete(sessionId);
-    return result;
+    return { annotation: result.intent, memoryUpdate: result.memoryUpdate, memory: result.memory };
   }
 
   discard(sessionId: string): void {
