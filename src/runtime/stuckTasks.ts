@@ -79,14 +79,16 @@ const questionReadGrants: readonly ToolGrant[] = [
   grant("read_full_manuscript", "manuscript:read"),
   grant("read_chapter", "manuscript:read"),
   grant("read_manuscript_range", "manuscript:read"),
-  grant("read_annotations", "author-annotations:read")
+  grant("read_annotations", "author-annotations:read"),
+  grant("read_story_info", "story-info:read")
 ];
 
 const commonContributors = [
+  PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput,
+  PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo,
+  PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations,
   PROJECT_CONTEXT_CONTRIBUTOR_IDS.focus,
   PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby,
-  PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput,
-  PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations,
   PROJECT_CONTEXT_CONTRIBUTOR_IDS.memory
 ] as const;
 
@@ -96,13 +98,13 @@ export const stuckQuestionTask: TaskProfile<StuckQuestionTaskInput, StuckQuestio
   input: questionInputSchema,
   objective: "你是作者的写作伙伴。请针对当前选中的正文提供具体、清晰、容易回应的反馈，帮助作者获得灵感并重新回到写作。",
   instructions: [
-    { id: "grounding", text: "反馈必须贴近正文中明确可见的人物、动作、情绪、意象或叙事效果。使用平实直接的语言，避免晦涩抽象的文学术语；不要编造事实，也不要提前泄露作者尚未揭示的信息。" },
+    { id: "grounding", text: "反馈必须贴近正文中明确可见的人物、动作、情绪、意象或叙事效果。当前作者输入权威最高；已保存的故事信息和作者批注高于正文效果，项目记忆只是可修订假设。如果故事信息与正文效果不一致，指出差异，不要自行改写任何一方。使用平实直接的语言，不要编造事实或提前泄露作者尚未揭示的信息。" },
     { id: "question", text: "只提出一个重要、开放且容易回答的问题。不要空泛鼓励、泛泛表扬、制造虚假的二选一、把建议伪装成问题，也不要改写正文。" },
     { id: "scope", text: "先使用当前选区、附近正文、预载的作者批注和项目记忆。如果仍不足，至多调用一次规模统计、一次正文读取（相关章节、范围或全文三选一）以及一次相关批注读取。完成这些读取后必须立即停止探索并调用结束工具；不得穷举人物、意象或关键词，不得让作者长时间等待。" }
   ],
   context: {
     contributors: commonContributors,
-    availableSources: ["manuscript", "author-annotations", "project-memory"]
+    availableSources: ["manuscript", "story-info", "author-annotations", "project-memory"]
   },
   tools: questionReadGrants,
   primaryTerminal: {
@@ -126,7 +128,7 @@ export const stuckNoteTask: TaskProfile<StuckNoteTaskInput, StuckNoteResult> = {
   ],
   context: {
     contributors: [...commonContributors, STUCK_SESSION_CONTEXT_ID],
-    availableSources: ["manuscript", "author-annotations", "project-memory"]
+    availableSources: ["manuscript", "story-info", "author-annotations", "project-memory"]
   },
   tools: [],
   primaryTerminal: {

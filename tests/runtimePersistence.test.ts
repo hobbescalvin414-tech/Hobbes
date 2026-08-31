@@ -17,7 +17,7 @@ function openStore(): { store: SqliteStore; path: string; projectId: string } {
   const folder = mkdtempSync(join(tmpdir(), "hobbes-runtime-store-"));
   paths.push(folder);
   const path = join(folder, "project.sqlite");
-  const store = new SqliteStore(path);
+  const store = new SqliteStore(path, { seed: true });
   return { store, path, projectId: store.openProject().project.id };
 }
 
@@ -174,14 +174,14 @@ describe("runtime persistence", () => {
     store.close();
 
     const reopened = new DatabaseSync(path);
-    expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+    expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
     expect(reopened.prepare("SELECT title, revision FROM documents WHERE id = 'document'").get())
       .toEqual({ title: "D", revision: 7 });
     reopened.close();
   });
 
   for (const startingVersion of [1, 3]) {
-    it(`upgrades a V${startingVersion} database to V6 without changing manuscript rows`, () => {
+    it(`upgrades a V${startingVersion} database to V7 without changing manuscript rows`, () => {
       const folder = mkdtempSync(join(tmpdir(), `hobbes-runtime-migration-v${startingVersion}-`));
       paths.push(folder);
       const path = join(folder, "project.sqlite");
@@ -206,7 +206,7 @@ describe("runtime persistence", () => {
       store.close();
 
       const reopened = new DatabaseSync(path);
-      expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+      expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
       expect(reopened.prepare("SELECT content_json, revision FROM documents WHERE id = 'legacy-document'").get())
         .toEqual({
           content_json: JSON.stringify({ schemaVersion: 1, value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "preserved" }] }] } }),

@@ -43,3 +43,7 @@ export type TagDraft = {
   text: string;
   anchor: TextAnchor;
 };
+
+export type TrashedAnnotation = Annotation & {
+  deletedAt: string;
+};

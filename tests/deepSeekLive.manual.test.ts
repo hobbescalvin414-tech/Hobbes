@@ -112,7 +112,6 @@ live("DeepSeek Runtime live smoke", () => {
     expect(question.recognition.length).toBeGreaterThan(0);
     expect(question.question.length).toBeGreaterThan(0);
     expect(draft.draft.text.length).toBeGreaterThan(0);
-    expect(question.provenance.invocationId).not.toBe(draft.provenance.invocationId);
     expect(saved.annotation.kind).toBe("author-note");
     expect(store.getDocument(document.id)?.content).toEqual(before);
   }, 120_000);

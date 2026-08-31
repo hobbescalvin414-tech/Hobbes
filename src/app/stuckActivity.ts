@@ -13,7 +13,7 @@ export type StuckActivityTiming = {
 const DEFAULT_TIMING: StuckActivityTiming = {
   displayDelayMs: 400,
   debounceMs: 120,
-  minimumVisibleMs: 600,
+  minimumVisibleMs: 1_000,
   quietAfterMs: 4_000
 };
 
@@ -53,12 +53,7 @@ export class StuckActivityProjector {
       }
       return;
     }
-    if (this.visible.status === activity.status) return;
-    if (this.updateTimer) clearTimeout(this.updateTimer);
-    this.updateTimer = setTimeout(() => {
-      this.updateTimer = null;
-      if (this.pending && !this.finished) this.show(this.pending);
-    }, this.timing.debounceMs);
+    this.queueShow(activity);
   }
 
   finish(): void {
@@ -83,6 +78,20 @@ export class StuckActivityProjector {
     this.emit(activity);
   }
 
+  private queueShow(activity: StuckActivity): void {
+    if (!this.visible) {
+      this.show(activity);
+      return;
+    }
+    if (this.visible.status === activity.status) return;
+    if (this.updateTimer) clearTimeout(this.updateTimer);
+    const remaining = Math.max(0, this.timing.minimumVisibleMs - (this.now() - this.visibleAt));
+    this.updateTimer = setTimeout(() => {
+      this.updateTimer = null;
+      if (!this.finished) this.show(this.pending ?? activity);
+    }, Math.max(this.timing.debounceMs, remaining));
+  }
+
   private hide(): void {
     this.displayTimer = null;
     this.visible = null;
@@ -94,9 +103,9 @@ export class StuckActivityProjector {
     this.quietTimer = setTimeout(() => {
       this.quietTimer = null;
       if (this.finished) return;
-      const quiet: StuckActivity = { phase: this.phase, status: "still-working", label: "仍在处理中……" };
+      const quiet: StuckActivity = { phase: this.phase, status: "still-working", label: "Hobbes 正在打瞌睡" };
       this.pending = quiet;
-      if (this.visible) this.show(quiet);
+      if (this.visible) this.queueShow(quiet);
     }, this.timing.quietAfterMs);
   }
 
@@ -113,23 +122,24 @@ export class StuckActivityProjector {
 export function projectActivity(phase: StuckActivity["phase"], event: RuntimeActivityEvent): StuckActivity | null {
   const status = (() => {
     if (event.type === "context/preparing") {
-      if (event.activityKey === "manuscript.focus") return ["reading-selection", "正在整理当前选区……"] as const;
-      if (event.activityKey === "manuscript.nearby") return ["reading-chapter", "正在阅读本章……"] as const;
-      if (event.activityKey === "author-annotations.read") return ["reading-annotations", "正在查看作者批注……"] as const;
-      if (event.activityKey === "project-memory.read") return ["reading-memory", "正在回顾项目理解……"] as const;
-      return ["preparing", phase === "question" ? "正在梳理你的问题……" : "正在整理文边标注……"] as const;
+      if (event.activityKey === "author-annotations.read") return ["reading-annotations", "Hobbes 在查看你的标签"] as const;
+      if (event.activityKey === "manuscript.focus" || event.activityKey === "manuscript.nearby") {
+        return [event.activityKey === "manuscript.focus" ? "reading-selection" : "reading-chapter", "Hobbes 正在阅读"] as const;
+      }
+      if (event.activityKey === "project-memory.read") return ["reading-memory", "Hobbes 正在思索"] as const;
+      return ["preparing", "Hobbes 正在思索"] as const;
     }
     if (event.type === "tool/requested") {
-      if (event.activityKey === "manuscript.search") return ["searching-manuscript", "正在查找相关段落……"] as const;
+      if (event.activityKey === "manuscript.search") return ["searching-manuscript", "Hobbes 正在阅读"] as const;
       if (event.activityKey === "manuscript.read" || event.activityKey === "manuscript.stats") {
-        return ["reading-manuscript", "正在阅读正文……"] as const;
+        return ["reading-manuscript", "Hobbes 正在阅读"] as const;
       }
-      if (event.activityKey === "author-annotations.read") return ["reading-annotations", "正在查看作者批注……"] as const;
-      if (event.activityKey === "project-memory.read") return ["reading-memory", "正在回顾项目理解……"] as const;
+      if (event.activityKey === "author-annotations.read") return ["reading-annotations", "Hobbes 在查看你的标签"] as const;
+      if (event.activityKey === "project-memory.read") return ["reading-memory", "Hobbes 正在思索"] as const;
     }
-    if (event.type === "context/reducing" || event.type === "context/compacting") return ["organizing-context", "正在整理已有信息……"] as const;
-    if (event.type === "provider/requested") return ["thinking", phase === "question" ? "正在组织一个关键问题……" : "正在整理文边标注……"] as const;
-    if (event.type === "terminal/preparing") return ["preparing-result", phase === "question" ? "正在组织一个关键问题……" : "正在整理文边标注……"] as const;
+    if (event.type === "context/reducing" || event.type === "context/compacting") return ["organizing-context", "Hobbes 正在冥思苦想"] as const;
+    if (event.type === "provider/requested") return ["thinking", "Hobbes 正在冥思苦想"] as const;
+    if (event.type === "terminal/preparing") return ["preparing-result", "Hobbes 正在冥思苦想"] as const;
     return null;
   })();
   return status ? { phase, status: status[0], label: status[1] } : null;

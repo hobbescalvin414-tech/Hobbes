@@ -244,5 +244,107 @@ export const migrations: Migration[] = [
       CREATE INDEX runtime_audit_events_by_project
       ON runtime_audit_events(project_id, occurred_at);
     `
+  },
+  {
+    version: 7,
+    sql: `
+      ALTER TABLE projects
+      ADD COLUMN manuscript_mode TEXT NOT NULL DEFAULT 'chapters'
+      CHECK (manuscript_mode IN ('single', 'chapters'));
+
+      ALTER TABLE projects
+      ADD COLUMN structure_revision INTEGER NOT NULL DEFAULT 1
+      CHECK (structure_revision >= 1);
+
+      ALTER TABLE projects
+      ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+
+      UPDATE projects
+      SET updated_at = created_at
+      WHERE updated_at = '';
+
+      CREATE TABLE project_story_info (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+        updated_at TEXT NOT NULL
+      );
+
+      INSERT INTO project_story_info (project_id, title, description, revision, updated_at)
+      SELECT id, '', '', 1, updated_at
+      FROM projects;
+
+      CREATE TABLE device_preferences (
+        singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+        last_project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        font TEXT NOT NULL CHECK (font IN ('serif', 'system')),
+        font_size TEXT NOT NULL CHECK (font_size IN ('small', 'standard', 'large')),
+        line_height TEXT NOT NULL CHECK (line_height IN ('compact', 'comfortable', 'loose')),
+        manuscript_width TEXT NOT NULL CHECK (manuscript_width IN ('narrow', 'standard', 'wide')),
+        updated_at TEXT NOT NULL
+      );
+
+      INSERT INTO device_preferences (
+        singleton_id, last_project_id, font, font_size, line_height, manuscript_width, updated_at
+      ) VALUES (
+        1, NULL, 'serif', 'standard', 'comfortable', 'standard',
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      );
+
+      WITH ranked AS (
+        SELECT
+          id,
+          ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY order_index, id) - 1 AS normalized_order
+        FROM documents
+      )
+      UPDATE documents
+      SET order_index = (
+        SELECT normalized_order FROM ranked WHERE ranked.id = documents.id
+      );
+
+      CREATE UNIQUE INDEX documents_project_order_unique
+      ON documents(project_id, order_index);
+
+      CREATE INDEX documents_by_project
+      ON documents(project_id, order_index, id);
+
+      CREATE TABLE document_recovery (
+        document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+        base_revision INTEGER NOT NULL,
+        content_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `
+  },
+  {
+    version: 8,
+    sql: `
+      ALTER TABLE documents
+      ADD COLUMN status TEXT NOT NULL DEFAULT 'active'
+      CHECK (status IN ('active', 'trashed'));
+
+      ALTER TABLE documents
+      ADD COLUMN deleted_at TEXT;
+
+      ALTER TABLE annotations
+      ADD COLUMN status TEXT NOT NULL DEFAULT 'active'
+      CHECK (status IN ('active', 'trashed'));
+
+      ALTER TABLE annotations
+      ADD COLUMN deleted_at TEXT;
+
+      DROP INDEX documents_project_order_unique;
+
+      CREATE UNIQUE INDEX documents_active_project_order_unique
+      ON documents(project_id, order_index)
+      WHERE status = 'active';
+
+      CREATE INDEX documents_by_project_status
+      ON documents(project_id, status, order_index, id);
+
+      CREATE INDEX annotations_by_project_status
+      ON annotations(project_id, status, created_at, id);
+    `
   }
 ];

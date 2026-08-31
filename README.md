@@ -1,21 +1,24 @@
 # Hobbes
 
-Hobbes is an author-first desktop writing environment. Its current implementation helps a novelist move through one bounded **Stuck?** interaction without surrendering authorship of the manuscript.
+Hobbes is an author-first desktop writing environment. It keeps the manuscript at the center, supports sustained local writing, and offers one bounded **和 Hobbes 交换一下意见** interaction without taking authorship away from the novelist.
 
-Agent Runtime V1 is implemented and production-wired. Automated and synthetic real-DeepSeek acceptance pass; author-run acceptance on *The Lake* is intentionally deferred while separate editor and frontend defects are addressed.
+The current candidate build includes Agent Runtime V1 and the first complete writing-experience increment. Automated verification and real DeepSeek smoke checks pass. Author-run product acceptance, cross-platform packaging, and release preparation remain incomplete.
 
-## What the current implementation does
+## Current capabilities
 
-- Opens a local Electron project with a chapter editor built on React and Tiptap.
-- Saves manuscript content and author annotations to local SQLite storage.
-- Lets the author select text, describe why they are stuck, answer one focused question, and explicitly save a marginal note beside the passage.
-- Keeps saved annotations beside the manuscript; AI never edits manuscript text directly.
-- Uses a task-neutral Agent Runtime with native tool calls, local schema validation, cancellation, deadlines, retries, usage, evidence, journaling, ContentRefs, and automatic context recovery.
-- Uses native DeepSeek SSE when a local model configuration is present; other OpenAI-compatible endpoints require explicit capability declarations.
-- Keeps project memory readable and independently editable; Stuck? does not create or modify memory.
-- Records a short-lived content-bearing execution journal and a separate durable content-free audit log.
+- Local Electron editor built with React and Tiptap.
+- Multiple local projects with **full manuscript** and **chapters** templates.
+- Continuous chapter writing, chapter creation and renaming, and live chapter/project word counts.
+- Recoverable chapter and annotation removal through a project wastebasket.
+- Device-level font, size, line-height, and manuscript-width presets.
+- Serialized autosave with optimistic revisions and durable conflict-recovery snapshots.
+- Author-owned novel title and overall story description, separate from Project Memory.
+- One resizable right sidebar for annotations, Hobbes, and Project Memory; closing it returns all width to the manuscript.
+- Anchored author notes with paragraph-end bookmark entrances.
+- A two-turn “卡住了？” flow whose draft and running state survive sidebar closing and tab switching.
+- Task-neutral Agent Runtime with DeepSeek SSE, read-only project tools, immutable task snapshots, bounded context, evidence, journaling, and content-free audit.
 
-Cruising/background analysis, a knowledge graph or relationship view, and proactive AI comments are not implemented.
+Hobbes does not currently provide permanent chapter deletion, chapter reordering, cloud sync, collaboration, mobile support, manuscript-mode conversion, a knowledge graph, or AI manuscript writes.
 
 ## Run locally
 
@@ -29,7 +32,7 @@ npm install
 npm run dev
 ```
 
-The first launch creates one local project and one chapter. The database lives in Electron's application data directory.
+The database lives in Electron's application data directory. A new installation opens the project entry flow and offers the two manuscript templates.
 
 ## Configure DeepSeek
 
@@ -48,11 +51,7 @@ mkdir -p "$HOME/Library/Application Support/Hobbes"
 install -m 600 docs/model-config.example.json "$HOME/Library/Application Support/Hobbes/config.json"
 ```
 
-Restart `npm run dev` after editing the file. `baseURL` is the API root; Hobbes appends `/chat/completions`. The default is `deepseek-chat` at `https://api.deepseek.com`.
-
-Hobbes stores the API key as plaintext in this user-only configuration file. A missing file, invalid field, or group/world-readable permission on macOS/Linux disables AI with a clear error while editing and saving remain available. OS credential storage and a settings UI are later work.
-
-Using DeepSeek sends the bounded context required by Stuck? to an external provider. Do not use a manuscript whose disclosure policy you have not accepted.
+Restart the application after editing the file. Hobbes stores the API key as plaintext in this user-only configuration file. Using DeepSeek sends the bounded task context described in the UI to an external provider.
 
 ## Verify
 
@@ -63,8 +62,14 @@ npm test
 npm run build
 ```
 
-## Documents
+## Canonical documents
 
-- [Product](docs/product.md): audience, principles, interaction model, and the validated real case.
-- [Implementation status](docs/v0.md): implemented scope, acceptance status, dogfood checklist, and deferred work.
-- [Architecture](docs/architecture.md): desktop boundaries, Agent runtime, memory, storage, and security.
+- [Product](docs/product.md): product promise, principles, and interaction boundaries.
+- [Architecture](docs/architecture.md): current data model, desktop boundaries, persistence, and Agent Runtime.
+- [Implementation status](docs/v0.md): candidate scope, verification, known limits, and pending acceptance.
+
+## Historical records
+
+- [Runtime V1 acceptance](docs/runtime-v1-acceptance.md): historical Runtime verification record.
+- [Writing experience decision record](docs/writing-experience-and-story-info.md): decisions behind the current writing model.
+- [Writing experience implementation record](docs/writing-experience-and-story-info-implementation-plan.md): completed delivery plan and review gates.

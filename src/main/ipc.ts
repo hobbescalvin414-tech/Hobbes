@@ -4,6 +4,8 @@ import type { ProjectService } from "../app/projectService";
 import { StuckActivityProjector } from "../app/stuckActivity";
 import type { TagService } from "../app/tagService";
 import type { ProjectMemoryService } from "../app/projectMemory";
+import type { PreferenceService } from "../app/preferenceService";
+import type { StoryInfoService } from "../app/storyInfoService";
 import { channels } from "../shared/channels";
 import type { StuckDraft, StuckQuestion, StuckSaveResult } from "../shared/stuck";
 import type { RuntimeActivityEvent } from "../runtime/types";
@@ -12,14 +14,27 @@ import {
   cancelStuckSchema,
   clearMemorySchema,
   correctMemorySchema,
+  createDocumentSchema,
+  createProjectSchema,
   deleteTagSchema,
+  editorPreferencesSchema,
   forgetMemorySchema,
+  getDocumentRecoverySchema,
+  listTrashedDocumentsSchema,
+  listTrashedTagsSchema,
+  moveDocumentToTrashSchema,
+  openProjectSchema,
+  renameDocumentSchema,
+  restoreDocumentSchema,
+  restoreTagSchema,
+  resolveDocumentRecoverySchema,
   replyStuckSchema,
   saveDocumentSchema,
   saveStuckSchema,
   sessionSchema,
   startStuckSchema,
   stuckActivityMessageSchema,
+  updateStoryInfoSchema,
   undoMemorySchema
 } from "../shared/ipc";
 
@@ -35,6 +50,8 @@ type Services = {
   };
   tag: TagService;
   memory: ProjectMemoryService;
+  preferences: PreferenceService;
+  storyInfo: StoryInfoService;
 };
 
 function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
@@ -55,14 +72,76 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
       activeStuck.delete(requestId);
     }
   };
-  ipcMain.handle(channels.openProject, (event) => {
+  ipcMain.handle(channels.listProjects, (event) => {
     assertSender(event, window);
-    return services.project.open();
+    return services.project.list();
+  });
+  ipcMain.handle(channels.lastOpenedProject, (event) => {
+    assertSender(event, window);
+    return services.project.lastOpened();
+  });
+  ipcMain.handle(channels.openProject, (event, value: unknown) => {
+    assertSender(event, window);
+    return services.project.open(openProjectSchema.parse(value).projectId);
+  });
+  ipcMain.handle(channels.createProject, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = createProjectSchema.parse(value);
+    return services.project.create(input.template, input.projectTitle);
   });
   ipcMain.handle(channels.saveDocument, (event, value: unknown) => {
     assertSender(event, window);
     const input = saveDocumentSchema.parse(value);
-    return services.document.save(input.id, input.content, input.expectedRevision);
+    return services.document.save(input.id, input.content, input.expectedRevision, input.baseContent);
+  });
+  ipcMain.handle(channels.getDocumentRecovery, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = getDocumentRecoverySchema.parse(value);
+    return services.document.recovery(input.projectId, input.documentId);
+  });
+  ipcMain.handle(channels.resolveDocumentRecovery, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = resolveDocumentRecoverySchema.parse(value);
+    return services.document.resolveRecovery(input.projectId, input.documentId, input.action, input.expectedRevision);
+  });
+  ipcMain.handle(channels.createDocument, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = createDocumentSchema.parse(value);
+    return services.document.create(input.projectId, input.afterDocumentId, input.expectedStructureRevision);
+  });
+  ipcMain.handle(channels.renameDocument, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = renameDocumentSchema.parse(value);
+    return services.document.rename(input.projectId, input.documentId, input.title, input.expectedStructureRevision);
+  });
+  ipcMain.handle(channels.listTrashedDocuments, (event, value: unknown) => {
+    assertSender(event, window);
+    return services.document.listTrash(listTrashedDocumentsSchema.parse(value).projectId);
+  });
+  ipcMain.handle(channels.moveDocumentToTrash, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = moveDocumentToTrashSchema.parse(value);
+    const result = services.document.moveToTrash(input.projectId, input.documentId, input.expectedStructureRevision);
+    services.stuck.discardAll();
+    return result;
+  });
+  ipcMain.handle(channels.restoreDocument, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = restoreDocumentSchema.parse(value);
+    return services.document.restore(input.projectId, input.documentId, input.expectedStructureRevision);
+  });
+  ipcMain.handle(channels.updateStoryInfo, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = updateStoryInfoSchema.parse(value);
+    return services.storyInfo.update(input.projectId, input.title, input.description, input.expectedRevision);
+  });
+  ipcMain.handle(channels.getEditorPreferences, (event) => {
+    assertSender(event, window);
+    return services.preferences.getEditor();
+  });
+  ipcMain.handle(channels.updateEditorPreferences, (event, value: unknown) => {
+    assertSender(event, window);
+    return services.preferences.updateEditor(editorPreferencesSchema.parse(value));
   });
   ipcMain.handle(channels.closeReady, (event) => {
     assertSender(event, window);
@@ -74,7 +153,18 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   ipcMain.handle(channels.deleteTag, (event, value: unknown) => {
     assertSender(event, window);
-    services.tag.delete(deleteTagSchema.parse(value).id);
+    const input = deleteTagSchema.parse(value);
+    services.tag.delete(input.projectId, input.id);
+    services.stuck.discardAll();
+  });
+  ipcMain.handle(channels.listTrashedTags, (event, value: unknown) => {
+    assertSender(event, window);
+    return services.tag.listTrash(listTrashedTagsSchema.parse(value).projectId);
+  });
+  ipcMain.handle(channels.restoreTag, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = restoreTagSchema.parse(value);
+    return services.tag.restore(input.projectId, input.id);
   });
   ipcMain.handle(channels.startStuck, async (event, value: unknown) => {
     assertSender(event, window);

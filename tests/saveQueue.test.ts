@@ -104,4 +104,46 @@ describe("DocumentSaveQueue", () => {
 
     expect(writes).toEqual(["first", "last", "close"]);
   });
+
+  it("refreshes a clean tracked document with its canonical reopened revision", async () => {
+    const save = vi.fn(async ({ content: next, expectedRevision }) => ({ ...document(), content: next, revision: expectedRevision + 1 }));
+    const queue = new DocumentSaveQueue(save, () => undefined, () => undefined, 60_000);
+    queue.track(document());
+    queue.track({ ...document(), revision: 9, content: content("reopened") });
+    queue.change("chapter-1", content("new edit"));
+
+    await queue.flush("chapter-1");
+
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 9 }));
+  });
+
+  it("cancels timers and ignores late callbacks after disposal", async () => {
+    let release: ((value: Document) => void) | undefined;
+    const saved = vi.fn();
+    const state = vi.fn();
+    const queue = new DocumentSaveQueue(() => new Promise<Document>((resolve) => { release = resolve; }), saved, state, 60_000);
+    queue.track(document());
+    queue.change("chapter-1", content("pending"));
+    const flushing = queue.flush("chapter-1");
+    queue.dispose();
+    release?.({ ...document(), revision: 2, content: content("pending") });
+    await flushing;
+
+    expect(saved).not.toHaveBeenCalled();
+    expect(() => queue.change("chapter-1", content("late"))).toThrow("disposed");
+  });
+
+  it("allows navigation after a divergent buffer has been durably recovered", async () => {
+    const state = vi.fn();
+    const queue = new DocumentSaveQueue(async ({ content: local }) => ({
+      status: "recovered",
+      document: { ...document(), revision: 2, content: content("remote") },
+      recovery: { documentId: "chapter-1", baseRevision: 1, content: local, updatedAt: "now" }
+    }), () => undefined, state, 60_000);
+    queue.track(document());
+    queue.change("chapter-1", content("local"));
+
+    await expect(queue.flushAll()).resolves.toBeUndefined();
+    expect(state).toHaveBeenLastCalledWith("chapter-1", expect.objectContaining({ state: "error", error: expect.stringContaining("recovery") }));
+  });
 });

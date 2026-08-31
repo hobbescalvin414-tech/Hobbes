@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { addTagSchema, saveDocumentSchema, startStuckSchema, stuckActivityMessageSchema } from "../src/shared/ipc";
+import {
+  addTagSchema,
+  createDocumentSchema,
+  createProjectSchema,
+  editorPreferencesSchema,
+  listTrashedDocumentsSchema,
+  listTrashedTagsSchema,
+  moveDocumentToTrashSchema,
+  openProjectSchema,
+  renameDocumentSchema,
+  restoreDocumentSchema,
+  restoreTagSchema,
+  saveDocumentSchema,
+  startStuckSchema,
+  stuckActivityMessageSchema,
+  updateStoryInfoSchema
+} from "../src/shared/ipc";
 
 describe("IPC schemas", () => {
   it("rejects an empty selection", () => {
@@ -60,5 +76,36 @@ describe("IPC schemas", () => {
       requestId: "request-1",
       activity: { phase: "question", status: "reading-manuscript", label: "正在阅读正文……", rawArguments: { secret: true } }
     }).success).toBe(false);
+  });
+
+  it("strictly validates project and structure operations", () => {
+    expect(openProjectSchema.safeParse({ projectId: "p", extra: true }).success).toBe(false);
+    expect(createProjectSchema.safeParse({ template: "other" }).success).toBe(false);
+    expect(createProjectSchema.safeParse({ template: "single", projectTitle: "x".repeat(201) }).success).toBe(false);
+    expect(createDocumentSchema.safeParse({ projectId: "p", afterDocumentId: "d", expectedStructureRevision: 0 }).success).toBe(false);
+    expect(renameDocumentSchema.safeParse({
+      projectId: "p", documentId: "d", title: "", expectedStructureRevision: 1, order: 2
+    }).success).toBe(false);
+    expect(listTrashedDocumentsSchema.safeParse({ projectId: "p", extra: true }).success).toBe(false);
+    expect(moveDocumentToTrashSchema.safeParse({
+      projectId: "p", documentId: "d", expectedStructureRevision: 0
+    }).success).toBe(false);
+    expect(restoreDocumentSchema.safeParse({
+      projectId: "p", documentId: "d", expectedStructureRevision: 1
+    }).success).toBe(true);
+    expect(listTrashedTagsSchema.safeParse({ projectId: "p" }).success).toBe(true);
+    expect(restoreTagSchema.safeParse({ projectId: "p", id: "" }).success).toBe(false);
+  });
+
+  it("bounds StoryInfo and accepts only semantic editor preferences", () => {
+    expect(updateStoryInfoSchema.safeParse({
+      projectId: "p", title: "", description: "x".repeat(20_001), expectedRevision: 1
+    }).success).toBe(false);
+    expect(editorPreferencesSchema.safeParse({
+      font: "Comic Sans", fontSize: "large", lineHeight: "loose", width: "wide"
+    }).success).toBe(false);
+    expect(editorPreferencesSchema.safeParse({
+      font: "serif", fontSize: "standard", lineHeight: "comfortable", width: "standard"
+    }).success).toBe(true);
   });
 });

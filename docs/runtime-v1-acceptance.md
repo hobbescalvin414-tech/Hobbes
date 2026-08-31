@@ -45,4 +45,4 @@ The author must run the complete two-phase Stuck flow on *The Lake* and confirm:
 - another chapter can be read repeatedly when useful;
 - the low-attention activity presentation feels appropriate.
 
-The author explicitly deferred this product acceptance because manuscript editing and frontend defects still need separate work, and explicitly authorized legacy `AgentCore` deletion and local integration before that acceptance. Runtime V1 must still not be described as fully product-accepted until this checklist is completed.
+The author explicitly deferred this product acceptance and authorized legacy `AgentCore` deletion and local integration before that acceptance. The later writing-experience increment addressed the separate editor and frontend work that originally blocked the test, but this checklist itself remains open. Current status is tracked in `docs/v0.md`.

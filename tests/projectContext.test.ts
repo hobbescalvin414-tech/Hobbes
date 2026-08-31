@@ -76,7 +76,21 @@ function memory(id: string, kind: ProjectMemoryItem["kind"], statement: string):
 
 function fixture(): ProjectData {
   return {
-    project: { id: "project-a", title: "湖", createdAt: "2026-08-30T00:00:00.000Z" },
+    project: {
+      id: "project-a",
+      title: "湖",
+      manuscriptMode: "chapters",
+      structureRevision: 1,
+      createdAt: "2026-08-30T00:00:00.000Z",
+      updatedAt: "2026-08-30T00:00:00.000Z"
+    },
+    storyInfo: {
+      projectId: "project-a",
+      title: "",
+      description: "",
+      revision: 1,
+      updatedAt: "2026-08-30T00:00:00.000Z"
+    },
     documents: [
       document("chapter-2", "第二章", 2, "自行车铃响了。泥水漫过鞋面。", 3),
       document("chapter-1", "第一章", 1, "夏天仿佛永远不会结束。湖面很亮。", 7),
@@ -145,7 +159,8 @@ describe("project context contributors", () => {
       PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby,
       PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput,
       PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations,
-      PROJECT_CONTEXT_CONTRIBUTOR_IDS.memory
+      PROJECT_CONTEXT_CONTRIBUTOR_IDS.memory,
+      PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo
     ]);
 
     const input = {
@@ -259,6 +274,69 @@ describe("project context contributors", () => {
     expect(events.filter((event) => event.type === "context/preparing")).toHaveLength(4);
   });
 
+  it("allocates the 50k chapter window as 40k/5k/5k for a long active chapter", async () => {
+    const data = fixture();
+    data.documents = [
+      document("previous", "Previous", 0, "前".repeat(20_000), 1),
+      document("chapter-1", "Active", 1, `${"中".repeat(30_000)}目标${"中".repeat(30_000)}`, 7),
+      document("next", "Next", 2, "后".repeat(20_000), 1)
+    ];
+    const nearby = createProjectContextContributors(new MutableReader(data)).find((item) => item.id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby)!;
+    const result = await nearby.contribute({ selectedText: "目标", anchor: { documentId: "chapter-1", revision: 7, from: 30_001, to: 30_003, quote: "目标" } }, project);
+    const fragments = (result[0].content as { fragments: Array<{ text: string }> }).fragments;
+
+    expect(fragments.map((fragment) => [...fragment.text].length)).toEqual([5_000, 40_000, 5_000]);
+  });
+
+  it("redistributes unused active capacity evenly to adjacent chapters", async () => {
+    const data = fixture();
+    data.documents = [
+      document("previous", "Previous", 0, "前".repeat(30_000), 1),
+      document("chapter-1", "Active", 1, `${"中".repeat(4_999)}目标${"中".repeat(4_999)}`, 7),
+      document("next", "Next", 2, "后".repeat(30_000), 1)
+    ];
+    const nearby = createProjectContextContributors(new MutableReader(data)).find((item) => item.id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby)!;
+    const result = await nearby.contribute({ selectedText: "目标", anchor: { documentId: "chapter-1", revision: 7, from: 5_000, to: 5_002, quote: "目标" } }, project);
+    const fragments = (result[0].content as { fragments: Array<{ text: string }> }).fragments;
+
+    expect(fragments.map((fragment) => [...fragment.text].length)).toEqual([20_000, 10_000, 20_000]);
+  });
+
+  it("redistributes to one neighbor and reports code-point ranges for non-BMP text", async () => {
+    const data = fixture();
+    data.documents = [
+      document("chapter-1", "Active", 0, `🌊${"中".repeat(9_997)}目标`, 7),
+      document("next", "Next", 1, "🌊".repeat(50_000), 1)
+    ];
+    const nearby = createProjectContextContributors(new MutableReader(data)).find((item) => item.id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby)!;
+    const result = await nearby.contribute({ selectedText: "目标", anchor: { documentId: "chapter-1", revision: 7, from: 10_000, to: 10_002, quote: "目标" } }, project);
+    const fragments = (result[0].content as { fragments: Array<{ text: string; includedStart: number; includedEnd: number; complete: boolean }> }).fragments;
+
+    expect(fragments.map((fragment) => [...fragment.text].length)).toEqual([10_000, 40_000]);
+    expect(fragments[0]).toMatchObject({ includedStart: 0, includedEnd: 10_000, complete: true });
+    expect(fragments[1]).toMatchObject({ includedStart: 0, includedEnd: 40_000, complete: false });
+  });
+
+  it("uses the Provider tokenizer to reduce the first manuscript request before sending", async () => {
+    const data = fixture();
+    data.documents = [document("chapter-1", "Active", 0, `${"中".repeat(5_000)}目标${"中".repeat(5_000)}`, 7)];
+    const reader = new MutableReader(data);
+    const provider = new FakeProvider([toolCallEvents("terminal", "finish_context_test", { answer: "done" })]);
+    provider.capabilities = () => ({ ...FakeProvider.prototype.capabilities(), contextWindow: 2_000, maxOutputTokens: 200 });
+    provider.countTokens = async (request) => ({ inputTokens: JSON.stringify(request.messages).length });
+    const runtime = new AgentRuntime({ provider, tools: [], contextContributors: createProjectContextContributors(reader), executionJournal: new MemoryExecutionJournal() });
+    const task: TaskProfile<Record<string, unknown>, { answer: string }> = {
+      id: "admission", version: "1", input: defineSchema("1", z.object({ selectedText: z.string(), anchor: z.unknown() }).strict()),
+      objective: "fit", instructions: [], context: { contributors: [PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby], availableSources: [] }, tools: [],
+      primaryTerminal: { name: "finish_context_test", description: "finish", input: defineSchema("1", z.object({ answer: z.string() }).strict()) },
+      providerRequirements: ["native-tools"], activityMappingKey: "test"
+    };
+    await runtime.start(task, { selectedText: "目标", anchor: { documentId: "chapter-1", revision: 7, from: 5_001 } }, project).result;
+
+    expect(JSON.stringify(provider.requests[0].messages).length).toBeLessThanOrEqual(1_800);
+    expect(JSON.stringify(provider.requests[0].messages)).toContain("目标");
+  });
+
   it("preserves the exact selected and nearby manuscript text", async () => {
     const contributors = createProjectContextContributors(new MutableReader(fixture()));
     const selectedText = "  湖面很亮。\n";
@@ -270,9 +348,9 @@ describe("project context contributors", () => {
     expect(nearby[0]).toMatchObject({ content: { text: nearbyText } });
   });
 
-  it("derives nearby text from the validated selection position and Provider capacity", async () => {
+  it("centers the bounded nearby window on the validated selection position", async () => {
     const data = fixture();
-    const text = `开头目标${"甲".repeat(1_000)}后段目标${"乙".repeat(1_000)}`;
+    const text = `开头目标${"甲".repeat(60_000)}后段目标${"乙".repeat(60_000)}`;
     data.documents[1].content = content(text);
     const contributors = createProjectContextContributors(new MutableReader(data));
     const secondOccurrence = text.lastIndexOf("目标");
@@ -284,15 +362,16 @@ describe("project context contributors", () => {
       documentRevision: 7
     }, project, { providerContextWindow: 100, reservedOutputTokens: 20 });
 
-    const nearbyText = (nearby[0].content as { text: string }).text;
+    const nearbyText = (nearby[0].content as { fragments: Array<{ documentId: string; text: string }> }).fragments
+      .find((fragment) => fragment.documentId === "chapter-1")!.text;
     expect(nearbyText).toContain("后段目标");
     expect(nearbyText).not.toContain("开头目标");
-    expect(nearbyText.length).toBeLessThanOrEqual(120);
+    expect([...nearbyText].length).toBe(45_000);
   });
 
   it("maps a ProseMirror anchor to the matching repeated selection", async () => {
     const data = fixture();
-    const text = `开头目标${"甲".repeat(1_000)}后段目标${"乙".repeat(1_000)}`;
+    const text = `开头目标${"甲".repeat(60_000)}后段目标${"乙".repeat(60_000)}`;
     data.documents[1].content = content(text);
     const contributors = createProjectContextContributors(new MutableReader(data));
     const secondOccurrence = text.lastIndexOf("目标");
@@ -302,7 +381,8 @@ describe("project context contributors", () => {
       anchor: { documentId: "chapter-1", revision: 7, from: secondOccurrence + 1 }
     }, project, { providerContextWindow: 100, reservedOutputTokens: 20 });
 
-    const nearbyText = (nearby[0].content as { text: string }).text;
+    const nearbyText = (nearby[0].content as { fragments: Array<{ documentId: string; text: string }> }).fragments
+      .find((fragment) => fragment.documentId === "chapter-1")!.text;
     expect(nearbyText).toContain("后段目标");
     expect(nearbyText).not.toContain("开头目标");
   });
@@ -317,7 +397,8 @@ describe("project context contributors", () => {
       selectionStart: text.indexOf("目标")
     }, project, { providerContextWindow: 100, reservedOutputTokens: 20 });
 
-    expect((nearby[0].content as { text: string }).text.startsWith("首字")).toBe(true);
+    const nearbyText = (nearby[0].content as { fragments: Array<{ text: string }> }).fragments[0].text;
+    expect(nearbyText.startsWith("首字")).toBe(true);
   });
 
   it("changes the annotation source version when the annotation snapshot changes", async () => {
@@ -334,6 +415,26 @@ describe("project context contributors", () => {
 });
 
 describe("project read tools", () => {
+  it("paginates manuscript text by Unicode code point without splitting emoji", async () => {
+    const data = fixture();
+    data.documents = [document("chapter-1", "", 0, "🌊甲", 7)];
+    const first = await runPage(new MutableReader(data), "read_chapter", { documentId: "chapter-1", targetChars: 1 });
+    const item = first.items[0] as { text: string; startChar: number; endChar: number };
+
+    expect(item).toEqual(expect.objectContaining({ text: "🌊", startChar: 0, endChar: 1 }));
+  });
+
+  it("reads StoryInfo as a separate author-owned versioned source", async () => {
+    const data = fixture();
+    data.storyInfo = { ...data.storyInfo, title: "湖", description: "结尾前不揭示死亡", revision: 3 };
+    const result = await runPage(new MutableReader(data), "read_story_info", {});
+
+    expect(result).toMatchObject({
+      items: [{ title: "湖", description: "结尾前不揭示死亡" }],
+      sourceVersions: [{ source: "story-info", id: "project-a", revision: 3 }]
+    });
+  });
+
   it("reports manuscript statistics in chapter order without exposing another project", async () => {
     const page = await runPage(new MutableReader(fixture()), "get_manuscript_stats", {});
     expect(page.complete).toBe(true);
@@ -472,6 +573,21 @@ describe("project read tools", () => {
     })).resolves.toMatchObject({ ok: false, code: "stale-cursor" });
   });
 
+  it("rejects a chapter cursor after its title or project structure revision changes", async () => {
+    const data = fixture();
+    data.documents = [document("chapter-1", "旧标题", 0, "水".repeat(20_000), 7)];
+    const reader = new MutableReader(data);
+    const read = tool(reader, "read_chapter");
+    const first = await read.run({ documentId: "chapter-1", targetChars: 1_000 }, context()) as ContextPage;
+    reader.data.documents[0].title = "新标题";
+    reader.data.project.structureRevision += 1;
+
+    await expect(read.validate?.({ documentId: "chapter-1", cursor: first.nextCursor }, context())).resolves.toMatchObject({
+      ok: false,
+      code: "stale-cursor"
+    });
+  });
+
   it("rejects a cursor whose offset was modified", async () => {
     const data = fixture();
     data.documents = [document("chapter-1", "第一章", 1, "水".repeat(20_000), 7)];
@@ -517,7 +633,7 @@ describe("project read tools", () => {
     const read = tool(reader, "read_manuscript_range");
 
     await expect(read.run({ documentId: "chapter-1", startBlockId: "block-1", endBlockId: "block-1" }, context())).resolves.toMatchObject({
-      items: [expect.objectContaining({ text: " 第二段", startChar: 6, endChar: 10 })]
+      items: [expect.objectContaining({ text: " 第二段 ", startChar: 8, endChar: 13 })]
     });
   });
 

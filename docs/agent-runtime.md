@@ -5,7 +5,7 @@
 - Product surface: Stuck? first; chapter review, character discussion, AI comments, reader understanding, and cruising later
 - Documentation rule: this document may replace the Agent runtime section of `docs/architecture.md` only after the implementation and acceptance criteria described here pass
 
-Implementation note (2026-08-31): the author explicitly deferred *The Lake* acceptance because separate editor and frontend defects remain, and explicitly authorized deletion of the legacy `AgentCore` and local integration. This exception changes sequencing, not the outstanding product-acceptance status.
+Historical implementation note (2026-08-31): the author deferred *The Lake* acceptance and authorized deletion of the legacy `AgentCore` before that acceptance. The later writing-experience increment addressed the separate editor and frontend work that blocked the test, but *The Lake* product acceptance itself remains outstanding. Current status is tracked in `docs/v0.md`.
 
 ## 1. Decision
 

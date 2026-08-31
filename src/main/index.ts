@@ -5,6 +5,8 @@ import { ProjectService } from "../app/projectService";
 import { RuntimeStuckService } from "../app/runtimeStuck";
 import { TagService } from "../app/tagService";
 import { ProjectMemoryService } from "../app/projectMemory";
+import { PreferenceService } from "../app/preferenceService";
+import { StoryInfoService } from "../app/storyInfoService";
 import { channels } from "../shared/channels";
 import { SqliteStore } from "../storage/SqliteStore";
 import { AgentRuntime } from "../runtime/runtime";
@@ -34,7 +36,9 @@ app.whenReady().then(async () => {
     document: new DocumentService(store),
     stuck: new RuntimeStuckService(store, runtime),
     tag: new TagService(store),
-    memory: new ProjectMemoryService(store)
+    memory: new ProjectMemoryService(store),
+    preferences: new PreferenceService(store),
+    storyInfo: new StoryInfoService(store)
   };
   const openWindow = (): void => {
     clearIpc();

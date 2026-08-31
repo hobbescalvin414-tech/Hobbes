@@ -1,10 +1,11 @@
-import type { Document, DocumentContent } from "../../domain/document";
+import type { Document, DocumentContent, DocumentRecovery, SaveDocumentResult } from "../../domain/document";
 
 export type SaveState = "saved" | "saving" | "error";
 export type SaveStatus = { state: SaveState; error?: string };
 
 type Entry = {
   revision: number;
+  baseContent: DocumentContent;
   content: DocumentContent;
   dirty: boolean;
   timer: ReturnType<typeof setTimeout> | null;
@@ -13,28 +14,33 @@ type Entry = {
 
 export class DocumentSaveQueue {
   private readonly entries = new Map<string, Entry>();
+  private disposed = false;
 
   constructor(
     private readonly save: (input: {
       id: string;
       content: DocumentContent;
       expectedRevision: number;
-    }) => Promise<Document>,
+      baseContent: DocumentContent;
+    }) => Promise<SaveDocumentResult | Document>,
     private readonly onSaved: (document: Document, latestContent: DocumentContent) => void,
     private readonly onState: (id: string, status: SaveStatus) => void,
-    private readonly delayMs = 500
+    private readonly delayMs = 500,
+    private readonly onRecovered: (recovery: DocumentRecovery, document: Document) => void = () => undefined
   ) {}
 
   track(document: Document): void {
-    if (!this.entries.has(document.id)) {
-      this.entries.set(document.id, {
-        revision: document.revision,
-        content: document.content,
-        dirty: false,
-        timer: null,
-        running: null
-      });
-    }
+    if (this.disposed) throw new Error("Save queue is disposed");
+    const existing = this.entries.get(document.id);
+    if (existing?.running || existing?.dirty) return;
+    this.entries.set(document.id, {
+      revision: document.revision,
+      baseContent: document.content,
+      content: document.content,
+      dirty: false,
+      timer: null,
+      running: null
+    });
   }
 
   change(id: string, content: DocumentContent): void {
@@ -70,25 +76,44 @@ export class DocumentSaveQueue {
     await Promise.all([...this.entries.keys()].map((id) => this.flush(id)));
   }
 
+  dispose(): void {
+    this.disposed = true;
+    for (const entry of this.entries.values()) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+  }
+
   private async drain(id: string, entry: Entry): Promise<void> {
     try {
       while (entry.dirty) {
         entry.dirty = false;
         const content = entry.content;
         const expectedRevision = entry.revision;
-        const saved = await this.save({ id, content, expectedRevision });
-        if (saved.revision !== expectedRevision + 1) {
+        const rawResult = await this.save({ id, content, expectedRevision, baseContent: entry.baseContent });
+        const result: SaveDocumentResult = "status" in rawResult ? rawResult : { status: "saved", document: rawResult };
+        if (result.status === "recovered") {
+          entry.revision = result.document.revision;
+          entry.baseContent = result.document.content;
+          entry.dirty = false;
+          if (!this.disposed) this.onRecovered(result.recovery, result.document);
+          if (!this.disposed) this.onState(id, { state: "error", error: "Document divergent conflict; local recovery saved" });
+          return;
+        }
+        const saved = result.document;
+        if (saved.revision !== expectedRevision + 1 && saved.revision !== expectedRevision) {
           throw new Error(
             `Invalid saved revision for ${id}: expected ${expectedRevision + 1}, received ${saved.revision}`
           );
         }
         entry.revision = saved.revision;
-        this.onSaved(saved, entry.content);
+        entry.baseContent = saved.content;
+        if (!this.disposed) this.onSaved(saved, entry.content);
       }
-      this.onState(id, { state: "saved" });
+      if (!this.disposed) this.onState(id, { state: "saved" });
     } catch (error) {
       entry.dirty = true;
-      this.onState(id, {
+      if (!this.disposed) this.onState(id, {
         state: "error",
         error: error instanceof Error ? error.message : "Document save failed"
       });
@@ -97,6 +122,7 @@ export class DocumentSaveQueue {
   }
 
   private get(id: string): Entry {
+    if (this.disposed) throw new Error("Save queue is disposed");
     const entry = this.entries.get(id);
     if (!entry) throw new Error(`Document is not tracked: ${id}`);
     return entry;

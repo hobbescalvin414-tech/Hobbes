@@ -1,0 +1,29 @@
+import { useEffect, useState } from "react";
+import type { StoryInfo } from "../../../domain/storyInfo";
+
+export function StoryInfoDialog({ value, onClose, onSave, onDirtyChange }: {
+  value: StoryInfo;
+  onClose(): void;
+  onSave(title: string, description: string): Promise<StoryInfo>;
+  onDirtyChange(dirty: boolean): void;
+}): React.JSX.Element {
+  const [title, setTitle] = useState(value.title);
+  const [description, setDescription] = useState(value.description);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const dirty = title !== value.title || description !== value.description;
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+  return <div className="story-overlay"><section className="story-info" role="dialog" aria-label="故事信息"><header><h2>故事信息</h2><button onClick={() => dirty ? setConfirmClose(true) : onClose()}>关闭</button></header>
+    <label>小说标题<input value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} /></label>
+    <label>整体说明<textarea value={description} maxLength={20_000} rows={12} onChange={(event) => setDescription(event.target.value)} /></label>
+    <p className="story-hint">可以写故事背景、人物、叙事视角、基调、重要约束，或任何希望 Hobbes 理解的内容。</p>
+    {error && <p className="error">{error}</p>}
+    {confirmClose && <div className="discard-check"><span>放弃未保存的修改？</span><button onClick={onClose}>放弃</button><button onClick={() => setConfirmClose(false)}>继续编辑</button></div>}
+    <div className="actions"><button disabled={saving || !dirty} onClick={() => { setSaving(true); setError(null); void onSave(title, description).then(() => onClose()).catch((cause) => setError(message(cause, "无法保存故事信息"))).finally(() => setSaving(false)); }}>{saving ? "保存中" : "保存"}</button></div>
+  </section></div>;
+}
+
+function message(cause: unknown, fallback: string): string {
+  return cause instanceof Error ? cause.message : fallback;
+}
