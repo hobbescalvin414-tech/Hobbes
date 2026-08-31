@@ -1,5 +1,6 @@
-import type { AuthorTag, TextAnchor } from "../domain/annotation";
+import type { Annotation, AuthorTag, TextAnchor, TrashedAnnotation } from "../domain/annotation";
 import { getDocumentText } from "../domain/document";
+import { normalizeManuscriptWhitespace } from "../domain/manuscript";
 import type { Store } from "../storage/Store";
 
 export type TagInput = {
@@ -20,16 +21,26 @@ export class TagService {
     if (!document) {
       throw new Error("Document not found");
     }
-    if (!getDocumentText(document.content).includes(input.selection.quote)) {
+    if (!normalizeManuscriptWhitespace(getDocumentText(document.content)).includes(normalizeManuscriptWhitespace(input.selection.quote))) {
       throw new Error("Selection does not match the saved document");
     }
     const anchor: TextAnchor = { documentId: document.id, revision: document.revision, ...input.selection };
     return this.store.saveTag(document.projectId, { text: input.text.trim(), anchor });
   }
 
-  delete(id: string): void {
-    if (!this.store.deleteAnnotation(id)) {
+  delete(projectId: string, id: string): void {
+    if (!this.store.deleteAnnotation(projectId, id)) {
       throw new Error("Annotation not found");
     }
+  }
+
+  listTrash(projectId: string): TrashedAnnotation[] {
+    return this.store.listTrashedAnnotations(projectId);
+  }
+
+  restore(projectId: string, id: string): Annotation {
+    const trashed = this.listTrash(projectId).find((annotation) => annotation.id === id);
+    if (!trashed) throw new Error("Annotation not found in trash");
+    return this.store.restoreAnnotation(projectId, id);
   }
 }

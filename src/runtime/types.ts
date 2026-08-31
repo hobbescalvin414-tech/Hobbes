@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from "../shared/json";
+import type { ProjectData } from "../domain/project";
 import type { AuditLog, ContentRef, ContentReferenceStore, TraceSink } from "./persistence";
 import type { Schema } from "./schema";
 
@@ -147,6 +148,8 @@ export type ProjectContext = {
   projectId: string;
   currentDocumentId: string;
   currentDocumentRevision: number;
+  structureRevision?: number;
+  snapshot?: ProjectData;
 };
 
 export type SourceVersion = {
@@ -166,7 +169,7 @@ export type EvidenceRecord = {
   contentHash: string;
 };
 
-export type AuthorityClass = "current-author" | "manuscript" | "author-annotation" | "project-memory" | "ai-inference";
+export type AuthorityClass = "current-author" | "author-story-info" | "manuscript" | "author-annotation" | "project-memory" | "ai-inference";
 
 export type ContextContribution = {
   kind: string;
@@ -200,6 +203,7 @@ export type AccessScope =
   | "manuscript:read"
   | "author-annotations:read"
   | "project-memory:read"
+  | "story-info:read"
   | "runtime-content:read"
   | "application-action:request";
 

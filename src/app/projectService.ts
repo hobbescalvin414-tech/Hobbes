@@ -1,10 +1,29 @@
-import type { ProjectData } from "../domain/project";
+import type { ManuscriptMode, ProjectData, ProjectSummary } from "../domain/project";
 import type { Store } from "../storage/Store";
 
 export class ProjectService {
   constructor(private readonly store: Store) {}
 
-  open(): ProjectData {
-    return this.store.openProject();
+  list(): ProjectSummary[] {
+    return this.store.listProjects();
+  }
+
+  lastOpened(): string | null {
+    return this.store.getLastOpenedProjectId();
+  }
+
+  create(template: ManuscriptMode, projectTitle?: string): ProjectData {
+    const title = projectTitle?.trim() || "未命名项目";
+    const project = this.store.createProject({ template, projectTitle: title });
+    this.store.setLastOpenedProjectId(project.project.id);
+    return project;
+  }
+
+  open(projectId?: string): ProjectData {
+    const resolved = projectId ?? this.store.getLastOpenedProjectId() ?? this.store.listProjects()[0]?.id;
+    if (!resolved) throw new Error("Project not found");
+    const project = this.store.getProject(resolved);
+    this.store.setLastOpenedProjectId(resolved);
+    return project;
   }
 }

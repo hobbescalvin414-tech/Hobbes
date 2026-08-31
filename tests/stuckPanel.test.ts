@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { presentStuckError, resolveStuckSessionId } from "../src/renderer/src/stuck/StuckPanel";
+import { presentStuckError, resolveStuckSessionId } from "../src/renderer/src/stuck/presentation";
 
 describe("StuckPanel session cleanup", () => {
   it("falls back to the preallocated session while the start response is pending", () => {

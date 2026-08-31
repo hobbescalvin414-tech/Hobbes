@@ -30,8 +30,21 @@ function parseStuckActivityMessage(value: unknown): StuckActivityMessage {
 }
 
 const api: HobbesApi = {
-  openProject: () => ipcRenderer.invoke(channels.openProject),
+  listProjects: () => ipcRenderer.invoke(channels.listProjects),
+  lastOpenedProject: () => ipcRenderer.invoke(channels.lastOpenedProject),
+  openProject: (input) => ipcRenderer.invoke(channels.openProject, input),
+  createProject: (input) => ipcRenderer.invoke(channels.createProject, input),
   saveDocument: (input) => ipcRenderer.invoke(channels.saveDocument, input),
+  getDocumentRecovery: (input) => ipcRenderer.invoke(channels.getDocumentRecovery, input),
+  resolveDocumentRecovery: (input) => ipcRenderer.invoke(channels.resolveDocumentRecovery, input),
+  createDocument: (input) => ipcRenderer.invoke(channels.createDocument, input),
+  renameDocument: (input) => ipcRenderer.invoke(channels.renameDocument, input),
+  listTrashedDocuments: (input) => ipcRenderer.invoke(channels.listTrashedDocuments, input),
+  moveDocumentToTrash: (input) => ipcRenderer.invoke(channels.moveDocumentToTrash, input),
+  restoreDocument: (input) => ipcRenderer.invoke(channels.restoreDocument, input),
+  updateStoryInfo: (input) => ipcRenderer.invoke(channels.updateStoryInfo, input),
+  getEditorPreferences: () => ipcRenderer.invoke(channels.getEditorPreferences),
+  updateEditorPreferences: (input) => ipcRenderer.invoke(channels.updateEditorPreferences, input),
   onCloseRequested: (callback) => {
     const listener = (): void => callback();
     ipcRenderer.on(channels.closeRequested, listener);
@@ -40,6 +53,8 @@ const api: HobbesApi = {
   closeReady: () => ipcRenderer.invoke(channels.closeReady),
   addTag: (input) => ipcRenderer.invoke(channels.addTag, input),
   deleteTag: (input) => ipcRenderer.invoke(channels.deleteTag, input),
+  listTrashedTags: (input) => ipcRenderer.invoke(channels.listTrashedTags, input),
+  restoreTag: (input) => ipcRenderer.invoke(channels.restoreTag, input),
   startStuck: (input) => ipcRenderer.invoke(channels.startStuck, input),
   replyStuck: (input) => ipcRenderer.invoke(channels.replyStuck, input),
   cancelStuck: (input) => ipcRenderer.invoke(channels.cancelStuck, input),

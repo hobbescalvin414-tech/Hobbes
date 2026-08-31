@@ -16,41 +16,27 @@ export type Document = {
   updatedAt: string;
 };
 
+export type DocumentRecovery = {
+  documentId: string;
+  baseRevision: number;
+  content: DocumentContent;
+  updatedAt: string;
+};
+
+export type TrashedDocument = Document & {
+  deletedAt: string;
+};
+
+export type SaveDocumentResult =
+  | { status: "saved"; document: Document }
+  | { status: "recovered"; document: Document; recovery: DocumentRecovery };
+
 export const emptyDocumentContent = (): DocumentContent => ({
   schemaVersion: 1,
   value: {
     type: "doc",
-    content: [
-      {
-        type: "paragraph",
-        content: [{ type: "text", text: "从这里开始写你的故事。" }]
-      }
-    ]
+    content: [{ type: "paragraph" }]
   }
 });
 
-export function getDocumentText(content: DocumentContent): string {
-  const parts: string[] = [];
-
-  const read = (value: JsonValue): void => {
-    if (Array.isArray(value)) {
-      value.forEach(read);
-      return;
-    }
-    if (!value || typeof value !== "object") {
-      return;
-    }
-    if (typeof value.text === "string") {
-      parts.push(value.text);
-    }
-    if (Array.isArray(value.content)) {
-      value.content.forEach(read);
-      if (["paragraph", "heading", "blockquote", "listItem"].includes(String(value.type))) {
-        parts.push("\n");
-      }
-    }
-  };
-
-  read(content.value);
-  return parts.join("").trim();
-}
+export { getDocumentText } from "./manuscript";

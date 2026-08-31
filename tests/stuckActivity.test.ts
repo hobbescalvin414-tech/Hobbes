@@ -26,13 +26,13 @@ describe("Stuck activity projection", () => {
     });
     projector.accept({ type: "context/preparing", invocationId: "invocation", activityKey: "manuscript.focus" });
     vi.advanceTimersByTime(400);
-    expect(updates).toEqual([{ phase: "question", status: "reading-selection", label: "正在整理当前选区……" }]);
+    expect(updates).toEqual([{ phase: "question", status: "reading-selection", label: "Hobbes 正在阅读" }]);
 
     projector.accept({ type: "provider/requested", invocationId: "invocation", requestId: "request" });
-    vi.advanceTimersByTime(119);
+    vi.advanceTimersByTime(599);
     expect(updates).toHaveLength(1);
     vi.advanceTimersByTime(1);
-    expect(updates.at(-1)).toEqual({ phase: "question", status: "thinking", label: "正在组织一个关键问题……" });
+    expect(updates.at(-1)).toEqual({ phase: "question", status: "thinking", label: "Hobbes 正在冥思苦想" });
 
     projector.finish();
     vi.advanceTimersByTime(599);
@@ -45,8 +45,8 @@ describe("Stuck activity projection", () => {
     const updates: unknown[] = [];
     const projector = new StuckActivityProjector("note", (activity) => updates.push(activity));
     projector.accept({ type: "provider/requested", invocationId: "invocation", requestId: "request" });
-    vi.advanceTimersByTime(4_000);
-    expect(updates.at(-1)).toEqual({ phase: "note", status: "still-working", label: "仍在处理中……" });
+    vi.advanceTimersByTime(4_120);
+    expect(updates.at(-1)).toEqual({ phase: "note", status: "still-working", label: "Hobbes 正在打瞌睡" });
   });
 
   it("never projects call IDs, arguments, protocol categories, or provider details", () => {
@@ -57,7 +57,7 @@ describe("Stuck activity projection", () => {
       toolName: "private-internal-name",
       activityKey: "manuscript.search"
     });
-    expect(projected).toEqual({ phase: "question", status: "searching-manuscript", label: "正在查找相关段落……" });
+    expect(projected).toEqual({ phase: "question", status: "searching-manuscript", label: "Hobbes 正在阅读" });
     expect(JSON.stringify(projected)).not.toContain("secret");
     expect(projectActivity("question", {
       type: "protocol/repairing",

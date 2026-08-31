@@ -30,11 +30,17 @@ Useful outcome signals include sustained manuscript edits, return after interrup
 
 ### Writing
 
-The manuscript dominates. Hobbes does not run an open-ended visible conversation. Future proactive behavior, if validated, must remain low-attention and must never interrupt typing or saving.
+The manuscript dominates. Authors may keep a story as one continuous body or as ordered chapters; both forms use the same durable manuscript model. Project navigation, structure controls, word counts, display settings, annotations, and AI activity remain visually subordinate to writing.
 
-### Stuck?
+In chapter projects, removing a chapter means moving it to a recoverable wastebasket. The chapter keeps its identity, manuscript, revision, title, and annotations, but leaves the active writing flow, full-manuscript statistics, and Agent context. A chapter project always retains at least one active chapter. The single full-manuscript body cannot be removed. Individual author annotations use the same recoverable removal language; permanent deletion is not exposed.
 
-The author selects a passage and opens **Stuck?**:
+StoryInfo lets the author explicitly state the novel title and a free-form overall description. It is author-owned context, not AI memory, and may be left empty. Display preferences are device-level and never become manuscript or Agent context.
+
+Hobbes does not run an open-ended visible conversation. Future proactive behavior, if validated, must remain low-attention and must never interrupt typing or saving.
+
+### 和 Hobbes 交换一下意见
+
+The author selects a passage and opens **卡住了？**:
 
 1. The author describes the difficulty.
 2. Hobbes names something specific the passage already accomplishes and asks one focusing question.
@@ -42,17 +48,20 @@ The author selects a passage and opens **Stuck?**:
 4. Hobbes produces a concise marginal-note draft that responds to the author's need and answer.
 5. The author saves or discards it; saving creates an anchored `author-note` and never changes manuscript text.
 
-The visible exchange is deliberately bounded. Hobbes speaks as a practical writing partner, uses concrete and direct language, and avoids abstract literary jargon. In the first turn it starts from the selection, nearby text, preloaded annotations, and preloaded project memory; if more context is necessary, it may make at most one size check, one additional manuscript-content read, and one relevant-annotation read before it must respond. Manuscript search is not available to Stuck?. The second turn uses already assembled context and does not continue exploring.
+The visible exchange is deliberately bounded. Hobbes speaks as a practical writing partner, uses concrete and direct language, and avoids abstract literary jargon. The first turn starts from an immutable snapshot containing the selection, bounded nearby manuscript, StoryInfo, annotations, and Project Memory; if more context is necessary, it may make at most one size check, one additional manuscript-content read, and one relevant-annotation read before it must respond. Manuscript search is not available to this flow. The second turn reuses the same snapshot and does not continue exploring.
+
+Annotations, Hobbes, and Project Memory share one resizable right sidebar. Closing or switching its tabs does not cancel active model work or discard an unfinished draft. Paragraph-end bookmarks reopen the annotation tab at the relevant note.
 
 ### Project understanding
 
-Stuck? does not create or modify project memory. Memory-building remains a separate future workflow. Existing memory is a readable working hypothesis, not an instruction file or canonical truth; the author can inspect, correct, forget, clear, or undo it.
+The exchange does not create or modify project memory. Memory-building remains a separate future workflow. Existing memory is a readable working hypothesis, not an instruction file or canonical truth; the author can inspect, correct, forget, clear, or undo it.
 
 Authority is:
 
 ```text
 current explicit author statement
-  > current manuscript and author annotations
+  > saved StoryInfo and author annotations
+  > current manuscript evidence
   > older active project memory
   > AI inference
 ```
@@ -66,7 +75,8 @@ Return briefs, focused review, optional generated prose, reader-understanding vi
 ## Durable objects
 
 - **Manuscript:** author-owned work.
-- **Author annotation:** explicit intent or note anchored to the manuscript; highest durable authority.
+- **StoryInfo:** author-owned novel title and overall description; explicit project context for the author and Agent.
+- **Author annotation:** explicit passage-level intent or note anchored to the manuscript.
 - **Project memory:** AI-owned, project-scoped, revisable working understanding.
 - **Inspiration card:** an unplaced image, line, scene, or possibility; desired but not implemented in V0.
 - **AI observation/comment:** a future AI-owned artifact with evidence and freshness; not an author annotation.

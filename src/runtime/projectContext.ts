@@ -1,7 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { getDocumentText, type Document } from "../domain/document";
+import { projectManuscript, proseMirrorPositionToUtf16Offset, utf16OffsetToCodePointOffset } from "../domain/manuscript";
 import type { ProjectData } from "../domain/project";
+import { countManuscriptWords } from "../domain/wordCount";
 import type { Store } from "../storage/Store";
 import { defineSchema } from "./schema";
 import type {
@@ -18,14 +20,14 @@ const MAX_TARGET_CHARS = 1_000_000;
 const DEFAULT_PAGE_SIZE = 25;
 const CURSOR_SECRET = randomBytes(32);
 const CHARS_PER_TOKEN = 3;
-const NEARBY_CONTEXT_SHARE = 0.5;
 
 export const PROJECT_CONTEXT_CONTRIBUTOR_IDS = {
   focus: "FocusManuscriptContext",
   nearby: "GenerousNearbyManuscriptContext",
   authorInput: "CurrentAuthorInputContext",
   annotations: "AuthorAnnotationsContext",
-  memory: "ProjectMemoryContext"
+  memory: "ProjectMemoryContext",
+  storyInfo: "StoryInfoContext"
 } as const;
 
 type Cursor = {
@@ -47,9 +49,7 @@ export interface ProjectContextReader {
 export function createStoreProjectReader(store: Store): ProjectContextReader {
   return {
     read(projectId) {
-      const project = store.openProject();
-      if (project.project.id !== projectId) throw new Error("Project not found");
-      return project;
+      return store.getProject(projectId);
     }
   };
 }
@@ -63,20 +63,25 @@ export function createProjectContextContributors(reader: ProjectContextReader): 
       if (!selectedText) return [];
       return [manuscriptContribution("focus-manuscript", selectedText, document)];
     }),
-    contributor(PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby, async (input, project, context) => {
+    contributor(PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby, async (input, project) => {
       const data = readProject(reader, project);
       const document = currentDocument(data, project);
       const selectedText = stringField(input, "selectedText");
       const supplied = stringField(input, "nearbyText");
       const text = getDocumentText(document.content);
       const anchor = selectionAnchor(input, document, text, selectedText);
-      const nearbyText = supplied || (anchor === undefined ? "" : adaptiveNearbyText(
-        text,
-        anchor,
-        nearbyTargetChars(context?.providerContextWindow ?? 64_000, context?.reservedOutputTokens ?? 8_192)
-      ));
-      if (!nearbyText) return [];
-      return [manuscriptContribution("nearby-manuscript", nearbyText, document)];
+      if (supplied) return [manuscriptContribution("nearby-manuscript", supplied, document)];
+      if (anchor === undefined) return [];
+      const window = manuscriptWindow(data, document, anchor, 50_000);
+      return [{
+        kind: "nearby-manuscript",
+        content: window,
+        authority: "manuscript",
+        sourceVersions: [
+          { source: "project-structure", id: data.project.id, revision: data.project.structureRevision },
+          ...window.fragments.map((fragment) => ({ source: "manuscript", id: fragment.documentId, revision: fragment.revision }))
+        ]
+      }];
     }),
     contributor(PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput, async (input) => {
       const content = Object.fromEntries(
@@ -113,6 +118,16 @@ export function createProjectContextContributors(reader: ProjectContextReader): 
         authority: "project-memory",
         sourceVersions: [{ source: "project-memory", id: project.projectId, revision: data.memory.generation }]
       }];
+    }),
+    contributor(PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo, async (_input, project) => {
+      const data = readProject(reader, project);
+      if (!data.storyInfo.title && !data.storyInfo.description) return [];
+      return [{
+        kind: "story-info",
+        content: { title: data.storyInfo.title, description: data.storyInfo.description },
+        authority: "author-story-info",
+        sourceVersions: [{ source: "story-info", id: project.projectId, revision: data.storyInfo.revision }]
+      }];
     })
   ];
 }
@@ -125,7 +140,8 @@ export function createProjectReadTools(reader: ProjectContextReader): ToolDefini
     rangeTool(reader),
     searchTool(reader),
     annotationsTool(reader),
-    projectMemoryTool(reader)
+    projectMemoryTool(reader),
+    storyInfoTool(reader)
   ] as ToolDefinition<unknown, unknown>[];
 }
 
@@ -189,7 +205,7 @@ function manuscriptStatsTool(reader: ProjectContextReader): ToolDefinition<unkno
         order: document.order,
         revision: document.revision,
         characterCount: [...text].length,
-        wordCount: wordCount(text),
+        wordCount: countManuscriptWords(text),
         annotationCount: chapterAnnotations.length,
         annotationCounts: countAnnotations(chapterAnnotations)
       };
@@ -207,7 +223,7 @@ function manuscriptStatsTool(reader: ProjectContextReader): ToolDefinition<unkno
     return page(
       [project, ...chapters.map((chapter) => ({ scope: "chapter", ...chapter }))],
       undefined,
-      [...documents.map(documentVersion), annotationVersion(data, context.project.projectId)]
+      [structureVersion(data), ...documents.map(documentVersion), annotationVersion(data, context.project.projectId)]
     );
   }, projectValidator(reader));
 }
@@ -225,7 +241,7 @@ function fullManuscriptTool(reader: ProjectContextReader): ToolDefinition<unknow
     const input = targetInput.parse(raw);
     const data = readProject(reader, context.project);
     const documents = orderedDocuments(data);
-    const fingerprint = documentFingerprint(documents);
+    const fingerprint = structureFingerprint(data, documents);
     const cursor = parseCursor(input.cursor, "read_full_manuscript", context.project.projectId, fingerprint);
     let documentIndex = cursor?.documentIndex ?? 0;
     let offset = cursor?.offset ?? 0;
@@ -234,11 +250,12 @@ function fullManuscriptTool(reader: ProjectContextReader): ToolDefinition<unknow
     while (documentIndex < documents.length && remaining > 0) {
       const document = documents[documentIndex];
       const text = getDocumentText(document.content);
-      const excerpt = text.slice(offset, offset + remaining);
+      const excerpt = sliceCodePoints(text, offset, offset + remaining);
       items.push(chapterItem(document, excerpt, offset));
-      remaining -= excerpt.length;
-      offset += excerpt.length;
-      if (offset >= text.length) {
+      const excerptLength = [...excerpt].length;
+      remaining -= excerptLength;
+      offset += excerptLength;
+      if (offset >= [...text].length) {
         documentIndex += 1;
         offset = 0;
       }
@@ -247,8 +264,8 @@ function fullManuscriptTool(reader: ProjectContextReader): ToolDefinition<unknow
     return page(items, complete ? undefined : makeCursor({
       version: 1, tool: "read_full_manuscript", projectId: context.project.projectId,
       fingerprint, documentIndex, offset
-    }), documents.map(documentVersion), !complete);
-  }, cursorValidator(reader, "read_full_manuscript", (data) => documentFingerprint(orderedDocuments(data))));
+    }), [structureVersion(data), ...documents.map(documentVersion)], !complete);
+  }, cursorValidator(reader, "read_full_manuscript", (data) => structureFingerprint(data, orderedDocuments(data))));
 }
 
 function chapterTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
@@ -256,15 +273,15 @@ function chapterTool(reader: ProjectContextReader): ToolDefinition<unknown, unkn
     const input = chapterInput.parse(raw);
     const data = readProject(reader, context.project);
     const document = projectDocument(data, input.documentId);
-    const fingerprint = `${document.id}:${document.revision}`;
+    const fingerprint = `${data.project.structureRevision}:${document.id}:${document.revision}:${document.title}:${document.order}`;
     const offset = parseCursor(input.cursor, "read_chapter", context.project.projectId, fingerprint)?.offset ?? 0;
     const text = getDocumentText(document.content);
-    const excerpt = text.slice(offset, offset + (input.targetChars ?? DEFAULT_TARGET_CHARS));
-    const end = offset + excerpt.length;
-    const complete = end >= text.length;
+    const excerpt = sliceCodePoints(text, offset, offset + (input.targetChars ?? DEFAULT_TARGET_CHARS));
+    const end = offset + [...excerpt].length;
+    const complete = end >= [...text].length;
     return page([chapterItem(document, excerpt, offset)], complete ? undefined : makeCursor({
       version: 1, tool: "read_chapter", projectId: context.project.projectId, fingerprint, offset: end
-    }), [documentVersion(document)], !complete);
+    }), [structureVersion(data), documentVersion(document)], !complete);
   }, documentCursorValidator(reader, "read_chapter", chapterInput));
 }
 
@@ -277,20 +294,22 @@ function rangeTool(reader: ProjectContextReader): ToolDefinition<unknown, unknow
     const start = blockIndex(input.startBlockId, 0, blocks.length);
     const end = blockIndex(input.endBlockId, Math.max(0, blocks.length - 1), blocks.length);
     if (start > end) throw new Error("Invalid manuscript range");
-    const rangeText = blocks.slice(start, end + 1).map((item) => item.text).join("");
+    const manuscriptText = getDocumentText(document.content);
     const rangeStart = blocks[start]?.startChar ?? 0;
-    const fingerprint = `${document.id}:${document.revision}:${start}:${end}`;
+    const rangeEnd = blocks[end]?.endChar ?? rangeStart;
+    const rangeText = sliceCodePoints(manuscriptText, rangeStart, rangeEnd);
+    const fingerprint = `${data.project.structureRevision}:${document.id}:${document.revision}:${document.title}:${document.order}:${start}:${end}`;
     const offset = parseCursor(input.cursor, "read_manuscript_range", context.project.projectId, fingerprint)?.offset ?? 0;
-    const excerpt = rangeText.slice(offset, offset + (input.targetChars ?? DEFAULT_TARGET_CHARS));
-    const nextOffset = offset + excerpt.length;
-    const complete = nextOffset >= rangeText.length;
+    const excerpt = sliceCodePoints(rangeText, offset, offset + (input.targetChars ?? DEFAULT_TARGET_CHARS));
+    const nextOffset = offset + [...excerpt].length;
+    const complete = nextOffset >= [...rangeText].length;
     return page([{
       ...chapterItem(document, excerpt, rangeStart + offset),
       startBlockId: `block-${start}`,
       endBlockId: `block-${end}`
     }], complete ? undefined : makeCursor({
       version: 1, tool: "read_manuscript_range", projectId: context.project.projectId, fingerprint, offset: nextOffset
-    }), [documentVersion(document)], !complete);
+    }), [structureVersion(data), documentVersion(document)], !complete);
   }, async (raw, context) => {
     const input = rangeInput.parse(raw);
     const data = safeRead(reader, context.project);
@@ -305,7 +324,7 @@ function rangeTool(reader: ProjectContextReader): ToolDefinition<unknown, unknow
       end = blockIndex(input.endBlockId, Math.max(0, blocks.length - 1), blocks.length);
     } catch (cause) { return invalid("invalid-range", cause instanceof Error ? cause.message : "Range is invalid"); }
     if (start > end) return invalid("invalid-range", "Range start must not follow range end");
-    try { parseCursor(input.cursor, "read_manuscript_range", context.project.projectId, `${document.id}:${document.revision}:${start}:${end}`); }
+    try { parseCursor(input.cursor, "read_manuscript_range", context.project.projectId, `${data.value.project.structureRevision}:${document.id}:${document.revision}:${document.title}:${document.order}:${start}:${end}`); }
     catch (cause) {
       return invalid("stale-cursor", cause instanceof Error ? cause.message : "Cursor is invalid");
     }
@@ -319,7 +338,7 @@ function searchTool(reader: ProjectContextReader): ToolDefinition<unknown, unkno
     const data = readProject(reader, context.project);
     const selected = selectDocuments(data, input.documentIds);
     const query = input.query.trim();
-    const fingerprint = `${documentFingerprint(selected)}:${JSON.stringify({ query, ids: input.documentIds ?? [] })}`;
+    const fingerprint = `${structureFingerprint(data, selected)}:${JSON.stringify({ query, ids: input.documentIds ?? [] })}`;
     const offset = parseCursor(input.cursor, "search_manuscript", context.project.projectId, fingerprint)?.offset ?? 0;
     const before = input.contextBeforeChars ?? 300;
     const after = input.contextAfterChars ?? 300;
@@ -330,7 +349,7 @@ function searchTool(reader: ProjectContextReader): ToolDefinition<unknown, unkno
     const complete = nextOffset >= matches.length;
     return page(items, complete ? undefined : makeCursor({
       version: 1, tool: "search_manuscript", projectId: context.project.projectId, fingerprint, offset: nextOffset, query
-    }), selected.map(documentVersion), !complete);
+    }), [structureVersion(data), ...selected.map(documentVersion)], !complete);
   }, async (raw, context) => {
     const input = searchInput.parse(raw);
     const data = safeRead(reader, context.project);
@@ -338,7 +357,7 @@ function searchTool(reader: ProjectContextReader): ToolDefinition<unknown, unkno
     let selected: Document[];
     try { selected = selectDocuments(data.value, input.documentIds); }
     catch { return invalid("document-not-in-project", "A requested document is not in the current project"); }
-    const fingerprint = `${documentFingerprint(selected)}:${JSON.stringify({ query: input.query.trim(), ids: input.documentIds ?? [] })}`;
+    const fingerprint = `${structureFingerprint(data.value, selected)}:${JSON.stringify({ query: input.query.trim(), ids: input.documentIds ?? [] })}`;
     try { parseCursor(input.cursor, "search_manuscript", context.project.projectId, fingerprint); }
     catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "Cursor is invalid"); }
     return { ok: true };
@@ -353,7 +372,7 @@ function annotationsTool(reader: ProjectContextReader): ToolDefinition<unknown, 
     const documents = input.documentId ? [projectDocument(data, input.documentId)] : orderedDocuments(data);
     const projectAnnotations = data.annotations.filter((item) => item.projectId === context.project.projectId);
     const annotationSignature = annotationSnapshotSignature(projectAnnotations);
-    const fingerprint = `${documentFingerprint(documents)}:${annotationSignature}:${JSON.stringify(input.kinds ?? [])}`;
+    const fingerprint = `${structureFingerprint(data, documents)}:${annotationSignature}:${JSON.stringify(input.kinds ?? [])}`;
     const offset = parseCursor(input.cursor, "read_annotations", context.project.projectId, fingerprint)?.offset ?? 0;
     const filtered = projectAnnotations.filter((item) =>
       (!input.documentId || item.documentId === input.documentId) && (!input.kinds || input.kinds.includes(item.kind))
@@ -375,7 +394,7 @@ function annotationsTool(reader: ProjectContextReader): ToolDefinition<unknown, 
     const annotationSignature = annotationSnapshotSignature(
       data.value.annotations.filter((item) => item.projectId === context.project.projectId)
     );
-    try { parseCursor(input.cursor, "read_annotations", context.project.projectId, `${documentFingerprint(documents)}:${annotationSignature}:${JSON.stringify(input.kinds ?? [])}`); }
+    try { parseCursor(input.cursor, "read_annotations", context.project.projectId, `${structureFingerprint(data.value, documents)}:${annotationSignature}:${JSON.stringify(input.kinds ?? [])}`); }
     catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "Cursor is invalid"); }
     return { ok: true };
   });
@@ -406,6 +425,17 @@ function projectMemoryTool(reader: ProjectContextReader): ToolDefinition<unknown
   }));
 }
 
+function storyInfoTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
+  return readTool("read_story_info", "Read the author-owned novel title and overall story description.", emptyInput, async (_raw, context) => {
+    const storyInfo = readProject(reader, context.project).storyInfo;
+    return page(
+      [{ title: storyInfo.title, description: storyInfo.description }],
+      undefined,
+      [{ source: "story-info", id: context.project.projectId, revision: storyInfo.revision }]
+    );
+  }, projectValidator(reader));
+}
+
 function readTool(
   name: string,
   description: string,
@@ -421,6 +451,7 @@ function readTool(
     output: pageOutput,
     access: name === "read_annotations" ? ["author-annotations:read"]
       : name === "read_project_memory" ? ["project-memory:read"]
+        : name === "read_story_info" ? ["story-info:read"]
         : ["manuscript:read"],
     effect: "none",
     authority: "observe",
@@ -432,6 +463,7 @@ function readTool(
       key: name === "search_manuscript" ? "manuscript.search"
         : name === "read_annotations" ? "author-annotations.read"
           : name === "read_project_memory" ? "project-memory.read"
+            : name === "read_story_info" ? "story-info.read"
             : name === "get_manuscript_stats" ? "manuscript.stats"
               : "manuscript.read",
       resourceType: name
@@ -446,12 +478,14 @@ function contributor(id: string, contribute: ContextContributor["contribute"]): 
     : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby ? "manuscript.nearby"
       : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput ? "author-input.current"
         : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations ? "author-annotations.read"
-          : "project-memory.read";
+          : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo ? "story-info.read"
+            : "project-memory.read";
   return { id, version: "1", activity: { key }, contribute };
 }
 
 function readProject(reader: ProjectContextReader, project: ProjectContext): ProjectData {
-  const data = reader.read(project.projectId);
+  const data = project.snapshot ? structuredClone(project.snapshot) : reader.read(project.projectId);
+  if (data.project.id !== project.projectId) throw new Error("Project snapshot belongs to a different project");
   currentDocument(data, project);
   return data;
 }
@@ -496,8 +530,16 @@ function documentVersion(document: Document): SourceVersion {
   return { source: "manuscript", id: document.id, revision: document.revision };
 }
 
+function structureVersion(data: ProjectData): SourceVersion {
+  return { source: "project-structure", id: data.project.id, revision: data.project.structureRevision };
+}
+
 function documentFingerprint(documents: readonly Document[]): string {
-  return documents.map((item) => `${item.id}:${item.revision}`).join("|");
+  return documents.map((item) => `${item.id}:${item.revision}:${item.title}:${item.order}`).join("|");
+}
+
+function structureFingerprint(data: ProjectData, documents: readonly Document[]): string {
+  return `${data.project.structureRevision}:${documentFingerprint(documents)}`;
 }
 
 function chapterItem(document: Document, text: string, startChar: number) {
@@ -508,7 +550,7 @@ function chapterItem(document: Document, text: string, startChar: number) {
     revision: document.revision,
     text,
     startChar,
-    endChar: startChar + text.length
+    endChar: startChar + [...text].length
   };
 }
 
@@ -523,11 +565,6 @@ function page(items: unknown[], nextCursor: string | undefined, sourceVersions: 
   };
 }
 
-function nearbyTargetChars(contextWindow: number, reservedOutputTokens: number): number {
-  const availableTokens = Math.max(0, contextWindow - reservedOutputTokens);
-  return Math.max(1, Math.min(MAX_TARGET_CHARS, Math.floor(availableTokens * CHARS_PER_TOKEN * NEARBY_CONTEXT_SHARE)));
-}
-
 function selectionAnchor(input: unknown, document: Document, text: string, selectedText: string): number | undefined {
   if (!selectedText || !input || typeof input !== "object") return undefined;
   const value = input as Record<string, unknown>;
@@ -540,7 +577,7 @@ function selectionAnchor(input: unknown, document: Document, text: string, selec
   const proseMirrorPosition = numberValue(nested?.from) ?? numberValue(value.from);
   const position = explicitPosition ?? (proseMirrorPosition === undefined
     ? undefined
-    : plainTextOffsetAtPosition(document.content.value, proseMirrorPosition));
+    : proseMirrorPositionToUtf16Offset(document.content, proseMirrorPosition));
   if (position === undefined) return undefined;
   const occurrences: number[] = [];
   for (let offset = 0; offset <= text.length;) {
@@ -568,17 +605,59 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function adaptiveNearbyText(text: string, selectionStart: number, targetChars: number): string {
-  if (!text) return "";
-  const center = Math.max(0, Math.min(text.length, selectionStart));
-  const half = Math.floor(targetChars / 2);
-  const start = Math.max(0, center - half);
-  const end = Math.min(text.length, start + targetChars);
-  const paragraphStart = start === 0 ? 0 : text.indexOf("\n", start);
-  const paragraphEnd = end === text.length ? text.length : text.lastIndexOf("\n", end);
-  const boundedStart = start === 0 ? 0 : paragraphStart >= 0 && paragraphStart < center ? paragraphStart + 1 : start;
-  const boundedEnd = paragraphEnd > center ? paragraphEnd : end;
-  return text.slice(boundedStart, Math.max(boundedStart, boundedEnd));
+function manuscriptWindow(data: ProjectData, active: Document, selectionUtf16: number, budget: number) {
+  const documents = orderedDocuments(data);
+  const activeIndex = documents.findIndex((document) => document.id === active.id);
+  const previous = activeIndex > 0 ? documents[activeIndex - 1] : undefined;
+  const next = activeIndex + 1 < documents.length ? documents[activeIndex + 1] : undefined;
+  const activeText = [...getDocumentText(active.content)];
+  const previousText = previous ? [...getDocumentText(previous.content)] : [];
+  const nextText = next ? [...getDocumentText(next.content)] : [];
+  const sides = Number(Boolean(previous)) + Number(Boolean(next));
+  const reserved = Math.min(5_000, sides ? Math.floor(budget / (sides + 1)) : 0);
+  const activeQuota = Math.min(activeText.length, budget - sides * reserved);
+  let previousQuota = previous ? Math.min(previousText.length, reserved) : 0;
+  let nextQuota = next ? Math.min(nextText.length, reserved) : 0;
+  let remaining = budget - activeQuota - previousQuota - nextQuota;
+  while (remaining > 0 && ((previous && previousQuota < previousText.length) || (next && nextQuota < nextText.length))) {
+    const previousRoom = previous ? previousText.length - previousQuota : 0;
+    const nextRoom = next ? nextText.length - nextQuota : 0;
+    const previousAdd = Math.min(previousRoom, Math.ceil(remaining / (previousRoom && nextRoom ? 2 : 1)));
+    previousQuota += previousAdd;
+    remaining -= previousAdd;
+    const nextAdd = Math.min(nextRoom, remaining);
+    nextQuota += nextAdd;
+    remaining -= nextAdd;
+  }
+  const selectionCodePoint = utf16OffsetToCodePointOffset(activeText.join(""), selectionUtf16);
+  const activeStart = Math.max(0, Math.min(activeText.length - activeQuota, selectionCodePoint - Math.floor(activeQuota / 2)));
+  const fragments = [
+    previous && fragment(previous, previousText, previousText.length - previousQuota, previousText.length),
+    fragment(active, activeText, activeStart, activeStart + activeQuota),
+    next && fragment(next, nextText, 0, nextQuota)
+  ].filter((value): value is NonNullable<typeof value> => Boolean(value));
+  return {
+    activeDocumentId: active.id,
+    selectionStart: selectionCodePoint,
+    activePosition: activeIndex + 1,
+    chaptersBefore: activeIndex,
+    chaptersAfter: documents.length - activeIndex - 1,
+    fragments
+  };
+}
+
+function fragment(document: Document, characters: string[], start: number, end: number) {
+  return {
+    documentId: document.id,
+    title: document.title,
+    order: document.order,
+    revision: document.revision,
+    totalCharacters: characters.length,
+    includedStart: start,
+    includedEnd: end,
+    complete: start === 0 && end === characters.length,
+    text: characters.slice(start, end).join("")
+  };
 }
 
 function annotationVersion(data: ProjectData, projectId: string): SourceVersion {
@@ -606,77 +685,13 @@ function numberValue(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
 
-function documentBlocks(document: Document): { id: string; text: string; startChar: number }[] {
-  const value = document.content.value;
-  if (!value || Array.isArray(value) || typeof value !== "object" || !Array.isArray(value.content)) {
-    return [{ id: "block-0", text: getDocumentText(document.content), startChar: 0 }];
-  }
-  const rawBlocks = value.content.map(rawNodeText);
-  if (rawBlocks.length === 0) return [{ id: "block-0", text: "", startChar: 0 }];
-  const rawText = rawBlocks.join("");
-  const leading = rawText.length - rawText.trimStart().length;
-  const contentEnd = rawText.trimEnd().length;
-  let rawStart = 0;
-  return rawBlocks.map((rawBlock, index) => {
-    const rawEnd = rawStart + rawBlock.length;
-    const visibleStart = Math.min(Math.max(rawStart, leading), contentEnd);
-    const visibleEnd = Math.max(visibleStart, Math.min(rawEnd, contentEnd));
-    const block = {
-      id: `block-${index}`,
-      text: rawText.slice(visibleStart, visibleEnd),
-      startChar: Math.max(0, visibleStart - leading)
-    };
-    rawStart = rawEnd;
-    return block;
-  });
-}
-
-function rawNodeText(value: unknown): string {
-  if (Array.isArray(value)) return value.map(rawNodeText).join("");
-  if (!value || typeof value !== "object") return "";
-  const node = value as Record<string, unknown>;
-  const own = typeof node.text === "string" ? node.text : "";
-  const children = Array.isArray(node.content) ? node.content.map(rawNodeText).join("") : "";
-  const newline = ["paragraph", "heading", "blockquote", "listItem"].includes(String(node.type)) ? "\n" : "";
-  return own + children + newline;
-}
-
-function plainTextOffsetAtPosition(value: unknown, position: number): number {
-  const rawText = rawNodeText(value);
-  const leading = rawText.length - rawText.trimStart().length;
-  const walk = (nodeValue: unknown, nodeStart: number, outputStart: number, isDocument: boolean): number | undefined => {
-    if (!nodeValue || typeof nodeValue !== "object" || Array.isArray(nodeValue)) return undefined;
-    const node = nodeValue as Record<string, unknown>;
-    if (typeof node.text === "string") {
-      if (position >= nodeStart && position <= nodeStart + node.text.length) {
-        return outputStart + Math.min(node.text.length, position - nodeStart);
-      }
-      return undefined;
-    }
-    const children = Array.isArray(node.content) ? node.content : [];
-    let childPosition = isDocument ? nodeStart : nodeStart + 1;
-    let childOutput = outputStart;
-    for (const child of children) {
-      const found = walk(child, childPosition, childOutput, false);
-      if (found !== undefined) return found;
-      childPosition += proseMirrorNodeSize(child);
-      childOutput += rawNodeText(child).length;
-    }
-    return undefined;
-  };
-  const rawOffset = walk(value, 0, 0, true);
-  if (rawOffset === undefined) throw new Error("Selection position is outside the current document");
-  return Math.max(0, rawOffset - leading);
-}
-
-function proseMirrorNodeSize(value: unknown): number {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return 0;
-  const node = value as Record<string, unknown>;
-  if (typeof node.text === "string") return node.text.length;
-  const contentSize = Array.isArray(node.content)
-    ? node.content.reduce((total, child) => total + proseMirrorNodeSize(child), 0)
-    : 0;
-  return String(node.type) === "doc" ? contentSize : contentSize + 2;
+function documentBlocks(document: Document): { id: string; text: string; startChar: number; endChar: number }[] {
+  return projectManuscript(document.content).blocks.map((block) => ({
+    id: block.id,
+    text: block.text,
+    startChar: block.startCodePoint,
+    endChar: block.endCodePoint
+  }));
 }
 
 function blockIndex(value: string | undefined, fallback: number, length: number): number {
@@ -696,27 +711,27 @@ function findMatches(document: Document, query: string, before: number, after: n
   while (needle && offset <= lowered.length) {
     const index = lowered.indexOf(needle, offset);
     if (index < 0) break;
-    const start = Math.max(0, index - before);
-    const end = Math.min(text.length, index + query.length + after);
+    const matchStart = utf16OffsetToCodePointOffset(text, index);
+    const matchEnd = utf16OffsetToCodePointOffset(text, index + query.length);
+    const start = Math.max(0, matchStart - before);
+    const end = Math.min([...text].length, matchEnd + after);
     results.push({
       documentId: document.id,
       title: document.title,
       revision: document.revision,
-      matchStart: index,
-      matchEnd: index + query.length,
+      matchStart,
+      matchEnd,
       excerptStart: start,
       excerptEnd: end,
-      excerpt: text.slice(start, end)
+      excerpt: sliceCodePoints(text, start, end)
     });
     offset = index + Math.max(1, needle.length);
   }
   return results;
 }
 
-function wordCount(text: string): number {
-  const cjk = text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0;
-  const words = text.match(/[\p{Letter}\p{Number}]+/gu)?.filter((item) => !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(item)).length ?? 0;
-  return cjk + words;
+function sliceCodePoints(text: string, start: number, end: number): string {
+  return [...text].slice(start, end).join("");
 }
 
 function estimateTokens(text: string): number {
@@ -792,7 +807,7 @@ function documentCursorValidator(
     if (!data.ok) return data.error;
     const document = data.value.documents.find((item) => item.id === input.documentId && item.projectId === context.project.projectId);
     if (!document) return invalid("document-not-in-project", "Document is not in the current project");
-    try { parseCursor(input.cursor, tool, context.project.projectId, `${document.id}:${document.revision}`); }
+    try { parseCursor(input.cursor, tool, context.project.projectId, `${data.value.project.structureRevision}:${document.id}:${document.revision}:${document.title}:${document.order}`); }
     catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "Cursor is invalid"); }
     return { ok: true };
   };

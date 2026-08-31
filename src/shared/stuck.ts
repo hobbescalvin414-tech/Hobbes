@@ -2,35 +2,13 @@ import type { TagDraft } from "../domain/annotation";
 import type { ProjectMemorySnapshot } from "../domain/memory";
 import type { Annotation } from "../domain/annotation";
 
-export type StuckTrace = {
-  steps: number;
-  tools: string[];
-  provenance: {
-    invocationId: string;
-    provider: string;
-    model: string;
-    taskVersion: number;
-    promptVersion: string;
-    schemaVersion: string;
-    finishReason: string;
-    inputRevision?: number;
-  };
-  usage: {
-    inputTokens: number;
-    outputTokens: number;
-    totalTokens: number;
-    providerRequests: number;
-    loopCalls: number;
-  };
-};
-
-export type StuckQuestion = StuckTrace & {
+export type StuckQuestion = {
   sessionId: string;
   recognition: string;
   question: string;
 };
 
-export type StuckDraft = StuckTrace & {
+export type StuckDraft = {
   sessionId: string;
   draftId: string;
   recognition: string;

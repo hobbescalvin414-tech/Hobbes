@@ -15,6 +15,7 @@ import { MemoryStore } from "../src/storage/MemoryStore";
 
 function setup(responses: readonly (readonly ReturnType<typeof toolCallEvents>[number][])[]) {
   const store = new MemoryStore();
+  seedManuscript(store);
   const reader = createStoreProjectReader(store);
   const provider = new FakeProvider(responses);
   const runtime = new AgentRuntime({
@@ -24,6 +25,17 @@ function setup(responses: readonly (readonly ReturnType<typeof toolCallEvents>[n
     executionJournal: new MemoryExecutionJournal()
   });
   return { store, provider, service: new RuntimeStuckService(store, runtime) };
+}
+
+function seedManuscript(store: MemoryStore): void {
+  const document = store.openProject().documents[0];
+  store.saveDocument(document.id, {
+    schemaVersion: 1,
+    value: {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "从这里开始写你的故事。" }] }]
+    }
+  }, document.revision);
 }
 
 describe("RuntimeStuckService", () => {
@@ -47,8 +59,19 @@ describe("RuntimeStuckService", () => {
     });
     const draft = await service.reply(question.sessionId, "先明确人物为什么不愿意离开");
 
-    expect(question.provenance.invocationId).not.toBe(draft.provenance.invocationId);
     expect(provider.requests).toHaveLength(2);
+    expect(question).toEqual({
+      sessionId: expect.any(String),
+      recognition: "这段把停顿落在人物不愿离开的动作上。",
+      question: "这个停顿要保护的是离开的困难，还是留下的代价？"
+    });
+    expect(draft).toEqual({
+      sessionId: question.sessionId,
+      draftId: expect.any(String),
+      recognition: question.recognition,
+      draft: expect.objectContaining({ text: "人物先通过行动显出不愿离开，再进入下一个场景。" })
+    });
+    expect(JSON.stringify({ question, draft })).not.toMatch(/provider|model|tools|usage|invocationId/);
     expect(provider.requests[0].messages).toEqual(expect.arrayContaining([
       expect.objectContaining({
         role: "user",
@@ -145,6 +168,7 @@ describe("RuntimeStuckService", () => {
 
   it("cancels an in-flight Runtime invocation when all Stuck sessions are discarded", async () => {
     const store = new MemoryStore();
+    seedManuscript(store);
     const reader = createStoreProjectReader(store);
     const provider = new FakeProvider([]);
     let entered!: () => void;
@@ -258,5 +282,21 @@ describe("RuntimeStuckService", () => {
       quote: "第一段 第二段",
       difficulty: "两段衔接太单薄"
     })).resolves.toMatchObject({ question: "你希望下一段补充哪一个具体变化？" });
+  });
+
+  it("reuses the first-turn StoryInfo snapshot after live author edits", async () => {
+    const { store, provider, service } = setup([
+      toolCallEvents("question", "present_stuck_question", { recognition: "已建立场景。", question: "接下来改变什么？" }),
+      toolCallEvents("note", "propose_marginal_note", { note: "保留旧快照中的约束。" })
+    ]);
+    const opened = store.openProject();
+    store.updateStoryInfo({ projectId: opened.project.id, title: "", description: "旧说明", expectedRevision: 1 });
+    const document = store.openProject().documents[0];
+    const question = await service.start({ documentId: document.id, from: 1, to: 6, quote: "从这里开始", difficulty: "测试快照" });
+    store.updateStoryInfo({ projectId: opened.project.id, title: "", description: "新说明", expectedRevision: 2 });
+    await service.reply(question.sessionId, "继续");
+
+    expect(JSON.stringify(provider.requests[1].messages)).toContain("旧说明");
+    expect(JSON.stringify(provider.requests[1].messages)).not.toContain("新说明");
   });
 });

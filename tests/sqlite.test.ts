@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,11 +16,52 @@ afterEach(() => {
 });
 
 describe("SqliteStore", () => {
+  it("keeps a newly migrated production database empty", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-empty-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const store = new SqliteStore(path);
+
+    expect(store.listProjects()).toEqual([]);
+    expect(() => store.openProject()).toThrow("Project not found");
+    store.close();
+
+    const database = new DatabaseSync(path);
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(database.prepare("SELECT COUNT(*) AS count FROM device_preferences").get()).toEqual({ count: 1 });
+    database.close();
+  });
+
+  it("creates both templates and persists device preferences without changing manuscript revisions", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-create-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const store = new SqliteStore(path);
+    const single = store.createProject({ template: "single", projectTitle: "Single" });
+    const chapters = store.createProject({ template: "chapters", projectTitle: "Chapters" });
+    const revision = single.documents[0].revision;
+
+    store.setLastOpenedProjectId(chapters.project.id);
+    expect(store.updateEditorPreferences({ font: "system", fontSize: "large", lineHeight: "loose", width: "wide" }))
+      .toEqual({ font: "system", fontSize: "large", lineHeight: "loose", width: "wide" });
+    store.close();
+
+    const reopened = new SqliteStore(path);
+    expect(reopened.getLastOpenedProjectId()).toBe(chapters.project.id);
+    expect(reopened.getEditorPreferences()).toEqual({ font: "system", fontSize: "large", lineHeight: "loose", width: "wide" });
+    expect(reopened.getProject(single.project.id).documents).toEqual([
+      expect.objectContaining({ title: "", revision, content: emptyDocumentContent() })
+    ]);
+    expect(reopened.getProject(single.project.id).project.manuscriptMode).toBe("single");
+    expect(reopened.getProject(chapters.project.id).project.manuscriptMode).toBe("chapters");
+    reopened.close();
+  });
+
   it("migrates, saves a document, and reopens the same project", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
     paths.push(folder);
     const path = join(folder, "project.sqlite");
-    const first = new SqliteStore(path);
+    const first = new SqliteStore(path, { seed: true });
     const opened = first.openProject();
     const document = opened.documents[0];
     const saved = first.saveDocument(
@@ -44,16 +85,16 @@ describe("SqliteStore", () => {
     expect(reopened.documents[0].revision).toBe(saved.revision);
     expect(reopened.documents[0].content).toEqual(saved.content);
     expect(reopened.annotations[0]).toMatchObject({ kind: "author-note", text: "章节标签" });
-    expect(second.deleteAnnotation(tag.id)).toBe(true);
+    expect(second.deleteAnnotation(opened.project.id, tag.id)).toBe(true);
     expect(second.listAnnotations(document.id)).toEqual([]);
-    expect(second.deleteAnnotation(tag.id)).toBe(false);
+    expect(second.deleteAnnotation(opened.project.id, tag.id)).toBe(false);
     second.close();
   });
 
   it("rejects a stale revision instead of overwriting newer manuscript content", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
     paths.push(folder);
-    const store = new SqliteStore(join(folder, "project.sqlite"));
+    const store = new SqliteStore(join(folder, "project.sqlite"), { seed: true });
     const document = store.openProject().documents[0];
     const newer = { schemaVersion: 1 as const, value: { type: "doc", content: [] } };
     const stale = { schemaVersion: 1 as const, value: { type: "doc", content: [{ type: "text", text: "旧正文" }] } };
@@ -69,7 +110,7 @@ describe("SqliteStore", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
     paths.push(folder);
     const path = join(folder, "project.sqlite");
-    const store = new SqliteStore(path);
+    const store = new SqliteStore(path, { seed: true });
     const opened = store.openProject();
     store.close();
 
@@ -105,7 +146,7 @@ describe("SqliteStore", () => {
     insert.run("ai", "ai-note", "remove");
     database.close();
 
-    const store = new SqliteStore(path);
+    const store = new SqliteStore(path, { seed: true });
 
     expect(store.listAnnotations("d")).toEqual([
       expect.objectContaining({ id: "author", kind: "author-note", text: "keep" })
@@ -117,7 +158,7 @@ describe("SqliteStore", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
     paths.push(folder);
     const path = join(folder, "project.sqlite");
-    const store = new SqliteStore(path);
+    const store = new SqliteStore(path, { seed: true });
     const opened = store.openProject();
     const document = opened.documents[0];
     const draft = {
@@ -193,7 +234,7 @@ describe("SqliteStore", () => {
   it("rolls back the author intent when a memory candidate is stale", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
     paths.push(folder);
-    const store = new SqliteStore(join(folder, "project.sqlite"));
+    const store = new SqliteStore(join(folder, "project.sqlite"), { seed: true });
     const opened = store.openProject();
     const document = opened.documents[0];
     const draft = {
@@ -226,7 +267,7 @@ describe("SqliteStore", () => {
   it("keeps memory unchanged when a transactional correction fails", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
     paths.push(folder);
-    const store = new SqliteStore(join(folder, "project.sqlite"));
+    const store = new SqliteStore(join(folder, "project.sqlite"), { seed: true });
     const opened = store.openProject();
     const before = store.getProjectMemory(opened.project.id);
 
@@ -291,4 +332,146 @@ describe("SqliteStore", () => {
     expect(() => store.recordInvocation(record("orphan", "missing-project"))).toThrow("FOREIGN KEY");
     store.close();
   });
+
+  it("upgrades a V6 database without changing manuscript or anchor data", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-v7-migration-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const database = new DatabaseSync(path);
+    migrateThrough(database, 6);
+    const contentJson = JSON.stringify({
+      schemaVersion: 1,
+      value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "  原文🌊  " }] }] }
+    });
+    const anchorJson = JSON.stringify({ documentId: "doc-b", revision: 9, from: 2, to: 5, quote: "原文" });
+    database.prepare("INSERT INTO projects (id, title, created_at) VALUES (?, ?, ?)")
+      .run("project-a", "Local A", "2026-08-01T00:00:00.000Z");
+    database.prepare("INSERT INTO projects (id, title, created_at) VALUES (?, ?, ?)")
+      .run("project-b", "Local B", "2026-08-02T00:00:00.000Z");
+    const insertDocument = database.prepare(
+      `INSERT INTO documents
+       (id, project_id, kind, title, order_index, content_json, revision, updated_at)
+       VALUES (?, ?, 'chapter', ?, ?, ?, ?, ?)`
+    );
+    insertDocument.run("doc-b", "project-a", "B", 4, contentJson, 9, "2026-08-03T00:00:00.000Z");
+    insertDocument.run("doc-a", "project-a", "A", 4, JSON.stringify(emptyDocumentContent()), 3, "2026-08-02T00:00:00.000Z");
+    insertDocument.run("other-doc", "project-b", "Other", 0, JSON.stringify(emptyDocumentContent()), 2, "2026-08-04T00:00:00.000Z");
+    database.prepare(
+      `INSERT INTO annotations
+       (id, project_id, document_id, kind, text, anchor_json, created_at)
+       VALUES ('annotation', 'project-a', 'doc-b', 'author-note', 'keep', ?, '2026-08-03T00:00:00.000Z')`
+    ).run(anchorJson);
+    database.prepare("INSERT INTO project_memory_state (project_id, generation) VALUES ('project-a', 7)").run();
+    database.close();
+
+    const store = new SqliteStore(path);
+    const projectA = store.getProject("project-a");
+
+    expect(projectA.project).toMatchObject({ manuscriptMode: "chapters", structureRevision: 1 });
+    expect(projectA.storyInfo).toMatchObject({ title: "", description: "", revision: 1 });
+    expect(projectA.documents.map((document) => [document.id, document.order])).toEqual([["doc-a", 0], ["doc-b", 1]]);
+    expect(store.getProject("project-b").documents.map((document) => document.id)).toEqual(["other-doc"]);
+    expect(store.listProjects().map((project) => project.id)).toEqual(["project-b", "project-a"]);
+    store.close();
+
+    const migrated = new DatabaseSync(path);
+    expect(migrated.prepare("SELECT content_json, revision FROM documents WHERE id = 'doc-b'").get())
+      .toEqual({ content_json: contentJson, revision: 9 });
+    expect(migrated.prepare("SELECT anchor_json FROM annotations WHERE id = 'annotation'").get())
+      .toEqual({ anchor_json: anchorJson });
+    expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(migrated.prepare("PRAGMA quick_check").get()).toEqual({ quick_check: "ok" });
+    migrated.close();
+
+    const backups = readdirSync(folder).filter((name) => name.includes("pre-v7"));
+    expect(backups).toHaveLength(1);
+    const backup = new DatabaseSync(join(folder, backups[0]), { readOnly: true });
+    expect(backup.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+    expect(backup.prepare("SELECT content_json FROM documents WHERE id = 'doc-b'").get()).toEqual({ content_json: contentJson });
+    backup.close();
+  });
+
+  it("rolls back V7 when integrity validation fails and leaves the V6 database reopenable", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-v7-rollback-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const database = new DatabaseSync(path);
+    migrateThrough(database, 6);
+    database.exec("PRAGMA foreign_keys = OFF");
+    database.prepare(
+      `INSERT INTO documents
+       (id, project_id, kind, title, order_index, content_json, revision, updated_at)
+       VALUES ('orphan', 'missing', 'chapter', '', 0, ?, 1, 'now')`
+    ).run(JSON.stringify(emptyDocumentContent()));
+    database.close();
+
+    expect(() => new SqliteStore(path)).toThrow("foreign_key_check");
+
+    const reopened = new DatabaseSync(path);
+    expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+    expect(reopened.prepare("PRAGMA table_info(projects)").all())
+      .not.toEqual(expect.arrayContaining([expect.objectContaining({ name: "manuscript_mode" })]));
+    expect(reopened.prepare("SELECT id FROM documents").get()).toEqual({ id: "orphan" });
+    reopened.close();
+    expect(readdirSync(folder).some((name) => name.includes("pre-v7"))).toBe(true);
+  });
+
+  it("upgrades V7 to V8 without changing manuscript or annotation data", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-v8-migration-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const database = new DatabaseSync(path);
+    migrateThrough(database, 7);
+    const contentJson = JSON.stringify({ schemaVersion: 1, value: { type: "doc", content: [{ type: "text", text: "原文" }] } });
+    const anchorJson = JSON.stringify({ documentId: "document", revision: 5, from: 0, to: 2, quote: "原文" });
+    database.prepare(
+      `INSERT INTO projects (id, title, manuscript_mode, structure_revision, created_at, updated_at)
+       VALUES ('project', 'P', 'chapters', 1, 'now', 'now')`
+    ).run();
+    database.prepare(
+      "INSERT INTO project_story_info (project_id, title, description, revision, updated_at) VALUES ('project', '', '', 1, 'now')"
+    ).run();
+    database.prepare("INSERT INTO project_memory_state (project_id, generation) VALUES ('project', 0)").run();
+    database.prepare(
+      `INSERT INTO documents (id, project_id, kind, title, order_index, content_json, revision, updated_at)
+       VALUES ('document', 'project', 'chapter', 'D', 0, ?, 5, 'now')`
+    ).run(contentJson);
+    database.prepare(
+      `INSERT INTO annotations (id, project_id, document_id, kind, text, anchor_json, created_at)
+       VALUES ('annotation', 'project', 'document', 'author-note', '标签', ?, 'now')`
+    ).run(anchorJson);
+    database.close();
+
+    const store = new SqliteStore(path);
+    expect(store.getProject("project").documents[0]).toMatchObject({ id: "document", revision: 5 });
+    expect(store.listAnnotations("document")[0]).toMatchObject({ id: "annotation", text: "标签" });
+    store.close();
+
+    const migrated = new DatabaseSync(path);
+    expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(migrated.prepare("SELECT content_json, status, deleted_at FROM documents WHERE id = 'document'").get())
+      .toEqual({ content_json: contentJson, status: "active", deleted_at: null });
+    expect(migrated.prepare("SELECT anchor_json, status, deleted_at FROM annotations WHERE id = 'annotation'").get())
+      .toEqual({ anchor_json: anchorJson, status: "active", deleted_at: null });
+    expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(migrated.prepare("PRAGMA quick_check").get()).toEqual({ quick_check: "ok" });
+    migrated.close();
+
+    const backupName = readdirSync(folder).find((name) => name.includes("pre-v8"));
+    expect(backupName).toBeTruthy();
+    const backup = new DatabaseSync(join(folder, backupName!), { readOnly: true });
+    expect(backup.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+    expect(backup.prepare("SELECT content_json FROM documents WHERE id = 'document'").get()).toEqual({ content_json: contentJson });
+    backup.close();
+  });
 });
+
+function migrateThrough(database: DatabaseSync, version: number): void {
+  for (const migration of migrations.filter((item) => item.version <= version)) {
+    database.exec("BEGIN IMMEDIATE;");
+    database.exec(migration.sql);
+    database.prepare("INSERT INTO migrations (version, applied_at) VALUES (?, ?)").run(migration.version, "now");
+    database.exec(`PRAGMA user_version = ${migration.version}`);
+    database.exec("COMMIT;");
+  }
+}

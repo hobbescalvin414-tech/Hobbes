@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { TagDraft, TextAnchor } from "../domain/annotation";
 import { getDocumentText } from "../domain/document";
+import { normalizeManuscriptWhitespace } from "../domain/manuscript";
 import {
   stuckNoteTask,
   stuckQuestionTask,
@@ -9,8 +10,9 @@ import {
 } from "../runtime/stuckTasks";
 import type { AgentRuntime } from "../runtime/runtime";
 import type { RuntimeActivityEvent, RuntimeHandle, RuntimeOutcome } from "../runtime/types";
-import type { StuckDraft, StuckQuestion, StuckSaveResult, StuckTrace } from "../shared/stuck";
+import type { StuckDraft, StuckQuestion, StuckSaveResult } from "../shared/stuck";
 import type { Store } from "../storage/Store";
+import type { ProjectData } from "../domain/project";
 
 type StuckSession = {
   projectId: string;
@@ -20,6 +22,7 @@ type StuckSession = {
   question: string;
   state: "question-ready" | "replying" | "draft-ready";
   draft: { id: string; value: TagDraft } | null;
+  snapshot: ProjectData;
 };
 
 export class RuntimeStuckService {
@@ -49,12 +52,13 @@ export class RuntimeStuckService {
         revision: document.revision,
         from: input.from,
         to: input.to,
-        quote: input.quote.trim()
+        quote: input.quote
       };
       if (!difficulty) throw new Error("Difficulty is required");
-      if (!anchor.quote || !normalizeText(getDocumentText(document.content)).includes(normalizeText(anchor.quote))) {
+      if (!anchor.quote.trim() || !normalizeManuscriptWhitespace(getDocumentText(document.content)).includes(normalizeManuscriptWhitespace(anchor.quote))) {
         throw new Error("Selection does not match the saved document");
       }
+      const snapshot = this.store.getProject(document.projectId);
       const taskInput: StuckQuestionTaskInput = {
         difficulty,
         selectedText: anchor.quote,
@@ -64,7 +68,9 @@ export class RuntimeStuckService {
       const handle = this.runtime.start(stuckQuestionTask, taskInput, {
         projectId: document.projectId,
         currentDocumentId: document.id,
-        currentDocumentRevision: document.revision
+        currentDocumentRevision: document.revision,
+        structureRevision: snapshot.project.structureRevision,
+        snapshot
       });
       this.active.set(sessionId, handle);
       const outcome = await waitFor(handle, signal, onActivity);
@@ -79,13 +85,13 @@ export class RuntimeStuckService {
         recognition: outcome.value.recognition,
         question: outcome.value.question,
         state: "question-ready",
-        draft: null
+        draft: null,
+        snapshot
       });
       return {
         sessionId,
         recognition: outcome.value.recognition,
-        question: outcome.value.question,
-        ...trace(outcome, stuckQuestionTask.version, stuckQuestionTask.primaryTerminal.input.version, document.revision)
+        question: outcome.value.question
       };
     } finally {
       this.active.delete(sessionId);
@@ -117,7 +123,9 @@ export class RuntimeStuckService {
       const handle = this.runtime.start(stuckNoteTask, taskInput, {
         projectId: session.projectId,
         currentDocumentId: document.id,
-        currentDocumentRevision: document.revision
+        currentDocumentRevision: document.revision,
+        structureRevision: session.snapshot.project.structureRevision,
+        snapshot: session.snapshot
       });
       this.active.set(sessionId, handle);
       const outcome = await waitFor(handle, signal, onActivity);
@@ -137,8 +145,7 @@ export class RuntimeStuckService {
         sessionId,
         draftId,
         recognition: session.recognition,
-        draft,
-        ...trace(outcome, stuckNoteTask.version, stuckNoteTask.primaryTerminal.input.version, document.revision)
+        draft
       };
     } catch (cause) {
       if (this.sessions.get(sessionId) === session && session.state === "replying") session.state = "question-ready";
@@ -181,10 +188,6 @@ export class RuntimeStuckService {
   }
 }
 
-function normalizeText(value: string): string {
-  return value.trim().replace(/\s+/g, " ");
-}
-
 async function waitFor<Result>(handle: RuntimeHandle<Result>, signal?: AbortSignal, onActivity?: (event: RuntimeActivityEvent) => void): Promise<RuntimeOutcome<Result>> {
   const cancel = (): void => handle.cancel(signal?.reason instanceof Error ? signal.reason.message : "Invocation cancelled");
   const unsubscribe = onActivity ? handle.subscribe(onActivity) : () => undefined;
@@ -196,26 +199,4 @@ async function waitFor<Result>(handle: RuntimeHandle<Result>, signal?: AbortSign
     unsubscribe();
     signal?.removeEventListener("abort", cancel);
   }
-}
-
-function trace<Result>(outcome: RuntimeOutcome<Result>, taskVersion: string, schemaVersion: string, inputRevision: number): StuckTrace {
-  const diagnostics = outcome.diagnostics;
-  return {
-    steps: diagnostics.toolTrace.length,
-    tools: diagnostics.toolTrace.map((item) => item.toolName),
-    provenance: {
-      invocationId: diagnostics.invocationId,
-      provider: diagnostics.provider,
-      model: diagnostics.model,
-      taskVersion: Number(taskVersion),
-      promptVersion: taskVersion,
-      schemaVersion,
-      finishReason: "tool_calls",
-      inputRevision
-    },
-    usage: {
-      ...diagnostics.usage,
-      loopCalls: diagnostics.usage.providerRequests
-    }
-  };
 }

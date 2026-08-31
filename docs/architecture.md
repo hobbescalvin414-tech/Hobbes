@@ -12,106 +12,128 @@ React + Tiptap renderer
   -> domain ports
      -> node:sqlite adapter
      -> task-neutral Agent Runtime
-        -> DeepSeek SSE / explicitly configured OpenAI-compatible adapter
-        -> read-only project tools
-        -> Execution Journal, ContentRefs, and content-free Audit
+        -> DeepSeek SSE / configured OpenAI-compatible provider
+        -> immutable project snapshots and read-only tools
+        -> Execution Journal, ContentRefs, Evidence, and Audit
 ```
 
-The manuscript remains the source at the center. AI produces transient structured results or narrowly typed candidates; application services decide whether durable state may change.
+SQLite is the durable source of truth. The renderer owns current editing buffers, but it does not receive SQL, filesystem, arbitrary network, or provider-secret access. AI can read bounded project context and propose a result; application services retain authority over every durable write.
 
 ## Desktop boundary
 
-The stack is Electron, React, TypeScript, Vite, and Tiptap 3/ProseMirror. Electron was chosen for implementation speed, Chromium consistency, and existing experience; Tauri remains a future alternative only if measured distribution, memory, or security constraints justify migration.
+The application uses Electron, React, TypeScript, Vite, and Tiptap 3/ProseMirror. The main window has context isolation, disabled Node integration, Chromium sandboxing, blocked navigation/new windows, and sender-validated IPC.
 
-The main window uses context isolation, disabled Node integration, and Chromium sandboxing. Renderer content is local. Preload exposes only typed Hobbes commands. Main validates IPC senders and payloads, blocks navigation/new windows, owns storage, and performs model network calls.
+Preload exposes only typed Hobbes operations for projects, Documents, StoryInfo, editor preferences, recovery, annotations, memory, and the bounded exchange flow. All payloads are validated with strict schemas before application services receive them.
 
-The renderer never receives raw `ipcRenderer`, filesystem access, SQL access, arbitrary network access, or provider secrets.
+The writing surface has one resizable right sidebar with explicit annotation, Hobbes, and Project Memory tabs. Its width is device-local UI state. Dragging below the close threshold removes the column entirely; paragraph bookmark overlays and header actions reopen the appropriate tab. Bookmark overlays are derived from annotation anchors and never enter ProseMirror JSON.
 
-## Manuscript and storage
+## Projects and manuscript structure
 
-SQLite in the Electron main process is the sole durable store. Hobbes uses Node's built-in `node:sqlite`, avoiding a native-addon rebuild. The schema contains:
+Hobbes supports multiple local projects. `Project.title` is a lightweight local label; the author-facing novel title belongs to StoryInfo.
 
-- projects and ordered chapter documents;
-- versioned editor JSON plus an optimistic document revision;
-- author-owned annotations (`author-note` and `author-intent` only);
-- project-memory generation and versioned memory items;
-- content-free invocation audit records;
-- ordered migration history.
+Each project chooses one immutable presentation mode at creation:
 
-Autosave is serialized per chapter. Workflow start, chapter/window boundaries, and close flush pending saves. Expected revisions prevent a late save from overwriting newer content.
+```text
+single
+  -> exactly one stable Document
+  -> the UI presents one continuous manuscript and hides chapter concepts
 
-Text anchors currently store document ID, revision, positions, and exact quote. Whitespace-normalized validation handles selections spanning paragraph boundaries, but transaction mapping, stable block IDs, ambiguity states, and recovery after major edits remain future work.
+chapters
+  -> one or more ordered Documents
+  -> the UI presents a continuous writing flow with chapter navigation
+```
 
-SQLite is the canonical source; Markdown, HTML, DOCX, project bundles, backups, snapshots, edit journals, and alternate drafts are future adapters or models, not parallel truth stores.
+Both modes use the same Document storage, autosave, annotations, and Agent readers. A full manuscript is not a second body model. Mode conversion and user-controlled reordering are intentionally absent.
 
-## Agent runtime
+Documents and annotations can be `active` or `trashed`. Moving a chapter to the wastebasket is a structure-revision CAS operation that preserves its ID, content revision, title, body, order position, and annotations. It is rejected for the single-manuscript body, the last active chapter, or a chapter with unresolved recovery. Restoring reactivates the same Document and resolves an occupied order position transactionally. Removing an individual annotation changes only its own state and does not increment project structure revision. Permanent deletion is not exposed.
 
-Runtime V1 uses declarative Task Profiles, ordered canonical messages, native Provider tool calls, single-source schemas, locally validated same-call-ID results, task-specific terminal actions, and Runtime-owned usage/evidence/trace metadata. Intermediate text never completes a Task. After eight model turns, the Runtime enters terminal preparation: it appends a clear instruction and exposes only the active Task's terminal action on the next turn.
+Chapter creation inserts an empty Document after the active chapter. Renaming changes project `structureRevision` but does not change manuscript content revision or annotation anchors. Chapters remain separate Documents even though the renderer presents them as a continuous vertical writing flow.
 
-Current focus and a Provider-aware nearby window are preloaded through composable Context Contributors. Granted read tools are repeatable and project-scoped: manuscript statistics, full manuscript, chapter, range, annotations, and project memory. The generic Runtime retains manuscript search, but Stuck? does not receive that grant.
+## Manuscript representation and counting
 
-Large results are externalized to local ContentRefs. Context reduction and compaction occur only at complete tool-round boundaries, preserve source versions and authority, and use a circuit breaker for repeated failure. The content-bearing Execution Journal is separate from the durable content-free Audit Log.
+A Document stores versioned ProseMirror JSON and an optimistic content revision. New Documents contain an empty paragraph; instructional placeholder text is rendered rather than persisted. Existing manuscript text is never rewritten during migration.
 
-The Runtime does not own UI session state, confirm author decisions, or write manuscript/author data. `RuntimeStuckService` owns the two visible turns, revision checks, marginal-note draft, and explicit save. Tools receive only scoped context and cannot mutate manuscript text.
+One canonical manuscript projection defines plain text, structural separators, ProseMirror-position conversion, UTF-16 offsets, and Unicode code-point offsets. Renderer and Runtime use the same word-count rule:
 
-The DeepSeek adapter uses SSE and native tool calls, discards partial attempts, preserves interleaved tool-call identity, and accounts for every retry. Explicitly configured OpenAI-compatible providers use declared capabilities rather than inheriting DeepSeek assumptions. Provider SDK types do not escape the adapter.
+- each CJK character counts as one;
+- each consecutive non-CJK letter or number sequence counts as one word;
+- whitespace and punctuation do not count.
 
-## Stuck? data flow
+This shared layer prevents chapter statistics, Agent ranges, emoji, and non-BMP text from using incompatible coordinate systems.
+
+## Saving and recovery
+
+Autosave is serialized independently for each Document. Project switching, structural operations, exchange start, and window close flush the relevant queues. Each queue belongs to one opened project, can refresh canonical revisions, and ignores callbacks that arrive after disposal.
+
+Expected revisions prevent late saves from overwriting newer content. Compatible conflicts are reconciled automatically or retried once. A genuine divergent manuscript conflict first writes a durable `document_recovery` snapshot. Navigation or close may continue only after that preservation succeeds; overwriting either version requires an explicit author choice. Recovery records are not canonical manuscript content and are never exposed to the Agent.
+
+## StoryInfo and display preferences
+
+StoryInfo is an author-owned aggregate containing the novel title and one optional overall description. It has its own revision and compare-and-swap update path, independent of Document revision, project structure, and Project Memory. Saving or clearing is explicit; failed saves retain the renderer draft.
+
+Editor preferences are device-scoped semantic presets for font, size, line height, and manuscript width. They do not change manuscript or project revisions and are never sent to the Agent. The same device preferences store remembers the last opened project.
+
+## SQLite and migration safety
+
+Schema V7 adds project mode, structure revision, project recency, StoryInfo, device preferences, recovery snapshots, and deterministic unique Document ordering. Schema V8 adds recoverable status and deletion timestamps for Documents and annotations, with the order uniqueness constraint applying only to active Documents.
+
+Before upgrading to V7 or V8, Hobbes creates a SQLite-aware backup with `VACUUM INTO` and verifies it with `quick_check`. Each migration runs transactionally and is followed by `foreign_key_check` and `quick_check`. Failure rolls back the migration and preserves the prior database and backup. Migration does not rewrite Document JSON, IDs, revisions, annotations, anchors, memory, journals, ContentRefs, or audit events.
+
+## Agent Runtime
+
+Runtime V1 uses declarative Task Profiles, canonical messages, native provider tool calls, local schema validation, task-specific terminal actions, usage accounting, evidence, and trace metadata. Intermediate text never completes a task. After eight model turns, the Runtime enters terminal preparation and the next request exposes only the active terminal action.
+
+Read tools are project-scoped and side-effect free. They cover manuscript statistics, full manuscript, chapter, range, search, annotations, Project Memory, and StoryInfo. A Task receives only its explicit grants; the bounded exchange does not receive manuscript search.
+
+Large tool results are externalized to local ContentRefs. Context reduction and compaction occur only at complete tool-round boundaries, retain authority and source versions, and use a circuit breaker. The content-bearing Execution Journal is short-lived and separate from the durable content-free Audit Log.
+
+## Immutable product snapshots
+
+Starting an exchange captures an immutable project snapshot containing the manuscript structure and versions, relevant manuscript content, StoryInfo, annotations, and Project Memory. Both visible turns use that snapshot; the second turn does not reread live project state.
+
+This is snapshot isolation, not a write lock. The author may continue writing or change StoryInfo and chapter structure while the model runs. A later task receives a new snapshot. Changes to the live project therefore do not mutate an active exchange transcript.
+
+StoryInfo carries `author-story-info` authority and an independent source revision. Project structure also has an independent source version. Runtime cursor fingerprints include structure revision, Document identity and revision, title, and order.
+
+## Manuscript context admission
+
+The first provider request reserves space for non-manuscript context and uses the provider's real token counter to binary-search the largest manuscript payload that fits, up to 50,000 Unicode code points.
+
+In chapter mode, the active chapter has priority and the immediately adjacent chapters share remaining capacity. The allocator supports one-sided adjacency, short or long active chapters, selections near either edge, and non-BMP characters. Every fragment includes its source range and a `complete` flag; partial chapters are never represented as complete.
+
+If required non-manuscript context cannot fit, the AI task fails clearly while editing and saving remain available.
+
+## “卡住了？” data flow
 
 ```text
 selection + author's difficulty
   -> flush current manuscript save
-  -> Agent invocation: recognition + focused question
+  -> freeze project snapshot
+  -> Runtime invocation: recognition + one focused question
   -> author's answer
-  -> Runtime invocation: marginal-note draft
-  -> application validation
+  -> Runtime invocation over the same snapshot: marginal-note draft
   -> explicit Save
-  -> anchored author-note; manuscript and project memory remain unchanged
+  -> anchored author-note
 ```
 
-The first and second turns use different terminal tools and schemas: `present_stuck_question` accepts only recognition plus one question, while `propose_marginal_note` accepts only one note. Both invocations bind to the document revision, and a changed manuscript prevents commit. The first task can use selected project reads but does not receive `search_manuscript`; its prompt requires it to stop after at most one complete manuscript read and one relevant annotation read. The second task receives explicit application-owned session state and has no read tools.
+The exchange never changes manuscript text or Project Memory. Both invocations bind to the selected Document revision. The first turn may perform limited project reads but cannot search the manuscript; the second turn has no read tools. Renderer-visible responses exclude provider, model, token, tool, and invocation diagnostics; those remain in Journal and Audit. Closing the sidebar or switching tabs leaves the product session active.
 
-## Project memory
+## Authority and privacy
 
-Project memory is AI-owned working understanding, separate from author annotations and chat history. It stores short `intent`, `constraint`, and `open-question` items with certainty, source, source revision/session, confirmation time, generation, and supersession links.
+Runtime context distinguishes:
 
-Runtime authority is current author statement, then current manuscript/author annotations, then older memory, then AI inference. Memory is labeled as revisable context, not an instruction.
+```text
+current explicit author input
+  > saved StoryInfo and author annotations
+  > manuscript evidence
+  > older Project Memory
+  > AI inference
+```
 
-The Agent can read project memory through preloaded context and a scoped read tool. Stuck? cannot propose or persist memory. A future memory-building workflow must remain separate and require explicit author control.
+Editing and persistence are local. Model tasks send only their bounded context to the configured external provider. API keys stay in the Electron user-data configuration file and never enter the renderer, project database, Runtime Journal, Audit, or test records.
 
-Corrections create a new item and supersede the old one. Forget/clear advance the generation so late candidates fail. Undo restores the prior state where possible. Clearing memory never touches manuscript or annotations.
-
-The current implementation deliberately has no automatic extraction, idle consolidation, rebuild scan, embeddings, or knowledge graph.
-
-## Audit and privacy
-
-Every invocation attempts to record:
-
-- invocation/project/task identifiers and task, prompt, and schema versions;
-- provider and model;
-- model-loop count, provider-request count, and tool names;
-- input, output, and total token usage;
-- input revision, status, normalized error kind/message, and timestamps;
-- a content-free per-step trace recording exploration/completion mode, finish reason, tool name, and outcome.
-
-Audit persistence is best-effort and cannot block writing or change task authority. Records exclude prompts, manuscript text, annotations, memory statements, model responses, API keys, and provider response bodies.
-
-Editing and SQLite persistence are local. AI is optional, but a DeepSeek invocation sends the task's bounded manuscript and memory context to an external service. Hobbes does not claim zero retention or local-only AI.
-
-The API key lives only in Electron's user-data `config.json`; the loader validates fields and requires owner-only permissions on macOS/Linux. OS keychain/credential integration and per-provider privacy manifests are deferred.
-
-## Failure rules
-
-- Provider/configuration failure never blocks editing or saving.
-- Cancellation and deadlines abort provider work and create no durable task result.
-- Only retryable transport failures are retried, with usage from every attempt retained.
-- Invalid tool arguments, disallowed tools, and terminal-schema failures are returned as structured results with the original call ID.
-- After the Runtime-wide terminal-preparation threshold, the next model turn can call only the Task's primary terminal action.
-- Late results fail document-revision or memory-generation checks.
-- AI never writes manuscript text and never creates author-owned annotations without explicit save.
+The Journal may contain provider-visible content and has short retention. Audit records only identifiers, versions, tool names, hashes, sizes, usage, timing, status, and error codes. Observability failures cannot change task authority or block writing.
 
 ## Deferred architecture
 
-Cruising requires an application-level trigger policy and job scheduler; it must not be implemented as a self-scheduling Agent loop. AI comments require a separate evidence- and freshness-aware artifact domain; they must not be inserted into author annotations. Relationship, clue, and reader-understanding views should be projections over shared evidence-backed claims, not independent truth stores.
-
-None of those subsystems exists in the current implementation. No MCP, sub-agent runtime, cloud sync, mobile layer, vector database, generic workflow DSL, or plugin framework should be added without an explicit scope change.
+The current implementation does not include permanent chapter or annotation deletion, chapter reordering, manuscript-mode conversion, project deletion, import/export, cloud sync, collaboration, mobile support, OS credential storage, robust long-lived anchor recovery, a knowledge graph, proactive AI work, MCP, sub-agents, or a plugin framework.

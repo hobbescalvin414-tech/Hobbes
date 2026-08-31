@@ -8,7 +8,8 @@ describe("Stuck task profiles", () => {
       "read_full_manuscript",
       "read_chapter",
       "read_manuscript_range",
-      "read_annotations"
+      "read_annotations",
+      "read_story_info"
     ]);
     expect(stuckQuestionTask.tools.map((grant) => grant.toolName)).not.toContain("search_manuscript");
 
