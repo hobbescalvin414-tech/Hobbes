@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { FileModelConfigSource } from "../src/main/modelConfig";
 import { RuntimeStuckService } from "../src/app/runtimeStuck";
+import { MemoryService } from "../src/app/memory/MemoryService";
 import { stuckSessionContextContributor } from "../src/runtime/stuckTasks";
 import { MemoryStore } from "../src/storage/MemoryStore";
 import {
@@ -12,6 +13,7 @@ import {
   OpenAICompatibleChatAdapter,
   MemoryExecutionJournal,
   createProjectContextContributors,
+  createMemoryTools,
   createProjectReadTools,
   createStoreProjectReader,
   defineSchema,
@@ -91,13 +93,14 @@ live("DeepSeek Runtime live smoke", () => {
     }, initial.revision);
     const before = structuredClone(document.content);
     const reader = createStoreProjectReader(store);
+    const memory = new MemoryService(store);
     const runtime = new AgentRuntime({
       provider,
-      tools: createProjectReadTools(reader),
+      tools: [...createProjectReadTools(reader), ...createMemoryTools(memory)],
       contextContributors: [...createProjectContextContributors(reader), stuckSessionContextContributor],
       executionJournal: new MemoryExecutionJournal()
     });
-    const service = new RuntimeStuckService(store, runtime);
+    const service = new RuntimeStuckService(store, runtime, memory);
 
     const question = await service.start({
       documentId: document.id,

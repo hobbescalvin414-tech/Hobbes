@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Annotation } from "../../../domain/annotation";
 import type { Document, DocumentContent } from "../../../domain/document";
-import type { ProjectMemorySnapshot } from "../../../domain/memory";
+import type { MemoryDirectorySnapshot } from "../../../domain/memoryFiles";
 import type { EditorPreferences } from "../../../domain/preferences";
 import type { ProjectData } from "../../../domain/project";
 import type { Selection } from "../editor/Editor";
@@ -50,7 +50,7 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
   onOpenAnnotation(documentId: string, annotationId: string): void;
   onAnnotationPositions(documentId: string, positions: Record<string, number>): void;
   onDeleteAnnotation(id: string): Promise<void>;
-  onMemoryChange(memory: ProjectMemorySnapshot): void;
+  onMemoryChange(memory: MemoryDirectorySnapshot): void;
   children?: ReactNode;
 }): React.JSX.Element {
   return <div className={`app-shell mode-${data.project.manuscriptMode} font-${preferences.font} size-${preferences.fontSize} line-${preferences.lineHeight} width-${preferences.width}`} style={{ "--sidebar-width": sidebarOpen ? `${sidebarWidth}px` : "0px" } as React.CSSProperties}>

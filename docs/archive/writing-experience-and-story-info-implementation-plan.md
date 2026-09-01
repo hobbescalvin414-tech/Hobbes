@@ -1,10 +1,12 @@
 # Writing Experience and Story Information Implementation Plan
 
+> Archived implementation record. The described work has already been integrated and must not be treated as a current plan. See `../architecture.md` and `../status.md`.
+
 ## 1. Status and baseline
 
-This completed implementation record turned `docs/writing-experience-and-story-info.md` into reviewable batches. It was based on local `main@2843b71`; the resulting candidate remains uncommitted on `feat/writing-experience-design`.
+This completed implementation record turned the writing-experience decision record into reviewable batches. It was based on local `main@2843b71`; statements about the feature branch describe that historical point in time.
 
-All ten batches, two independent review rounds, automated verification, and six real DeepSeek smoke cases are complete. The canonical current-state descriptions are now `docs/architecture.md` and `docs/v0.md`. This file is retained for implementation history and review gates, not as the primary status document.
+All ten batches, two independent review rounds, automated verification, and six real DeepSeek smoke cases were complete for that delivery. The canonical current-state descriptions are `../architecture.md` and `../status.md`. This file is retained for implementation history and review gates, not as the primary status document.
 
 The first increment must not add chapter deletion, user-controlled chapter reordering, manuscript-mode conversion, cloud sync, collaboration, mobile support, a knowledge graph, MCP, sub-agents, a new AI mode, or additional visible Stuck? turns.
 
@@ -836,7 +838,7 @@ After all gates pass:
 2. test a copied V6 database and retain only redacted verification results;
 3. inspect a real Provider request for exact outbound scope;
 4. dogfood both templates, Chinese IME, long manuscripts, project switching, and conflict recovery;
-5. update `docs/architecture.md` and `docs/v0.md` from proposal language to implemented fact;
+5. update the then-current architecture and status documents from proposal language to implemented fact;
 6. keep this plan as the implementation record and update the design status.
 
 The increment is complete only when the manuscript remains writable and recoverable through every project, storage, and AI failure path.

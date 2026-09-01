@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Annotation, AuthorIntent, AuthorTag, IntentDraft, TagDraft, TrashedAnnotation } from "../domain/annotation";
+import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import { emptyDocumentContent, getDocumentText, type Document, type DocumentContent, type DocumentRecovery, type TrashedDocument } from "../domain/document";
 import type { ManuscriptMode, Project, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
 import type { StoryInfo } from "../domain/storyInfo";
 import type { EditorPreferences } from "../domain/preferences";
 import { countManuscriptWords } from "../domain/wordCount";
 import type { InvocationRecord } from "../domain/invocation";
-import type { ProjectMemoryCandidate, ProjectMemoryItem, ProjectMemorySnapshot, ProjectMemoryUpdate } from "../domain/memory";
+import { EMPTY_MEMORY_INDEX, memoryByteLength, type CommitMemoryChangesInput, type MemoryCommitResult, type MemoryDirectorySnapshot } from "../domain/memoryFiles";
 import { runSqliteMigrations } from "./SqliteMigrations";
 import {
   annotationFromRow,
@@ -17,18 +17,17 @@ import {
   documentFromRow,
   documentRecoveryFromRow,
   invocationFromRow,
-  memoryFromRow,
   projectFromRow,
   storyInfoFromRow,
   type AnnotationRow,
   type DocumentRow,
   type DocumentRecoveryRow,
   type InvocationRow,
-  type MemoryRow,
   type ProjectRow,
   type StoryInfoRow
 } from "./SqliteRows";
 import { SqliteRuntimePersistence } from "./SqliteRuntimePersistence";
+import { SqliteMemoryFileStore } from "./SqliteMemoryFileStore";
 import type { Store } from "./Store";
 import type { ContentRef, RuntimeAuditEvent, RuntimePersistence } from "../runtime/persistence";
 import type { ExecutionJournalEvent } from "../runtime/types";
@@ -36,15 +35,18 @@ import type { ExecutionJournalEvent } from "../runtime/types";
 export class SqliteStore implements Store, RuntimePersistence {
   private readonly database: DatabaseSync;
   private readonly runtime: SqliteRuntimePersistence;
+  private readonly memoryFiles: SqliteMemoryFileStore;
 
   constructor(path: string, options: { seed?: boolean } = {}) {
     mkdirSync(dirname(path), { recursive: true });
     this.database = new DatabaseSync(path);
     this.runtime = new SqliteRuntimePersistence(this.database);
+    this.memoryFiles = new SqliteMemoryFileStore(this.database);
     this.database.exec("PRAGMA foreign_keys = ON;");
     this.database.exec("PRAGMA journal_mode = WAL;");
     try {
       runSqliteMigrations(this.database, path);
+      this.memoryFiles.ensureProjects();
       if (options.seed) this.seed();
     } catch (error) {
       this.database.close();
@@ -90,7 +92,7 @@ export class SqliteStore implements Store, RuntimePersistence {
       storyInfo: storyInfoFromRow(this.storyInfo(projectId)),
       documents: documentRows.map(documentFromRow),
       annotations: annotationRows.map(annotationFromRow),
-      memory: this.getProjectMemory(projectId)
+      memory: this.safeMemoryDirectory(projectId, projectRow.updated_at)
     };
   }
 
@@ -114,6 +116,7 @@ export class SqliteStore implements Store, RuntimePersistence {
          VALUES (?, ?, 'chapter', '', 0, ?, 1, ?)`
       ).run(documentId, projectId, JSON.stringify(emptyDocumentContent()), now);
       this.database.prepare("INSERT INTO project_memory_state (project_id, generation) VALUES (?, 0)").run(projectId);
+      this.memoryFiles.initializeProject(projectId, now);
       this.database.exec("COMMIT;");
     } catch (error) {
       this.database.exec("ROLLBACK;");
@@ -369,36 +372,6 @@ export class SqliteStore implements Store, RuntimePersistence {
     return rows.map(annotationFromRow);
   }
 
-  saveIntent(projectId: string, draft: IntentDraft): AuthorIntent {
-    return this.saveAnnotation(projectId, draft, "author-intent") as AuthorIntent;
-  }
-
-  saveIntentWithMemory(
-    projectId: string,
-    draft: IntentDraft,
-    candidate: ProjectMemoryCandidate | null
-  ): { intent: AuthorIntent; memoryUpdate?: ProjectMemoryUpdate; memory: ProjectMemorySnapshot } {
-    let saved!: { intent: AuthorIntent; memoryUpdate?: ProjectMemoryUpdate; memory: ProjectMemorySnapshot };
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
-      const document = this.getDocument(draft.anchor.documentId);
-      if (!document || document.projectId !== projectId || document.revision !== draft.anchor.revision) {
-        throw new Error("Document changed while Stuck? was open");
-      }
-      if (candidate && this.memoryGeneration(projectId) !== candidate.expectedGeneration) {
-        throw new Error("Project memory changed while Stuck? was open");
-      }
-      const intent = this.saveAnnotation(projectId, draft, "author-intent") as AuthorIntent;
-      const memoryUpdate = candidate ? this.insertMemory(projectId, candidate) : undefined;
-      saved = { intent, memoryUpdate, memory: this.getProjectMemory(projectId) };
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
-    return saved;
-  }
-
   saveTag(projectId: string, draft: TagDraft): AuthorTag {
     return this.saveAnnotation(projectId, draft, "author-note") as AuthorTag;
   }
@@ -437,97 +410,30 @@ export class SqliteStore implements Store, RuntimePersistence {
     return annotationFromRow({ ...row, status: "active", deleted_at: null });
   }
 
-  getProjectMemory(projectId: string): ProjectMemorySnapshot {
-    this.assertProject(projectId);
-    const rows = this.database
-      .prepare("SELECT * FROM project_memory_items WHERE project_id = ? AND status = 'active' ORDER BY generation DESC, created_at DESC")
-      .all(projectId) as unknown as MemoryRow[];
-    return { generation: this.memoryGeneration(projectId), items: rows.map(memoryFromRow) };
+  getMemoryDirectory(projectId: string): MemoryDirectorySnapshot {
+    return this.memoryFiles.getMemoryDirectory(projectId);
   }
 
-  correctProjectMemory(projectId: string, id: string, statement: string, expectedGeneration: number): ProjectMemorySnapshot {
-    let snapshot!: ProjectMemorySnapshot;
-    this.database.exec("BEGIN IMMEDIATE;");
+  private safeMemoryDirectory(projectId: string, updatedAt: string): MemoryDirectorySnapshot {
     try {
-      this.checkMemoryGeneration(projectId, expectedGeneration);
-      const previous = this.activeMemoryRow(projectId, id);
-      this.insertMemory(projectId, {
-        topicKey: previous.topic_key,
-        kind: previous.kind,
-        statement,
-        certainty: "confirmed",
-        authorQuote: statement,
-        sourceSessionId: "manual",
-        sourceDocumentId: previous.source_document_id ?? "",
-        sourceRevision: previous.source_revision ?? 0,
-        expectedGeneration
-      }, "author-correction");
-      snapshot = this.getProjectMemory(projectId);
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
+      return this.getMemoryDirectory(projectId);
+    } catch {
+      return {
+        generation: 1,
+        files: [{
+          path: "MEMORY.md",
+          content: EMPTY_MEMORY_INDEX,
+          byteLength: memoryByteLength(EMPTY_MEMORY_INDEX),
+          revision: 1,
+          createdAt: updatedAt,
+          updatedAt
+        }]
+      };
     }
-    return snapshot;
   }
 
-  forgetProjectMemory(projectId: string, id: string, expectedGeneration: number): ProjectMemorySnapshot {
-    let snapshot!: ProjectMemorySnapshot;
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
-      this.checkMemoryGeneration(projectId, expectedGeneration);
-      this.activeMemoryRow(projectId, id);
-      const now = new Date().toISOString();
-      this.database.prepare("UPDATE project_memory_items SET status = 'superseded', updated_at = ? WHERE id = ?").run(now, id);
-      this.setMemoryGeneration(projectId, expectedGeneration + 1);
-      snapshot = this.getProjectMemory(projectId);
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
-    return snapshot;
-  }
-
-  clearProjectMemory(projectId: string, expectedGeneration: number): ProjectMemorySnapshot {
-    let snapshot!: ProjectMemorySnapshot;
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
-      this.checkMemoryGeneration(projectId, expectedGeneration);
-      this.database
-        .prepare("UPDATE project_memory_items SET status = 'superseded', updated_at = ? WHERE project_id = ? AND status = 'active'")
-        .run(new Date().toISOString(), projectId);
-      this.setMemoryGeneration(projectId, expectedGeneration + 1);
-      snapshot = this.getProjectMemory(projectId);
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
-    return snapshot;
-  }
-
-  undoProjectMemory(projectId: string, id: string): ProjectMemorySnapshot {
-    let snapshot!: ProjectMemorySnapshot;
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
-      const row = this.database.prepare("SELECT * FROM project_memory_items WHERE id = ? AND project_id = ?").get(id, projectId) as MemoryRow | undefined;
-      if (!row || row.status !== "active") throw new Error("Memory update is no longer active");
-      const now = new Date().toISOString();
-      this.database.prepare("UPDATE project_memory_items SET status = 'superseded', updated_at = ? WHERE id = ?").run(now, id);
-      if (row.supersedes_id) {
-        this.database
-          .prepare("UPDATE project_memory_items SET status = 'active', superseded_by = NULL, updated_at = ? WHERE id = ? AND superseded_by = ?")
-          .run(now, row.supersedes_id, row.id);
-      }
-      this.setMemoryGeneration(projectId, this.memoryGeneration(projectId) + 1);
-      snapshot = this.getProjectMemory(projectId);
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
-    return snapshot;
+  commitMemoryChanges(input: CommitMemoryChangesInput): MemoryCommitResult {
+    return this.memoryFiles.commitMemoryChanges(input);
   }
 
   recordInvocation(record: InvocationRecord): void {
@@ -590,8 +496,8 @@ export class SqliteStore implements Store, RuntimePersistence {
 
   private saveAnnotation(
     projectId: string,
-    draft: IntentDraft | TagDraft,
-    kind: "author-intent" | "author-note"
+    draft: TagDraft,
+    kind: "author-note"
   ): Annotation {
     const id = randomUUID();
     const now = new Date().toISOString();
@@ -620,67 +526,6 @@ export class SqliteStore implements Store, RuntimePersistence {
     if (!found) throw new Error("Project not found");
   }
 
-  private memoryGeneration(projectId: string): number {
-    this.assertProject(projectId);
-    const row = this.database.prepare("SELECT generation FROM project_memory_state WHERE project_id = ?").get(projectId) as { generation: number } | undefined;
-    return row?.generation ?? 0;
-  }
-
-  private setMemoryGeneration(projectId: string, generation: number): void {
-    this.database
-      .prepare("INSERT INTO project_memory_state (project_id, generation) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET generation = excluded.generation")
-      .run(projectId, generation);
-  }
-
-  private checkMemoryGeneration(projectId: string, expected: number): void {
-    if (this.memoryGeneration(projectId) !== expected) throw new Error("Project memory generation conflict");
-  }
-
-  private activeMemoryRow(projectId: string, id: string): MemoryRow {
-    const row = this.database
-      .prepare("SELECT * FROM project_memory_items WHERE id = ? AND project_id = ? AND status = 'active'")
-      .get(id, projectId) as MemoryRow | undefined;
-    if (!row) throw new Error("Active project memory not found");
-    return row;
-  }
-
-  private insertMemory(
-    projectId: string,
-    candidate: ProjectMemoryCandidate,
-    source: ProjectMemoryItem["source"] = "stuck-author"
-  ): ProjectMemoryUpdate {
-    this.checkMemoryGeneration(projectId, candidate.expectedGeneration);
-    const topicKey = candidate.topicKey.trim();
-    if (!topicKey) throw new Error("Project memory topic must not be empty");
-    const previous = this.database
-      .prepare("SELECT * FROM project_memory_items WHERE project_id = ? AND topic_key = ? AND status = 'active' ORDER BY generation DESC LIMIT 1")
-      .get(projectId, topicKey) as MemoryRow | undefined;
-    const id = randomUUID();
-    const now = new Date().toISOString();
-    const generation = candidate.expectedGeneration + 1;
-    this.database.prepare(
-      `INSERT INTO project_memory_items (
-        id, project_id, topic_key, kind, statement, certainty, source, source_quote, source_session_id,
-        source_document_id, source_revision, status, supersedes_id, superseded_by,
-        last_confirmed_at, generation, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, ?, ?, ?, ?)`
-    ).run(
-      id, projectId, topicKey, candidate.kind, candidate.statement,
-      source === "author-correction" ? "confirmed" : candidate.certainty, source, candidate.authorQuote,
-      source === "stuck-author" ? candidate.sourceSessionId : null,
-      candidate.sourceDocumentId || null, candidate.sourceRevision || null, previous?.id ?? null,
-      now, generation, now, now
-    );
-    if (previous) {
-      this.database
-        .prepare("UPDATE project_memory_items SET status = 'superseded', superseded_by = ?, updated_at = ? WHERE id = ?")
-        .run(id, now, previous.id);
-    }
-    this.setMemoryGeneration(projectId, generation);
-    const item = this.database.prepare("SELECT * FROM project_memory_items WHERE id = ?").get(id) as MemoryRow;
-    return { item: memoryFromRow(item), previousItemId: previous?.id };
-  }
-
   close(): void {
     this.database.close();
   }
@@ -704,6 +549,7 @@ export class SqliteStore implements Store, RuntimePersistence {
       this.database.prepare(
         "INSERT INTO project_memory_state (project_id, generation) VALUES (?, 0)"
       ).run(projectId);
+      this.memoryFiles.initializeProject(projectId, now);
       this.database
         .prepare(
           "INSERT INTO documents (id, project_id, kind, title, order_index, content_json, revision, updated_at) VALUES (?, ?, 'chapter', ?, 0, ?, 1, ?)"

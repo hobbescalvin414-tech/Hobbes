@@ -65,10 +65,8 @@ const api: HobbesApi = {
     ipcRenderer.on(channels.stuckActivity, listener);
     return () => ipcRenderer.removeListener(channels.stuckActivity, listener);
   },
-  correctMemory: (input) => ipcRenderer.invoke(channels.correctMemory, input),
-  forgetMemory: (input) => ipcRenderer.invoke(channels.forgetMemory, input),
-  clearMemory: (input) => ipcRenderer.invoke(channels.clearMemory, input),
-  undoMemory: (input) => ipcRenderer.invoke(channels.undoMemory, input)
+  getMemory: (input) => ipcRenderer.invoke(channels.getMemory, input),
+  clearMemory: (input) => ipcRenderer.invoke(channels.clearMemory, input)
 };
 
 contextBridge.exposeInMainWorld("hobbes", api);

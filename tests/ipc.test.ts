@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   addTagSchema,
+  clearMemorySchema,
   createDocumentSchema,
   createProjectSchema,
   editorPreferencesSchema,
+  getMemorySchema,
   listTrashedDocumentsSchema,
   listTrashedTagsSchema,
   moveDocumentToTrashSchema,
@@ -107,5 +109,14 @@ describe("IPC schemas", () => {
     expect(editorPreferencesSchema.safeParse({
       font: "serif", fontSize: "standard", lineHeight: "comfortable", width: "standard"
     }).success).toBe(true);
+  });
+
+  it("requires a current document-Memory generation before clearing", () => {
+    expect(getMemorySchema.safeParse({ projectId: "p" }).success).toBe(true);
+    expect(getMemorySchema.safeParse({ projectId: "p", path: "MEMORY.md" }).success).toBe(false);
+    const valid = { projectId: "p", expectedGeneration: 1, expectedFiles: [{ path: "MEMORY.md", revision: 1 }] };
+    expect(clearMemorySchema.safeParse(valid).success).toBe(true);
+    expect(clearMemorySchema.safeParse({ ...valid, expectedGeneration: 0 }).success).toBe(false);
+    expect(clearMemorySchema.safeParse({ ...valid, path: "plot.md" }).success).toBe(false);
   });
 });

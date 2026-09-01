@@ -63,12 +63,6 @@ const annotationsInput = defineSchema("1", z.object({
   cursor: z.string().min(1).optional(),
   limit: z.number().int().positive().max(100).optional()
 }).strict());
-const memoryInput = defineSchema("1", z.object({
-  query: z.string().max(500).optional(),
-  kinds: z.array(z.enum(["intent", "constraint", "open-question"])).max(3).optional(),
-  cursor: z.string().min(1).optional(),
-  limit: z.number().int().positive().max(100).optional()
-}).strict());
 const pageOutput = defineSchema("1", z.object({
   items: z.array(z.unknown()),
   nextCursor: z.string().optional(),
@@ -86,7 +80,6 @@ export function createProjectReadTools(reader: ProjectContextReader): ToolDefini
     rangeTool(reader),
     searchTool(reader),
     annotationsTool(reader),
-    projectMemoryTool(reader),
     storyInfoTool(reader)
   ] as ToolDefinition<unknown, unknown>[];
 }
@@ -298,31 +291,6 @@ function annotationsTool(reader: ProjectContextReader): ToolDefinition<unknown, 
   });
 }
 
-function projectMemoryTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("read_project_memory", "Read revisable project memory with its generation.", memoryInput, async (raw, context) => {
-    const input = memoryInput.parse(raw);
-    const data = readProject(reader, context.project);
-    const normalizedQuery = input.query?.trim().toLocaleLowerCase() ?? "";
-    const fingerprint = `${data.memory.generation}:${normalizedQuery}:${JSON.stringify(input.kinds ?? [])}`;
-    const offset = parseCursor(input.cursor, "read_project_memory", context.project.projectId, fingerprint)?.offset ?? 0;
-    const filtered = data.memory.items.filter((item) =>
-      item.projectId === context.project.projectId &&
-      (!input.kinds || input.kinds.includes(item.kind)) &&
-      (!normalizedQuery || `${item.topicKey}\n${item.statement}`.toLocaleLowerCase().includes(normalizedQuery))
-    );
-    const limit = input.limit ?? DEFAULT_PAGE_SIZE;
-    const items = filtered.slice(offset, offset + limit);
-    const nextOffset = offset + items.length;
-    const complete = nextOffset >= filtered.length;
-    return page(items, complete ? undefined : makeCursor({
-      version: 1, tool: "read_project_memory", projectId: context.project.projectId, fingerprint, offset: nextOffset
-    }), [{ source: "project-memory", id: context.project.projectId, revision: data.memory.generation }], !complete);
-  }, cursorValidator(reader, "read_project_memory", (data, raw) => {
-    const input = memoryInput.parse(raw);
-    return `${data.memory.generation}:${input.query?.trim().toLocaleLowerCase() ?? ""}:${JSON.stringify(input.kinds ?? [])}`;
-  }));
-}
-
 function storyInfoTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
   return readTool("read_story_info", "Read the author-owned novel title and overall story description.", emptyInput, async (_raw, context) => {
     const storyInfo = readProject(reader, context.project).storyInfo;
@@ -348,8 +316,7 @@ function readTool(
     input,
     output: pageOutput,
     access: name === "read_annotations" ? ["author-annotations:read"]
-      : name === "read_project_memory" ? ["project-memory:read"]
-        : name === "read_story_info" ? ["story-info:read"]
+      : name === "read_story_info" ? ["story-info:read"]
           : ["manuscript:read"],
     effect: "none",
     authority: "observe",
@@ -357,11 +324,15 @@ function readTool(
     parallelSafety: "parallel-safe",
     idempotency: "idempotent",
     repeatability: name.includes("stats") ? "repeatable" : "cursor-repeatable",
+    evidenceAuthority: () => name === "read_annotations"
+      ? "author-annotation"
+      : name === "read_story_info"
+        ? "author-story-info"
+        : "manuscript",
     activity: {
       key: name === "search_manuscript" ? "manuscript.search"
         : name === "read_annotations" ? "author-annotations.read"
-          : name === "read_project_memory" ? "project-memory.read"
-            : name === "read_story_info" ? "story-info.read"
+          : name === "read_story_info" ? "story-info.read"
               : name === "get_manuscript_stats" ? "manuscript.stats"
                 : "manuscript.read",
       resourceType: name

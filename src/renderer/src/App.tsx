@@ -5,7 +5,7 @@ import type { ProjectData, ProjectSummary } from "../../domain/project";
 import type { EditorPreferences } from "../../domain/preferences";
 import { defaultEditorPreferences } from "../../domain/preferences";
 import { countManuscriptWords } from "../../domain/wordCount";
-import type { ProjectMemorySnapshot } from "../../domain/memory";
+import type { MemoryDirectorySnapshot } from "../../domain/memoryFiles";
 import type { Selection } from "./editor/Editor";
 import { ProjectList } from "./project/ProjectList";
 import { RecoveryDialog } from "./recovery/RecoveryDialog";
@@ -173,6 +173,7 @@ export function App(): React.JSX.Element {
       total: data.documents.reduce((sum, document) => sum + (wordCounts[document.id] ?? 0), 0)
     };
   }, [activeId, data, wordCounts]);
+  const updateMemory = (memory: MemoryDirectorySnapshot): void => setData((current) => current ? { ...current, memory } : current);
 
   const stuck = useStuckSession({
     projectId: data?.project.id ?? null,
@@ -183,11 +184,14 @@ export function App(): React.JSX.Element {
       await saves.current.flush(documentId);
       return window.hobbes.startStuck({ documentId, requestId, sessionId, difficulty, ...currentSelection });
     },
+    onMemoryChanged: async () => {
+      if (!data) return;
+      updateMemory(await window.hobbes.getMemory({ projectId: data.project.id }));
+    },
     onSaved: (result) => {
       setData((current) => current ? {
         ...current,
-        annotations: [...current.annotations, result.annotation],
-        memory: result.memory
+        annotations: [...current.annotations, result.annotation]
       } : current);
       setActiveId(result.annotation.documentId);
       openSidebar("annotations", result.annotation.id);
@@ -251,8 +255,6 @@ export function App(): React.JSX.Element {
     queue?.change(documentId, content);
   };
   const addAnnotation = (annotation: Annotation): void => setData((current) => current ? { ...current, annotations: [...current.annotations, annotation] } : current);
-  const updateMemory = (memory: ProjectMemorySnapshot): void => setData((current) => current ? { ...current, memory } : current);
-
   return <WritingScreen
     data={data}
     active={active}

@@ -203,6 +203,7 @@ export type AccessScope =
   | "manuscript:read"
   | "author-annotations:read"
   | "project-memory:read"
+  | "project-memory:write"
   | "story-info:read"
   | "runtime-content:read"
   | "application-action:request";
@@ -222,13 +223,14 @@ export interface ToolDefinition<Input, Output> {
   readonly input: Schema<Input>;
   readonly output: Schema<Output>;
   readonly access: readonly AccessScope[];
-  readonly effect: "none" | "external-transient" | "external-durable" | "local-durable";
+  readonly effect: "none" | "local-transient" | "external-transient" | "external-durable" | "local-durable";
   readonly authority: "observe" | "suggest" | "request-application-action";
   readonly approval: "never" | "task-grant" | "per-call" | "explicit-author-confirmation";
   readonly parallelSafety: "parallel-safe" | "sequential";
   readonly idempotency: "idempotent" | "idempotent-with-key" | "non-idempotent";
   readonly repeatability: "repeatable" | "cursor-repeatable" | "single-use-by-domain";
   readonly activity?: { key: string; resourceType?: string };
+  readonly evidenceAuthority?: (output: Output) => AuthorityClass;
   validate?(input: Input, context: ToolContext): Promise<{ ok: true } | { ok: false; code: string; message: string; retryableByModel: boolean }>;
   run(input: Input, context: ToolContext): Promise<Output>;
 }
@@ -299,6 +301,7 @@ export type RuntimeDiagnostics = {
 export type RuntimeOutcome<Result> = { value: Result; diagnostics: RuntimeDiagnostics };
 
 export interface RuntimeHandle<Result> {
+  readonly invocationId: string;
   result: Promise<RuntimeOutcome<Result>>;
   subscribe(listener: (event: RuntimeActivityEvent) => void): () => void;
   cancel(reason?: string): void;

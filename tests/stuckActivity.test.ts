@@ -66,6 +66,59 @@ describe("Stuck activity projection", () => {
     })).toBeNull();
   });
 
+  it("describes Memory tool calls as attempts rather than successful commits", () => {
+    expect(projectActivity("question", {
+      type: "tool/requested",
+      invocationId: "invocation",
+      callId: "list",
+      toolName: "list_memory_files",
+      activityKey: "project-memory.read"
+    })).toEqual({ phase: "question", status: "reading-memory", label: "正在回忆往事……" });
+
+    for (const toolName of ["write_memory_file", "edit_memory_file", "delete_memory_file"]) {
+      expect(projectActivity("note", {
+        type: "tool/requested",
+        invocationId: "invocation",
+        callId: toolName,
+        toolName,
+        activityKey: "project-memory.stage"
+      })).toEqual({ phase: "note", status: "reading-memory", label: "你的文字让 Hobbes 印象深刻……" });
+    }
+
+    expect(projectActivity("note", {
+      type: "tool/requested",
+      invocationId: "invocation",
+      callId: "commit",
+      toolName: "commit_memory_changes",
+      activityKey: "project-memory.stage"
+    })).toEqual({ phase: "note", status: "reading-memory", label: "Hobbes 正在整理记忆……" });
+  });
+
+  it("shows specific tool activity immediately and does not let the next provider request erase it", () => {
+    const updates: Array<{ label: string } | null> = [];
+    const projector = new StuckActivityProjector("question", (activity) => updates.push(activity), {
+      displayDelayMs: 0, debounceMs: 120, minimumVisibleMs: 600, quietAfterMs: 4_000
+    });
+    projector.accept({ type: "provider/requested", invocationId: "invocation", requestId: "first" });
+    vi.runOnlyPendingTimers();
+    expect(updates.at(-1)?.label).toBe("Hobbes 正在冥思苦想");
+
+    projector.accept({
+      type: "tool/requested",
+      invocationId: "invocation",
+      callId: "read",
+      toolName: "read_story_info",
+      activityKey: "story-info.read"
+    });
+    expect(updates.at(-1)?.label).toBe("Hobbes 正在梳理故事信息");
+
+    projector.accept({ type: "provider/requested", invocationId: "invocation", requestId: "second" });
+    vi.advanceTimersByTime(599);
+    expect(updates.at(-1)?.label).toBe("Hobbes 正在梳理故事信息");
+    vi.advanceTimersByTime(1);
+    expect(updates.at(-1)?.label).toBe("Hobbes 正在冥思苦想");
+  });
+
   it("clears visible activity immediately on failure", () => {
     const updates: unknown[] = [];
     const projector = new StuckActivityProjector("question", (activity) => updates.push(activity), {

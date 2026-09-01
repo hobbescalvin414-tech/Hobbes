@@ -48,13 +48,13 @@ The author selects a passage and opens **卡住了？**:
 4. Hobbes produces a concise marginal-note draft that responds to the author's need and answer.
 5. The author saves or discards it; saving creates an anchored `author-note` and never changes manuscript text.
 
-The visible exchange is deliberately bounded. Hobbes speaks as a practical writing partner, uses concrete and direct language, and avoids abstract literary jargon. The first turn starts from an immutable snapshot containing the selection, bounded nearby manuscript, StoryInfo, annotations, and Project Memory; if more context is necessary, it may make at most one size check, one additional manuscript-content read, and one relevant-annotation read before it must respond. Manuscript search is not available to this flow. The second turn reuses the same snapshot and does not continue exploring.
+The visible exchange is deliberately bounded. Hobbes speaks as a practical writing partner, uses concrete and direct language, and avoids abstract literary jargon. The first turn starts from an immutable snapshot containing the selection, bounded nearby manuscript, StoryInfo, annotations, and a base version of Project Memory available through scoped tools; if more manuscript context is necessary, it may make at most one size check, one additional manuscript-content read, and one relevant-annotation read before it must respond. Manuscript search is not available to this flow. The second turn reuses the same product snapshot, performs no additional manuscript exploration, and receives its own Memory workspace over the same base Memory snapshot.
 
 Annotations, Hobbes, and Project Memory share one resizable right sidebar. Closing or switching its tabs does not cancel active model work or discard an unfinished draft. Paragraph-end bookmarks reopen the annotation tab at the relevant note.
 
 ### Project understanding
 
-The exchange does not create or modify project memory. Memory-building remains a separate future workflow. Existing memory is a readable working hypothesis, not an instruction file or canonical truth; the author can inspect, correct, forget, clear, or undo it.
+Interactive Hobbes Tasks may autonomously read and maintain project memory while pursuing their primary result. Memory is a readable working hypothesis, not an instruction file or canonical truth. The author can inspect or clear it; correction and forgetting happen through later Hobbes interactions rather than direct document editing controls.
 
 Authority is:
 
@@ -70,7 +70,7 @@ When sources conflict, Hobbes should expose the conflict or ask; it must not dec
 
 ### Later modes
 
-Return briefs, focused review, optional generated prose, reader-understanding views, AI comments, and quiet background analysis remain product directions, not V0 capabilities. Sharp criticism is opt-in. One project should have one stable companion persona; reader, editor, teacher, and critic are lenses rather than separate personalities.
+Return briefs, focused review, optional generated prose, reader-understanding views, AI comments, and quiet background analysis remain product directions, not current capabilities. Sharp criticism is opt-in. One project should have one stable companion persona; reader, editor, teacher, and critic are lenses rather than separate personalities.
 
 ## Durable objects
 
@@ -78,7 +78,7 @@ Return briefs, focused review, optional generated prose, reader-understanding vi
 - **StoryInfo:** author-owned novel title and overall description; explicit project context for the author and Agent.
 - **Author annotation:** explicit passage-level intent or note anchored to the manuscript.
 - **Project memory:** AI-owned, project-scoped, revisable working understanding.
-- **Inspiration card:** an unplaced image, line, scene, or possibility; desired but not implemented in V0.
+- **Inspiration card:** an unplaced image, line, scene, or possibility; desired but not currently implemented.
 - **AI observation/comment:** a future AI-owned artifact with evidence and freshness; not an author annotation.
 
 Labels classify artifacts but do not replace their content. AI-generated prose, if introduced, must be optional, attributable, versioned, disableable, and accepted explicitly.

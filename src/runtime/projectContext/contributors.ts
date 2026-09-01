@@ -16,7 +16,6 @@ export const PROJECT_CONTEXT_CONTRIBUTOR_IDS = {
   nearby: "GenerousNearbyManuscriptContext",
   authorInput: "CurrentAuthorInputContext",
   annotations: "AuthorAnnotationsContext",
-  memory: "ProjectMemoryContext",
   storyInfo: "StoryInfoContext"
 } as const;
 
@@ -74,17 +73,6 @@ export function createProjectContextContributors(reader: ProjectContextReader): 
         sourceVersions: [documentVersion(document), annotationVersion(data, project.projectId)]
       }];
     }),
-    contributor(PROJECT_CONTEXT_CONTRIBUTOR_IDS.memory, async (_input, project) => {
-      const data = readProject(reader, project);
-      const items = data.memory.items.filter((item) => item.projectId === project.projectId);
-      if (items.length === 0) return [];
-      return [{
-        kind: "project-memory",
-        content: { generation: data.memory.generation, items },
-        authority: "project-memory",
-        sourceVersions: [{ source: "project-memory", id: project.projectId, revision: data.memory.generation }]
-      }];
-    }),
     contributor(PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo, async (_input, project) => {
       const data = readProject(reader, project);
       if (!data.storyInfo.title && !data.storyInfo.description) return [];
@@ -112,7 +100,6 @@ function contributor(id: string, contribute: ContextContributor["contribute"]): 
     : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby ? "manuscript.nearby"
       : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput ? "author-input.current"
         : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations ? "author-annotations.read"
-          : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo ? "story-info.read"
-            : "project-memory.read";
+          : "story-info.read";
   return { id, version: "1", activity: { key }, contribute };
 }

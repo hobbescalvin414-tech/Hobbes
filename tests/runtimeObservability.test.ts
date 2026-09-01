@@ -32,6 +32,66 @@ const task: TaskProfile<{ secret: string }, { answer: string }> = {
 const project = { projectId: "project", currentDocumentId: "document", currentDocumentRevision: 1 };
 
 describe("runtime observability", () => {
+  it("preserves Memory authority without treating staged or write results as manuscript evidence", async () => {
+    const empty = defineSchema("1", z.object({}).strict());
+    const memoryOutput = defineSchema("1", z.object({
+      authority: z.enum(["project-memory", "ai-inference"]),
+      value: z.string()
+    }).strict());
+    const memoryRead: ToolDefinition<Record<string, never>, { authority: "project-memory" | "ai-inference"; value: string }> = {
+      name: "read_memory_file",
+      version: "1",
+      description: "read memory",
+      input: empty,
+      output: memoryOutput,
+      access: ["project-memory:read"],
+      effect: "none",
+      authority: "observe",
+      approval: "never",
+      parallelSafety: "parallel-safe",
+      idempotency: "idempotent",
+      repeatability: "repeatable",
+      evidenceAuthority: (output) => output.authority,
+      async run() { return { authority: "ai-inference", value: "private staged draft" }; }
+    };
+    const memoryWrite: ToolDefinition<Record<string, never>, { value: string }> = {
+      ...memoryRead,
+      name: "write_memory_file",
+      output: defineSchema("1", z.object({ value: z.string() }).strict()),
+      access: ["project-memory:write"],
+      effect: "local-transient",
+      authority: "suggest",
+      parallelSafety: "sequential",
+      evidenceAuthority: () => "ai-inference",
+      async run() { return { value: "staged" }; }
+    };
+    const provider = new FakeProvider([
+      toolCallEvents("read", "read_memory_file", {}),
+      toolCallEvents("write", "write_memory_file", {}),
+      toolCallEvents("terminal", "finish_audit_test", { answer: "done" })
+    ]);
+    const runtime = new AgentRuntime({
+      provider,
+      tools: [memoryRead, memoryWrite] as ToolDefinition<unknown, unknown>[],
+      executionJournal: new MemoryExecutionJournal()
+    });
+    const memoryTask: TaskProfile<{ secret: string }, { answer: string }> = {
+      ...task,
+      tools: [
+        { toolName: "read_memory_file", access: ["project-memory:read"], allowedEffects: ["none"] },
+        { toolName: "write_memory_file", access: ["project-memory:write"], allowedEffects: ["local-transient"] }
+      ]
+    };
+
+    const outcome = await runtime.start(memoryTask, { secret: "input" }, project).result;
+    const toolEvidence = outcome.diagnostics.internalEvidence.filter((item) => item.source.kind.startsWith("tool:"));
+
+    expect(toolEvidence.map((item) => [item.source.kind, item.authority])).toEqual([
+      ["tool:read_memory_file", "ai-inference"],
+      ["tool:write_memory_file", "ai-inference"]
+    ]);
+  });
+
   it("issues Runtime-owned evidence for model-visible context and tool results", async () => {
     const contentStore = new MemoryContentReferenceStore();
     const audit: RuntimeAuditEvent[] = [];
@@ -65,6 +125,7 @@ describe("runtime observability", () => {
       parallelSafety: "parallel-safe",
       idempotency: "idempotent",
       repeatability: "repeatable",
+      evidenceAuthority: () => "manuscript",
       async run() {
         return { excerpt: "private tool result", sourceVersions: [{ source: "manuscript", id: "document", revision: 1 }] };
       }

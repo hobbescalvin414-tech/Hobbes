@@ -13,13 +13,12 @@ import {
   addTagSchema,
   cancelStuckSchema,
   clearMemorySchema,
-  correctMemorySchema,
   createDocumentSchema,
   createProjectSchema,
   deleteTagSchema,
   editorPreferencesSchema,
-  forgetMemorySchema,
   getDocumentRecoverySchema,
+  getMemorySchema,
   listTrashedDocumentsSchema,
   listTrashedTagsSchema,
   moveDocumentToTrashSchema,
@@ -34,8 +33,7 @@ import {
   sessionSchema,
   startStuckSchema,
   stuckActivityMessageSchema,
-  updateStoryInfoSchema,
-  undoMemorySchema
+  updateStoryInfoSchema
 } from "../shared/ipc";
 
 type Services = {
@@ -222,25 +220,14 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     assertSender(event, window);
     services.stuck.discard(sessionSchema.parse(value).sessionId);
   });
-  ipcMain.handle(channels.correctMemory, (event, value: unknown) => {
+  ipcMain.handle(channels.getMemory, (event, value: unknown) => {
     assertSender(event, window);
-    const input = correctMemorySchema.parse(value);
-    return services.memory.correct(input.projectId, input.id, input.statement, input.expectedGeneration);
-  });
-  ipcMain.handle(channels.forgetMemory, (event, value: unknown) => {
-    assertSender(event, window);
-    const input = forgetMemorySchema.parse(value);
-    return services.memory.forget(input.projectId, input.id, input.expectedGeneration);
+    return services.memory.get(getMemorySchema.parse(value).projectId);
   });
   ipcMain.handle(channels.clearMemory, (event, value: unknown) => {
     assertSender(event, window);
     const input = clearMemorySchema.parse(value);
-    return services.memory.clear(input.projectId, input.expectedGeneration);
-  });
-  ipcMain.handle(channels.undoMemory, (event, value: unknown) => {
-    assertSender(event, window);
-    const input = undoMemorySchema.parse(value);
-    return services.memory.undo(input.projectId, input.id);
+    return services.memory.clear(input.projectId, input.expectedGeneration, input.expectedFiles);
   });
   window.once("closed", () => {
     for (const active of activeStuck.values()) active.controller.abort();

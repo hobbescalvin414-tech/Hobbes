@@ -20,3 +20,10 @@ These instructions apply to the whole repository.
 - Keep the manuscript at the center of the product.
 - AI tasks may propose annotations or text changes, but must not change manuscript text without explicit user confirmation.
 - Keep the first implementation small. Do not add MCP, sub-agents, cloud sync, mobile support, or a full knowledge graph unless the scope is explicitly changed.
+
+## Documentation authority
+
+- Treat `docs/product.md`, `docs/architecture.md`, `docs/agent-runtime.md`, and `docs/status.md` as the current project documents.
+- Use `docs/README.md` to understand each document's role and precedence.
+- Files under `docs/archive/` are historical records. They may explain earlier decisions, but they are not current requirements or implementation instructions unless the user explicitly asks to revisit them.
+- When current code and a current document disagree, report the drift instead of silently choosing the historical behavior.

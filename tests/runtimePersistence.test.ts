@@ -174,7 +174,7 @@ describe("runtime persistence", () => {
     store.close();
 
     const reopened = new DatabaseSync(path);
-    expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
     expect(reopened.prepare("SELECT title, revision FROM documents WHERE id = 'document'").get())
       .toEqual({ title: "D", revision: 7 });
     reopened.close();
@@ -206,7 +206,7 @@ describe("runtime persistence", () => {
       store.close();
 
       const reopened = new DatabaseSync(path);
-      expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+      expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
       expect(reopened.prepare("SELECT content_json, revision FROM documents WHERE id = 'legacy-document'").get())
         .toEqual({
           content_json: JSON.stringify({ schemaVersion: 1, value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "preserved" }] }] } }),

@@ -16,7 +16,8 @@ The current candidate build includes Agent Runtime V1 and the first complete wri
 - One resizable right sidebar for annotations, Hobbes, and Project Memory; closing it returns all width to the manuscript.
 - Anchored author notes with paragraph-end bookmark entrances.
 - A two-turn “卡住了？” flow whose draft and running state survive sidebar closing and tab switching.
-- Task-neutral Agent Runtime with DeepSeek SSE, read-only project tools, immutable task snapshots, bounded context, evidence, journaling, and content-free audit.
+- Task-neutral Agent Runtime with DeepSeek SSE, read-only project-source tools, scoped virtual-Memory tools, immutable task snapshots, bounded context, evidence, journaling, and content-free audit.
+- Project-scoped virtual Markdown Memory that interactive Hobbes Tasks may maintain without blocking the primary writing task.
 
 Hobbes does not currently provide permanent chapter deletion, chapter reordering, cloud sync, collaboration, mobile support, manuscript-mode conversion, a knowledge graph, or AI manuscript writes.
 
@@ -62,14 +63,12 @@ npm test
 npm run build
 ```
 
-## Canonical documents
+## Current documents
 
 - [Product](docs/product.md): product promise, principles, and interaction boundaries.
 - [Architecture](docs/architecture.md): current data model, desktop boundaries, persistence, and Agent Runtime.
-- [Implementation status](docs/v0.md): candidate scope, verification, known limits, and pending acceptance.
+- [Agent Runtime](docs/agent-runtime.md): current Runtime invariants, boundaries, and extension rules.
+- [Implementation status](docs/status.md): current candidate scope, verification, known limits, and pending acceptance.
+- [Documentation map](docs/README.md): document authority and archive policy.
 
-## Historical records
-
-- [Runtime V1 acceptance](docs/runtime-v1-acceptance.md): historical Runtime verification record.
-- [Writing experience decision record](docs/writing-experience-and-story-info.md): decisions behind the current writing model.
-- [Writing experience implementation record](docs/writing-experience-and-story-info-implementation-plan.md): completed delivery plan and review gates.
+Historical designs, implementation plans, and acceptance snapshots are retained under [`docs/archive/`](docs/archive/) and are not current instructions.

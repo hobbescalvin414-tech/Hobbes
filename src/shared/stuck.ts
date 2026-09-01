@@ -1,5 +1,4 @@
 import type { TagDraft } from "../domain/annotation";
-import type { ProjectMemorySnapshot } from "../domain/memory";
 import type { Annotation } from "../domain/annotation";
 
 export type StuckQuestion = {
@@ -17,7 +16,6 @@ export type StuckDraft = {
 
 export type StuckSaveResult = {
   annotation: Annotation;
-  memory: ProjectMemorySnapshot;
 };
 
 export type StuckActivity = {

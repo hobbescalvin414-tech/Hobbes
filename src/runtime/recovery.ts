@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { JsonValue } from "../shared/json";
 import type { ContentRef, ContentReferenceStore } from "./persistence";
-import type { CanonicalMessage, CanonicalRequest, SourceVersion, ToolResultMessage } from "./types";
+import type { AuthorityClass, CanonicalMessage, CanonicalRequest, SourceVersion, ToolResultMessage } from "./types";
 
 export type RuntimeLedger = {
   work: { modelTurns: number; successfulToolCalls: number; evidenceTokens: number };
@@ -44,6 +44,7 @@ type ContextRecoveryOptions = {
   externalizeAboveTokens?: number;
   previewCharacters?: number;
   maxCompactionFailures?: number;
+  toolResultAuthority?(message: ToolResultMessage): AuthorityClass | "invocation-local";
 };
 
 type ExternalizedPayload = {
@@ -53,6 +54,7 @@ type ExternalizedPayload = {
   originalEstimatedTokens: number;
   originalSha256: string;
   retrievalInstruction: string;
+  authority: AuthorityClass | "invocation-local";
 };
 
 const DEFAULT_EXTERNALIZE_TOKENS = 2_000;
@@ -154,7 +156,8 @@ export class ContextRecovery {
         sourceVersions: collectSourceVersions(message),
         originalEstimatedTokens: estimatedTokens,
         originalSha256: createHash("sha256").update(serialized).digest("hex"),
-        retrievalInstruction: "Use a granted project read tool with a narrower range or cursor to retrieve the referenced source content."
+        retrievalInstruction: "Use a granted project read tool with a narrower range or cursor to retrieve the referenced source content.",
+        authority: this.options.toolResultAuthority?.(message) ?? authorityFor(collectSourceVersions(message))
       };
       result.push({ ...message, content: [{ type: "json", value: payload as unknown as JsonValue }] });
       events.push({ type: "context/externalized", ref, messageId: message.id });
@@ -183,7 +186,7 @@ export class ContextRecovery {
         text: JSON.stringify({
           kind: "runtime-continuation",
           objective: objectiveText(messages),
-          completedToolRounds: summarizeRounds(removed),
+          completedToolRounds: summarizeRounds(removed, this.options.toolResultAuthority),
           sourceVersions: collectSourceVersionsFromMessages(removed),
           remainingWork: "Continue the declared task and finish only through its primary terminal action."
         })
@@ -253,7 +256,10 @@ function completeToolRounds(messages: readonly CanonicalMessage[]): { indexes: n
   return rounds;
 }
 
-function summarizeRounds(messages: readonly CanonicalMessage[]): JsonValue {
+function summarizeRounds(
+  messages: readonly CanonicalMessage[],
+  resolveAuthority?: (message: ToolResultMessage) => AuthorityClass | "invocation-local"
+): JsonValue {
   const calls = new Map<string, { toolName?: string; inputPreview: string }>();
   for (const message of messages) {
     if (message.role !== "assistant") continue;
@@ -284,7 +290,7 @@ function summarizeRounds(messages: readonly CanonicalMessage[]): JsonValue {
         resultPreview: boundedPreview(message.content),
         resultHash: createHash("sha256").update(JSON.stringify(message.content)).digest("hex"),
         sourceVersions: [...sourceVersions],
-        authority: authorityFor(sourceVersions),
+        authority: resolveAuthority?.(message) ?? authorityFor(sourceVersions),
         contentRefs: externalized
       };
     });
@@ -295,9 +301,9 @@ function boundedPreview(value: unknown): string {
   return serialized.length <= 800 ? serialized : `${serialized.slice(0, 800)}…`;
 }
 
-function authorityFor(versions: readonly SourceVersion[]): string {
+function authorityFor(versions: readonly SourceVersion[]): AuthorityClass | "invocation-local" {
   if (versions.some((item) => item.source === "author-annotations")) return "author-annotation";
-  if (versions.some((item) => item.source === "project-memory")) return "project-memory";
+  if (versions.some((item) => item.source.startsWith("project-memory"))) return "project-memory";
   return versions.length > 0 ? "manuscript" : "invocation-local";
 }
 
