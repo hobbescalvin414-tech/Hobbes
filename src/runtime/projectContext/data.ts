@@ -1,0 +1,308 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { getDocumentText, type Document } from "../../domain/document";
+import { projectManuscript, proseMirrorPositionToUtf16Offset, utf16OffsetToCodePointOffset } from "../../domain/manuscript";
+import type { ProjectData } from "../../domain/project";
+import type { Store } from "../../storage/Store";
+import type { ProjectContext, SourceVersion } from "../types";
+
+const CURSOR_SECRET = randomBytes(32);
+
+export type Cursor = {
+  version: 1;
+  tool: string;
+  projectId: string;
+  fingerprint: string;
+  offset: number;
+  documentIndex?: number;
+  query?: string;
+};
+
+type EncodedCursor = Cursor & { digest: string };
+
+export interface ProjectContextReader {
+  read(projectId: string): ProjectData;
+}
+
+export function createStoreProjectReader(store: Store): ProjectContextReader {
+  return {
+    read(projectId) {
+      return store.getProject(projectId);
+    }
+  };
+}
+
+export function readProject(reader: ProjectContextReader, project: ProjectContext): ProjectData {
+  const data = project.snapshot ? structuredClone(project.snapshot) : reader.read(project.projectId);
+  if (data.project.id !== project.projectId) throw new Error("Project snapshot belongs to a different project");
+  currentDocument(data, project);
+  return data;
+}
+
+export function safeRead(reader: ProjectContextReader, project: ProjectContext) {
+  try { return { ok: true as const, value: readProject(reader, project) }; }
+  catch (cause) {
+    return {
+      ok: false as const,
+      error: invalid("stale-project-context", cause instanceof Error ? cause.message : "Project context is invalid")
+    };
+  }
+}
+
+export function currentDocument(data: ProjectData, project: ProjectContext): Document {
+  const document = data.documents.find((item) => item.id === project.currentDocumentId && item.projectId === project.projectId);
+  if (!document) throw new Error("Current document is not in the current project");
+  if (document.revision !== project.currentDocumentRevision) throw new Error("Current document revision is stale");
+  return document;
+}
+
+export function projectDocument(data: ProjectData, documentId: string): Document {
+  const document = data.documents.find((item) => item.id === documentId && item.projectId === data.project.id);
+  if (!document) throw new Error("Document is not in the current project");
+  return document;
+}
+
+export function orderedDocuments(data: ProjectData): Document[] {
+  return [...data.documents].filter((item) => item.projectId === data.project.id).sort((left, right) => left.order - right.order);
+}
+
+export function selectDocuments(data: ProjectData, documentIds?: string[]): Document[] {
+  if (!documentIds) return orderedDocuments(data);
+  return documentIds.map((id) => projectDocument(data, id));
+}
+
+export function documentVersion(document: Document): SourceVersion {
+  return { source: "manuscript", id: document.id, revision: document.revision };
+}
+
+export function structureVersion(data: ProjectData): SourceVersion {
+  return { source: "project-structure", id: data.project.id, revision: data.project.structureRevision };
+}
+
+export function structureFingerprint(data: ProjectData, documents: readonly Document[]): string {
+  return `${data.project.structureRevision}:${documents.map((item) => `${item.id}:${item.revision}:${item.title}:${item.order}`).join("|")}`;
+}
+
+export function annotationVersion(data: ProjectData, projectId: string): SourceVersion {
+  const signature = annotationSnapshotSignature(data.annotations.filter((item) => item.projectId === projectId));
+  let revision = 2_166_136_261;
+  for (let index = 0; index < signature.length; index += 1) {
+    revision ^= signature.charCodeAt(index);
+    revision = Math.imul(revision, 16_777_619);
+  }
+  return { source: "author-annotations", id: projectId, revision: revision >>> 0 };
+}
+
+export function annotationSnapshotSignature(annotations: ProjectData["annotations"]): string {
+  return [...annotations]
+    .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+    .map((item) => JSON.stringify([item.id, item.documentId, item.kind, item.text, item.anchor, item.createdAt]))
+    .join("\n");
+}
+
+export function chapterItem(document: Document, text: string, startChar: number) {
+  return {
+    documentId: document.id,
+    title: document.title,
+    order: document.order,
+    revision: document.revision,
+    text,
+    startChar,
+    endChar: startChar + [...text].length
+  };
+}
+
+export function selectionAnchor(input: unknown, document: Document, text: string, selectedText: string): number | undefined {
+  if (!selectedText || !input || typeof input !== "object") return undefined;
+  const value = input as Record<string, unknown>;
+  const nested = value.anchor && typeof value.anchor === "object" ? value.anchor as Record<string, unknown> : undefined;
+  const documentId = stringValue(nested?.documentId) || stringValue(value.documentId);
+  const revision = numberValue(nested?.revision) ?? numberValue(value.documentRevision);
+  if (documentId && documentId !== document.id) throw new Error("Selection anchor belongs to a different document");
+  if (revision !== undefined && revision !== document.revision) throw new Error("Selection anchor revision is stale");
+  const explicitPosition = numberValue(value.selectionStart);
+  const proseMirrorPosition = numberValue(nested?.from) ?? numberValue(value.from);
+  const position = explicitPosition ?? (proseMirrorPosition === undefined
+    ? undefined
+    : proseMirrorPositionToUtf16Offset(document.content, proseMirrorPosition));
+  if (position === undefined) return undefined;
+  const occurrences: number[] = [];
+  for (let offset = 0; offset <= text.length;) {
+    const found = text.indexOf(selectedText, offset);
+    if (found < 0) break;
+    occurrences.push(found);
+    offset = found + Math.max(1, selectedText.length);
+  }
+  if (occurrences.length === 0) {
+    const parts = selectedText.trim().split(/\s+/).filter(Boolean).map(escapeRegExp);
+    if (parts.length > 0) {
+      const pattern = new RegExp(parts.join("\\s+"), "gu");
+      for (const match of text.matchAll(pattern)) {
+        if (match.index !== undefined) occurrences.push(match.index);
+      }
+    }
+  }
+  if (occurrences.length === 0) throw new Error("Selection does not match the current document");
+  return occurrences.reduce((nearest, candidate) =>
+    Math.abs(candidate - position) < Math.abs(nearest - position) ? candidate : nearest
+  );
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function manuscriptWindow(data: ProjectData, active: Document, selectionUtf16: number, budget: number) {
+  const documents = orderedDocuments(data);
+  const activeIndex = documents.findIndex((document) => document.id === active.id);
+  const previous = activeIndex > 0 ? documents[activeIndex - 1] : undefined;
+  const next = activeIndex + 1 < documents.length ? documents[activeIndex + 1] : undefined;
+  const activeText = [...getDocumentText(active.content)];
+  const previousText = previous ? [...getDocumentText(previous.content)] : [];
+  const nextText = next ? [...getDocumentText(next.content)] : [];
+  const sides = Number(Boolean(previous)) + Number(Boolean(next));
+  const reserved = Math.min(5_000, sides ? Math.floor(budget / (sides + 1)) : 0);
+  const activeQuota = Math.min(activeText.length, budget - sides * reserved);
+  let previousQuota = previous ? Math.min(previousText.length, reserved) : 0;
+  let nextQuota = next ? Math.min(nextText.length, reserved) : 0;
+  let remaining = budget - activeQuota - previousQuota - nextQuota;
+  while (remaining > 0 && ((previous && previousQuota < previousText.length) || (next && nextQuota < nextText.length))) {
+    const previousRoom = previous ? previousText.length - previousQuota : 0;
+    const nextRoom = next ? nextText.length - nextQuota : 0;
+    const previousAdd = Math.min(previousRoom, Math.ceil(remaining / (previousRoom && nextRoom ? 2 : 1)));
+    previousQuota += previousAdd;
+    remaining -= previousAdd;
+    const nextAdd = Math.min(nextRoom, remaining);
+    nextQuota += nextAdd;
+    remaining -= nextAdd;
+  }
+  const selectionCodePoint = utf16OffsetToCodePointOffset(activeText.join(""), selectionUtf16);
+  const activeStart = Math.max(0, Math.min(activeText.length - activeQuota, selectionCodePoint - Math.floor(activeQuota / 2)));
+  const fragments = [
+    previous && fragment(previous, previousText, previousText.length - previousQuota, previousText.length),
+    fragment(active, activeText, activeStart, activeStart + activeQuota),
+    next && fragment(next, nextText, 0, nextQuota)
+  ].filter((value): value is NonNullable<typeof value> => Boolean(value));
+  return {
+    activeDocumentId: active.id,
+    selectionStart: selectionCodePoint,
+    activePosition: activeIndex + 1,
+    chaptersBefore: activeIndex,
+    chaptersAfter: documents.length - activeIndex - 1,
+    fragments
+  };
+}
+
+function fragment(document: Document, characters: string[], start: number, end: number) {
+  return {
+    documentId: document.id,
+    title: document.title,
+    order: document.order,
+    revision: document.revision,
+    totalCharacters: characters.length,
+    includedStart: start,
+    includedEnd: end,
+    complete: start === 0 && end === characters.length,
+    text: characters.slice(start, end).join("")
+  };
+}
+
+export function documentBlocks(document: Document): { id: string; text: string; startChar: number; endChar: number }[] {
+  return projectManuscript(document.content).blocks.map((block) => ({
+    id: block.id,
+    text: block.text,
+    startChar: block.startCodePoint,
+    endChar: block.endCodePoint
+  }));
+}
+
+export function blockIndex(value: string | undefined, fallback: number, length: number): number {
+  if (!value) return fallback;
+  const match = /^block-(\d+)$/.exec(value);
+  const index = match ? Number(match[1]) : -1;
+  if (!Number.isInteger(index) || index < 0 || index >= length) throw new Error(`Unknown block ID: ${value}`);
+  return index;
+}
+
+export function findMatches(document: Document, query: string, before: number, after: number) {
+  const text = getDocumentText(document.content);
+  const lowered = text.toLocaleLowerCase();
+  const needle = query.toLocaleLowerCase();
+  const results: unknown[] = [];
+  let offset = 0;
+  while (needle && offset <= lowered.length) {
+    const index = lowered.indexOf(needle, offset);
+    if (index < 0) break;
+    const matchStart = utf16OffsetToCodePointOffset(text, index);
+    const matchEnd = utf16OffsetToCodePointOffset(text, index + query.length);
+    const start = Math.max(0, matchStart - before);
+    const end = Math.min([...text].length, matchEnd + after);
+    results.push({
+      documentId: document.id,
+      title: document.title,
+      revision: document.revision,
+      matchStart,
+      matchEnd,
+      excerptStart: start,
+      excerptEnd: end,
+      excerpt: sliceCodePoints(text, start, end)
+    });
+    offset = index + Math.max(1, needle.length);
+  }
+  return results;
+}
+
+export function sliceCodePoints(text: string, start: number, end: number): string {
+  return [...text].slice(start, end).join("");
+}
+
+export function estimateTokens(text: string): number {
+  return Math.ceil([...text].length / 3);
+}
+
+export function stringField(input: unknown, key: string): string {
+  if (!input || typeof input !== "object" || !(key in input)) return "";
+  const value = (input as Record<string, unknown>)[key];
+  return typeof value === "string" && value.trim() ? value : "";
+}
+
+export function makeCursor(cursor: Cursor): string {
+  const payload: EncodedCursor = { ...cursor, digest: cursorDigest(cursor) };
+  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+}
+
+export function parseCursor(value: string | undefined, tool: string, projectId: string, fingerprint: string): Cursor | undefined {
+  if (!value) return undefined;
+  let encoded: EncodedCursor;
+  try { encoded = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as EncodedCursor; }
+  catch { throw new Error("Cursor is invalid"); }
+  const { digest, ...cursor } = encoded;
+  const expected = cursorDigest(cursor);
+  if (typeof digest !== "string" || !safeDigestEqual(digest, expected)) throw new Error("Cursor integrity check failed");
+  if (cursor.version !== 1 || cursor.tool !== tool || cursor.projectId !== projectId || cursor.fingerprint !== fingerprint) {
+    throw new Error("Cursor is stale or belongs to a different query");
+  }
+  if (!Number.isInteger(cursor.offset) || cursor.offset < 0) throw new Error("Cursor offset is invalid");
+  return cursor;
+}
+
+function cursorDigest(cursor: Cursor): string {
+  return createHmac("sha256", CURSOR_SECRET).update(JSON.stringify(cursor)).digest("base64url");
+}
+
+function safeDigestEqual(left: string, right: string): boolean {
+  const leftBytes = Buffer.from(left);
+  const rightBytes = Buffer.from(right);
+  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
+}
+
+export function invalid(code: string, message: string) {
+  return { ok: false as const, code, message, retryableByModel: true };
+}
+
+function stringValue(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function numberValue(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
