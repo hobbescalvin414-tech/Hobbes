@@ -105,9 +105,32 @@ describe("DeepSeekChatAdapter", () => {
     const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
     expect(body.stream).toBe(true);
     expect(body.stream_options).toEqual({ include_usage: true });
+    expect(body.thinking).toBeUndefined();
     expect(body.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["read_context", "finish"]);
     expect(body.tools[0].function.strict).toBeUndefined();
     expect((fetcher.mock.calls[0]?.[1]?.headers as Record<string, string>).authorization).toBe("Bearer secret");
+  });
+
+  it("disables DeepSeek V4 Pro thinking mode for required tool choice", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(sse(
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: "finish-call", function: { name: "finish", arguments: "{\"answer\":\"ok\"}" } }] }, finish_reason: "tool_calls" }] },
+      "[DONE]"
+    ));
+    const adapter = new DeepSeekChatAdapter({
+      baseURL: "https://api.deepseek.com",
+      model: "deepseek-v4-pro",
+      apiKey: "secret",
+      maxRetries: 0
+    }, fetcher);
+
+    const v4Request = { ...request, model: "deepseek-v4-pro" };
+    const events: ProviderEvent[] = [];
+    for await (const event of adapter.stream(v4Request, context())) events.push(event);
+
+    expect(events.at(-1)).toEqual({ type: "response-end", finishReason: "tool_calls" });
+    const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
+    expect(body.tool_choice).toBe("required");
+    expect(body.thinking).toEqual({ type: "disabled" });
   });
 
   it("preserves content-block order when text resumes after a tool call", async () => {
