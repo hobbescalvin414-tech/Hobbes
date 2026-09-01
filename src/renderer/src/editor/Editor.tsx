@@ -13,6 +13,10 @@ export type Selection = {
   quote: string;
 };
 
+export function selectionPayload(selection: Selection): Selection {
+  return { from: selection.from, to: selection.to, quote: selection.quote };
+}
+
 type Props = {
   content: DocumentContent;
   annotations: Annotation[];
@@ -161,7 +165,7 @@ export function Editor({ content, annotations, onChange, onSelection, onSaveTag,
     setTagBusy(true);
     setTagError(null);
     try {
-      await onSaveTag(tagText, composer);
+      await onSaveTag(tagText, selectionPayload(composer));
       setComposer(null);
       setTagText("");
     } catch (cause) {
