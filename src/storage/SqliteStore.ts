@@ -1,8 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Annotation, AuthorIntent, AuthorTag, IntentDraft, TagDraft, TextAnchor, TrashedAnnotation } from "../domain/annotation";
+import type { Annotation, AuthorIntent, AuthorTag, IntentDraft, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import { emptyDocumentContent, getDocumentText, type Document, type DocumentContent, type DocumentRecovery, type TrashedDocument } from "../domain/document";
 import type { ManuscriptMode, Project, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
 import type { StoryInfo } from "../domain/storyInfo";
@@ -10,104 +10,41 @@ import type { EditorPreferences } from "../domain/preferences";
 import { countManuscriptWords } from "../domain/wordCount";
 import type { InvocationRecord } from "../domain/invocation";
 import type { ProjectMemoryCandidate, ProjectMemoryItem, ProjectMemorySnapshot, ProjectMemoryUpdate } from "../domain/memory";
-import { migrations } from "./migrations";
-import type { Store } from "./Store";
+import { runSqliteMigrations } from "./SqliteMigrations";
 import {
-  RUNTIME_JOURNAL_RETENTION_MS,
-  type ContentRef,
-  type RuntimeAuditEvent,
-  type RuntimePersistence
-} from "../runtime/persistence";
+  annotationFromRow,
+  documentContentFromRow,
+  documentFromRow,
+  documentRecoveryFromRow,
+  invocationFromRow,
+  memoryFromRow,
+  projectFromRow,
+  storyInfoFromRow,
+  type AnnotationRow,
+  type DocumentRow,
+  type DocumentRecoveryRow,
+  type InvocationRow,
+  type MemoryRow,
+  type ProjectRow,
+  type StoryInfoRow
+} from "./SqliteRows";
+import { SqliteRuntimePersistence } from "./SqliteRuntimePersistence";
+import type { Store } from "./Store";
+import type { ContentRef, RuntimeAuditEvent, RuntimePersistence } from "../runtime/persistence";
 import type { ExecutionJournalEvent } from "../runtime/types";
-
-type ProjectRow = {
-  id: string;
-  title: string;
-  manuscript_mode: ManuscriptMode;
-  structure_revision: number;
-  created_at: string;
-  updated_at: string;
-};
-type StoryInfoRow = { project_id: string; title: string; description: string; revision: number; updated_at: string };
-type DocumentRow = {
-  id: string;
-  project_id: string;
-  kind: "chapter";
-  title: string;
-  order_index: number;
-  content_json: string;
-  revision: number;
-  updated_at: string;
-  status: "active" | "trashed";
-  deleted_at: string | null;
-};
-type AnnotationRow = {
-  id: string;
-  project_id: string;
-  document_id: string;
-  kind: Annotation["kind"];
-  text: string;
-  anchor_json: string;
-  created_at: string;
-  status: "active" | "trashed";
-  deleted_at: string | null;
-};
-type MemoryRow = {
-  id: string;
-  project_id: string;
-  topic_key: string;
-  kind: ProjectMemoryItem["kind"];
-  statement: string;
-  certainty: ProjectMemoryItem["certainty"];
-  source: ProjectMemoryItem["source"];
-  source_quote: string | null;
-  source_session_id: string | null;
-  source_document_id: string | null;
-  source_revision: number | null;
-  status: ProjectMemoryItem["status"];
-  supersedes_id: string | null;
-  superseded_by: string | null;
-  last_confirmed_at: string | null;
-  generation: number;
-  created_at: string;
-  updated_at: string;
-};
-type InvocationRow = {
-  id: string;
-  project_id: string;
-  task_id: string;
-  task_version: number;
-  prompt_version: string;
-  schema_version: string;
-  provider: string;
-  model: string;
-  loop_calls: number;
-  provider_requests: number;
-  tool_names_json: string;
-  input_tokens: number;
-  output_tokens: number;
-  total_tokens: number;
-  input_revision: number | null;
-  status: InvocationRecord["status"];
-  error_kind: InvocationRecord["errorKind"] | null;
-  error_message: string | null;
-  trace_json: string;
-  started_at: string;
-  finished_at: string;
-};
 
 export class SqliteStore implements Store, RuntimePersistence {
   private readonly database: DatabaseSync;
-  private readonly path: string;
+  private readonly runtime: SqliteRuntimePersistence;
 
   constructor(path: string, options: { seed?: boolean } = {}) {
-    this.path = path;
     mkdirSync(dirname(path), { recursive: true });
     this.database = new DatabaseSync(path);
+    this.runtime = new SqliteRuntimePersistence(this.database);
     this.database.exec("PRAGMA foreign_keys = ON;");
     this.database.exec("PRAGMA journal_mode = WAL;");
     try {
-      this.runMigrations();
+      runSqliteMigrations(this.database, path);
       if (options.seed) this.seed();
     } catch (error) {
       this.database.close();
@@ -128,7 +65,7 @@ export class SqliteStore implements Store, RuntimePersistence {
         novelTitle: story.title,
         manuscriptMode: row.manuscript_mode,
         wordCount: documents.reduce((total, document) => {
-          const content = JSON.parse(document.content_json) as DocumentContent;
+          const content = documentContentFromRow(document);
           return total + countManuscriptWords(getDocumentText(content));
         }, 0),
         updatedAt: row.updated_at
@@ -149,10 +86,10 @@ export class SqliteStore implements Store, RuntimePersistence {
                 ORDER BY annotations.created_at`)
       .all(projectId) as unknown as AnnotationRow[];
     return {
-      project: this.toProject(projectRow),
-      storyInfo: this.toStoryInfo(this.storyInfo(projectId)),
-      documents: documentRows.map((row) => this.toDocument(row)),
-      annotations: annotationRows.map((row) => this.toAnnotation(row)),
+      project: projectFromRow(projectRow),
+      storyInfo: storyInfoFromRow(this.storyInfo(projectId)),
+      documents: documentRows.map(documentFromRow),
+      annotations: annotationRows.map(annotationFromRow),
       memory: this.getProjectMemory(projectId)
     };
   }
@@ -243,7 +180,7 @@ export class SqliteStore implements Store, RuntimePersistence {
     const rows = this.database
       .prepare("SELECT * FROM documents WHERE project_id = ? AND status = 'trashed' ORDER BY deleted_at DESC, id")
       .all(projectId) as unknown as DocumentRow[];
-    return rows.map((row) => ({ ...this.toDocument(row), deletedAt: row.deleted_at! }));
+    return rows.map((row) => ({ ...documentFromRow(row), deletedAt: row.deleted_at! }));
   }
 
   moveDocumentToTrash(input: { projectId: string; documentId: string; expectedStructureRevision: number }): ProjectStructureResult {
@@ -328,7 +265,7 @@ export class SqliteStore implements Store, RuntimePersistence {
       this.database.exec("ROLLBACK;");
       throw error;
     }
-    return this.toStoryInfo(this.storyInfo(input.projectId));
+    return storyInfoFromRow(this.storyInfo(input.projectId));
   }
 
   getEditorPreferences(): EditorPreferences {
@@ -375,7 +312,7 @@ export class SqliteStore implements Store, RuntimePersistence {
 
   getDocument(id: string): Document | null {
     const row = this.database.prepare("SELECT * FROM documents WHERE id = ? AND status = 'active'").get(id) as DocumentRow | undefined;
-    return row ? this.toDocument(row) : null;
+    return row ? documentFromRow(row) : null;
   }
 
   saveDocument(id: string, content: DocumentContent, expectedRevision: number): Document {
@@ -403,10 +340,8 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   getDocumentRecovery(documentId: string): DocumentRecovery | null {
-    const row = this.database.prepare("SELECT * FROM document_recovery WHERE document_id = ?").get(documentId) as {
-      document_id: string; base_revision: number; content_json: string; updated_at: string;
-    } | undefined;
-    return row ? { documentId: row.document_id, baseRevision: row.base_revision, content: JSON.parse(row.content_json) as DocumentContent, updatedAt: row.updated_at } : null;
+    const row = this.database.prepare("SELECT * FROM document_recovery WHERE document_id = ?").get(documentId) as DocumentRecoveryRow | undefined;
+    return row ? documentRecoveryFromRow(row) : null;
   }
 
   saveDocumentRecovery(documentId: string, baseRevision: number, content: DocumentContent): DocumentRecovery {
@@ -431,7 +366,7 @@ export class SqliteStore implements Store, RuntimePersistence {
                 WHERE annotations.document_id = ? AND annotations.status = 'active' AND documents.status = 'active'
                 ORDER BY annotations.created_at`)
       .all(documentId) as unknown as AnnotationRow[];
-    return rows.map((row) => this.toAnnotation(row));
+    return rows.map(annotationFromRow);
   }
 
   saveIntent(projectId: string, draft: IntentDraft): AuthorIntent {
@@ -486,7 +421,7 @@ export class SqliteStore implements Store, RuntimePersistence {
     const rows = this.database
       .prepare("SELECT * FROM annotations WHERE project_id = ? AND status = 'trashed' ORDER BY deleted_at DESC, id")
       .all(projectId) as unknown as AnnotationRow[];
-    return rows.map((row) => ({ ...this.toAnnotation(row), deletedAt: row.deleted_at! }));
+    return rows.map((row) => ({ ...annotationFromRow(row), deletedAt: row.deleted_at! }));
   }
 
   restoreAnnotation(projectId: string, id: string): Annotation {
@@ -499,7 +434,7 @@ export class SqliteStore implements Store, RuntimePersistence {
     ).get(id, projectId) as AnnotationRow | undefined;
     if (!row) throw new Error("Trashed annotation not found in an active document");
     this.database.prepare("UPDATE annotations SET status = 'active', deleted_at = NULL WHERE id = ?").run(id);
-    return this.toAnnotation({ ...row, status: "active", deleted_at: null });
+    return annotationFromRow({ ...row, status: "active", deleted_at: null });
   }
 
   getProjectMemory(projectId: string): ProjectMemorySnapshot {
@@ -507,7 +442,7 @@ export class SqliteStore implements Store, RuntimePersistence {
     const rows = this.database
       .prepare("SELECT * FROM project_memory_items WHERE project_id = ? AND status = 'active' ORDER BY generation DESC, created_at DESC")
       .all(projectId) as unknown as MemoryRow[];
-    return { generation: this.memoryGeneration(projectId), items: rows.map((row) => this.toMemory(row)) };
+    return { generation: this.memoryGeneration(projectId), items: rows.map(memoryFromRow) };
   }
 
   correctProjectMemory(projectId: string, id: string, statement: string, expectedGeneration: number): ProjectMemorySnapshot {
@@ -614,125 +549,15 @@ export class SqliteStore implements Store, RuntimePersistence {
   listInvocations(projectId: string): InvocationRecord[] {
     this.assertProject(projectId);
     const rows = this.database.prepare("SELECT * FROM invocations WHERE project_id = ? ORDER BY started_at").all(projectId) as unknown as InvocationRow[];
-    return rows.map((row) => ({
-      id: row.id,
-      projectId: row.project_id,
-      taskId: row.task_id,
-      taskVersion: row.task_version,
-      promptVersion: row.prompt_version,
-      schemaVersion: row.schema_version,
-      provider: row.provider,
-      model: row.model,
-      loopCalls: row.loop_calls,
-      providerRequests: row.provider_requests,
-      toolNames: JSON.parse(row.tool_names_json) as string[],
-      inputTokens: row.input_tokens,
-      outputTokens: row.output_tokens,
-      totalTokens: row.total_tokens,
-      inputRevision: row.input_revision ?? undefined,
-      status: row.status,
-      errorKind: row.error_kind ?? undefined,
-      errorMessage: row.error_message ?? undefined,
-      trace: JSON.parse(row.trace_json) as InvocationRecord["trace"],
-      startedAt: row.started_at,
-      finishedAt: row.finished_at
-    }));
+    return rows.map(invocationFromRow);
   }
 
   async append(event: ExecutionJournalEvent): Promise<void> {
-    const existing = this.database
-      .prepare(
-        `SELECT invocation_id, sequence, version, occurred_at, type, payload_json
-         FROM runtime_journal_events WHERE event_id = ?`
-      )
-      .get(event.eventId) as {
-        invocation_id: string;
-        sequence: number;
-        version: number;
-        occurred_at: string;
-        type: string;
-        payload_json: string;
-      } | undefined;
-    if (existing) {
-      if (
-        existing.invocation_id !== event.invocationId ||
-        existing.sequence !== event.sequence ||
-        existing.version !== event.version ||
-        existing.occurred_at !== event.occurredAt ||
-        existing.type !== event.type ||
-        existing.payload_json !== JSON.stringify(event.payload)
-      ) {
-        throw new Error("Journal event ID collision");
-      }
-      return;
-    }
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
-      const journal = this.database
-        .prepare("SELECT invocation_id FROM runtime_journals WHERE invocation_id = ?")
-        .get(event.invocationId);
-      if (!journal) {
-        const projectId = event.type === "invocation/started" && isRecord(event.payload)
-          ? stringValue(event.payload.projectId)
-          : undefined;
-        if (!projectId) throw new Error("The first journal event must identify its project");
-        this.assertProject(projectId);
-        const createdAt = event.occurredAt;
-        const createdAtMs = new Date(createdAt).getTime();
-        if (!Number.isFinite(createdAtMs)) throw new Error("Journal event occurredAt is invalid");
-        const expiresAt = new Date(createdAtMs + RUNTIME_JOURNAL_RETENTION_MS).toISOString();
-        this.database.prepare(
-          "INSERT INTO runtime_journals (invocation_id, project_id, created_at, expires_at) VALUES (?, ?, ?, ?)"
-        ).run(event.invocationId, projectId, createdAt, expiresAt);
-      }
-
-      const previous = this.database
-        .prepare("SELECT MAX(sequence) AS sequence FROM runtime_journal_events WHERE invocation_id = ?")
-        .get(event.invocationId) as { sequence: number | null };
-      const expected = (previous.sequence ?? 0) + 1;
-      if (event.sequence !== expected) throw new Error(`Journal sequence must follow ${expected - 1}`);
-      this.database.prepare(
-        `INSERT INTO runtime_journal_events
-         (event_id, invocation_id, sequence, version, occurred_at, type, payload_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        event.eventId,
-        event.invocationId,
-        event.sequence,
-        event.version,
-        event.occurredAt,
-        event.type,
-        JSON.stringify(event.payload)
-      );
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
+    return this.runtime.append(event);
   }
 
   async read(invocationId: string): Promise<readonly ExecutionJournalEvent[]> {
-    const rows = this.database.prepare(
-      `SELECT event_id, invocation_id, sequence, version, occurred_at, type, payload_json
-       FROM runtime_journal_events WHERE invocation_id = ? ORDER BY sequence`
-    ).all(invocationId) as unknown as Array<{
-      event_id: string;
-      invocation_id: string;
-      sequence: number;
-      version: number;
-      occurred_at: string;
-      type: string;
-      payload_json: string;
-    }>;
-    return rows.map((row) => ({
-      eventId: row.event_id,
-      invocationId: row.invocation_id,
-      sequence: row.sequence,
-      version: row.version,
-      occurredAt: row.occurred_at,
-      type: row.type,
-      payload: JSON.parse(row.payload_json) as ExecutionJournalEvent["payload"]
-    }));
+    return this.runtime.read(invocationId);
   }
 
   async writeContent(
@@ -740,127 +565,27 @@ export class SqliteStore implements Store, RuntimePersistence {
     content: string | Uint8Array,
     options: { mediaType?: string; storageClass?: ContentRef["storageClass"] } = {}
   ): Promise<ContentRef> {
-    this.assertJournal(invocationId);
-    const bytes = typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content);
-    const ref: ContentRef = {
-      id: randomUUID(),
-      invocationId,
-      mediaType: options.mediaType ?? "application/octet-stream",
-      byteLength: bytes.byteLength,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      storageClass: options.storageClass ?? "ephemeral"
-    };
-    this.database.prepare(
-      `INSERT INTO runtime_content_refs
-       (id, invocation_id, media_type, byte_length, sha256, storage_class, content, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      ref.id,
-      ref.invocationId,
-      ref.mediaType,
-      ref.byteLength,
-      ref.sha256,
-      ref.storageClass,
-      bytes,
-      new Date().toISOString()
-    );
-    return ref;
+    return this.runtime.writeContent(invocationId, content, options);
   }
 
   async readContent(ref: ContentRef): Promise<Uint8Array | null> {
-    const row = this.database.prepare(
-      `SELECT content, media_type, byte_length, sha256, storage_class
-       FROM runtime_content_refs WHERE id = ? AND invocation_id = ?`
-    ).get(ref.id, ref.invocationId) as {
-      content: Uint8Array;
-      media_type: string;
-      byte_length: number;
-      sha256: string;
-      storage_class: ContentRef["storageClass"];
-    } | undefined;
-    if (!row) return null;
-    if (
-      row.media_type !== ref.mediaType ||
-      row.byte_length !== ref.byteLength ||
-      row.sha256 !== ref.sha256 ||
-      row.storage_class !== ref.storageClass
-    ) {
-      throw new Error("Content reference metadata mismatch");
-    }
-    const bytes = new Uint8Array(row.content);
-    const hash = createHash("sha256").update(bytes).digest("hex");
-    if (bytes.byteLength !== ref.byteLength || hash !== ref.sha256) {
-      throw new Error("Content reference integrity check failed");
-    }
-    return bytes;
+    return this.runtime.readContent(ref);
   }
 
   async appendAudit(event: RuntimeAuditEvent): Promise<void> {
-    this.assertProject(event.projectId);
-    this.database.prepare(
-      `INSERT OR IGNORE INTO runtime_audit_events (
-        event_id, invocation_id, sequence, project_id, product_session_id, task_id, task_version,
-        provider, model, event_type, status, request_id, tool_name, terminal_name,
-        content_hash, byte_length, token_length, source_revision, prompt_version,
-        schema_version, duration_ms, input_tokens, output_tokens, total_tokens,
-        estimated_cost_usd, retry_count, compaction_count, error_code, occurred_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      event.eventId, event.invocationId, event.sequence, event.projectId, event.productSessionId ?? null,
-      event.taskId, event.taskVersion, event.provider ?? null, event.model ?? null,
-      event.eventType, event.status ?? null, event.requestId ?? null, event.toolName ?? null,
-      event.terminalName ?? null, event.contentHash ?? null, event.byteLength ?? null,
-      event.tokenLength ?? null, event.sourceRevision ?? null, event.promptVersion ?? null,
-      event.schemaVersion ?? null, event.durationMs ?? null, event.inputTokens ?? null,
-      event.outputTokens ?? null, event.totalTokens ?? null, event.estimatedCostUsd ?? null,
-      event.retryCount ?? null, event.compactionCount ?? null, event.errorCode ?? null,
-      event.occurredAt
-    );
+    return this.runtime.appendAudit(event);
   }
 
   async readAudit(invocationId: string): Promise<readonly RuntimeAuditEvent[]> {
-    const rows = this.database.prepare(
-      "SELECT * FROM runtime_audit_events WHERE invocation_id = ? ORDER BY sequence"
-    ).all(invocationId) as unknown as Array<Record<string, string | number | null>>;
-    return rows.map((row) => compact({
-      eventId: row.event_id as string,
-      invocationId: row.invocation_id as string,
-      sequence: row.sequence as number,
-      projectId: row.project_id as string,
-      productSessionId: row.product_session_id as string | null,
-      taskId: row.task_id as string,
-      taskVersion: row.task_version as string,
-      provider: row.provider as string | null,
-      model: row.model as string | null,
-      eventType: row.event_type as string,
-      status: row.status as string | null,
-      requestId: row.request_id as string | null,
-      toolName: row.tool_name as string | null,
-      terminalName: row.terminal_name as string | null,
-      contentHash: row.content_hash as string | null,
-      byteLength: row.byte_length as number | null,
-      tokenLength: row.token_length as number | null,
-      sourceRevision: row.source_revision as number | null,
-      promptVersion: row.prompt_version as string | null,
-      schemaVersion: row.schema_version as string | null,
-      durationMs: row.duration_ms as number | null,
-      inputTokens: row.input_tokens as number | null,
-      outputTokens: row.output_tokens as number | null,
-      totalTokens: row.total_tokens as number | null,
-      estimatedCostUsd: row.estimated_cost_usd as number | null,
-      retryCount: row.retry_count as number | null,
-      compactionCount: row.compaction_count as number | null,
-      errorCode: row.error_code as string | null,
-      occurredAt: row.occurred_at as string
-    })) as RuntimeAuditEvent[];
+    return this.runtime.readAudit(invocationId);
   }
 
   async deleteJournal(invocationId: string): Promise<void> {
-    this.database.prepare("DELETE FROM runtime_journals WHERE invocation_id = ?").run(invocationId);
+    return this.runtime.deleteJournal(invocationId);
   }
 
   async deleteExpiredJournals(now: Date): Promise<number> {
-    return Number(this.database.prepare("DELETE FROM runtime_journals WHERE expires_at <= ?").run(now.toISOString()).changes);
+    return this.runtime.deleteExpiredJournals(now);
   }
 
   private saveAnnotation(
@@ -893,11 +618,6 @@ export class SqliteStore implements Store, RuntimePersistence {
   private assertProject(projectId: string): void {
     const found = this.database.prepare("SELECT 1 FROM projects WHERE id = ?").get(projectId);
     if (!found) throw new Error("Project not found");
-  }
-
-  private assertJournal(invocationId: string): void {
-    const found = this.database.prepare("SELECT 1 FROM runtime_journals WHERE invocation_id = ?").get(invocationId);
-    if (!found) throw new Error("Runtime journal not found");
   }
 
   private memoryGeneration(projectId: string): number {
@@ -958,56 +678,11 @@ export class SqliteStore implements Store, RuntimePersistence {
     }
     this.setMemoryGeneration(projectId, generation);
     const item = this.database.prepare("SELECT * FROM project_memory_items WHERE id = ?").get(id) as MemoryRow;
-    return { item: this.toMemory(item), previousItemId: previous?.id };
+    return { item: memoryFromRow(item), previousItemId: previous?.id };
   }
 
   close(): void {
     this.database.close();
-  }
-
-  private runMigrations(): void {
-    const version = Number(this.database.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-    for (const migration of migrations.filter((item) => item.version > version)) {
-      if (migration.version >= 7 && version > 0) this.backUpBeforeMigration(migration.version);
-      this.database.exec("BEGIN IMMEDIATE;");
-      try {
-        this.database.exec(migration.sql);
-        this.database
-          .prepare("INSERT INTO migrations (version, applied_at) VALUES (?, ?)")
-          .run(migration.version, new Date().toISOString());
-        this.database.exec(`PRAGMA user_version = ${migration.version};`);
-        if (migration.version >= 7) this.checkIntegrity(migration.version);
-        this.database.exec("COMMIT;");
-      } catch (error) {
-        this.database.exec("ROLLBACK;");
-        throw error;
-      }
-    }
-  }
-
-  private backUpBeforeMigration(version: number): void {
-    if (this.path === ":memory:") return;
-    let backupPath = `${this.path}.pre-v${version}.sqlite`;
-    let suffix = 1;
-    while (existsSync(backupPath)) {
-      backupPath = `${this.path}.pre-v${version}-${suffix}.sqlite`;
-      suffix += 1;
-    }
-    this.database.prepare("VACUUM INTO ?").run(backupPath);
-    const backup = new DatabaseSync(backupPath, { readOnly: true });
-    try {
-      const result = backup.prepare("PRAGMA quick_check").get() as { quick_check: string };
-      if (result.quick_check !== "ok") throw new Error(`Pre-V${version} backup failed quick_check: ${result.quick_check}`);
-    } finally {
-      backup.close();
-    }
-  }
-
-  private checkIntegrity(version: number): void {
-    const foreignKeys = this.database.prepare("PRAGMA foreign_key_check").all();
-    if (foreignKeys.length > 0) throw new Error(`V${version} migration failed foreign_key_check`);
-    const result = this.database.prepare("PRAGMA quick_check").get() as { quick_check: string };
-    if (result.quick_check !== "ok") throw new Error(`V${version} migration failed quick_check: ${result.quick_check}`);
   }
 
   private seed(): void {
@@ -1041,37 +716,16 @@ export class SqliteStore implements Store, RuntimePersistence {
     }
   }
 
-  private toProject(row: ProjectRow): Project {
-    return {
-      id: row.id,
-      title: row.title,
-      manuscriptMode: row.manuscript_mode,
-      structureRevision: row.structure_revision,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at
-    };
-  }
-
   private storyInfo(projectId: string): StoryInfoRow {
     const row = this.database.prepare("SELECT * FROM project_story_info WHERE project_id = ?").get(projectId) as StoryInfoRow | undefined;
     if (!row) throw new Error("Story info not found");
     return row;
   }
 
-  private toStoryInfo(row: StoryInfoRow) {
-    return {
-      projectId: row.project_id,
-      title: row.title,
-      description: row.description,
-      revision: row.revision,
-      updatedAt: row.updated_at
-    };
-  }
-
   private structureProject(projectId: string, expectedRevision: number): Project {
     const row = this.database.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
     if (!row) throw new Error("Project not found");
-    const project = this.toProject(row);
+    const project = projectFromRow(row);
     if (project.structureRevision !== expectedRevision) throw new Error("Project structure revision conflict");
     return project;
   }
@@ -1081,66 +735,4 @@ export class SqliteStore implements Store, RuntimePersistence {
     return { project: data.project, documents: data.documents };
   }
 
-  private toDocument(row: DocumentRow): Document {
-    return {
-      id: row.id,
-      projectId: row.project_id,
-      kind: row.kind,
-      title: row.title,
-      order: row.order_index,
-      content: JSON.parse(row.content_json) as DocumentContent,
-      revision: row.revision,
-      updatedAt: row.updated_at
-    };
-  }
-
-  private toAnnotation(row: AnnotationRow): Annotation {
-    if (row.kind !== "author-intent" && row.kind !== "author-note") {
-      throw new Error(`Unsupported persisted annotation kind: ${String(row.kind)}`);
-    }
-    return {
-      id: row.id,
-      projectId: row.project_id,
-      documentId: row.document_id,
-      kind: row.kind,
-      text: row.text,
-      anchor: JSON.parse(row.anchor_json) as TextAnchor,
-      createdAt: row.created_at
-    };
-  }
-
-  private toMemory(row: MemoryRow): ProjectMemoryItem {
-    return {
-      id: row.id,
-      projectId: row.project_id,
-      topicKey: row.topic_key,
-      kind: row.kind,
-      statement: row.statement,
-      certainty: row.certainty,
-      source: row.source,
-      sourceQuote: row.source_quote ?? undefined,
-      sourceSessionId: row.source_session_id ?? undefined,
-      sourceDocumentId: row.source_document_id ?? undefined,
-      sourceRevision: row.source_revision ?? undefined,
-      status: row.status,
-      supersedesId: row.supersedes_id ?? undefined,
-      supersededBy: row.superseded_by ?? undefined,
-      lastConfirmedAt: row.last_confirmed_at ?? undefined,
-      generation: row.generation,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at
-    };
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function stringValue(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function compact<T extends Record<string, unknown>>(value: T): Partial<T> {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== null)) as Partial<T>;
 }

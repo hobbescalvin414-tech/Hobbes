@@ -15,6 +15,7 @@ export function AnnotationPanel({ annotations, positions, focusedId, onDelete }:
   const [expandedAnnotations, setExpandedAnnotations] = useState<ReadonlySet<string>>(() => new Set());
   const [heights, setHeights] = useState<Record<string, number>>({});
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
+  const handledFocusedId = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     const update = (): void => {
@@ -87,7 +88,12 @@ export function AnnotationPanel({ annotations, positions, focusedId, onDelete }:
   }, [annotations, expandedAnnotations, expandedGroup, heights, positions, viewportHeight, viewportOffset]);
 
   useEffect(() => {
-    if (!focusedId) return;
+    if (!focusedId) {
+      handledFocusedId.current = null;
+      return;
+    }
+    if (handledFocusedId.current === focusedId) return;
+    handledFocusedId.current = focusedId;
     const group = placement.find((item) => item.items.some((annotation) => annotation.id === focusedId));
     if (group && group.items.length > 1) setExpandedGroup(group.id);
     setExpandedAnnotations((current) => {

@@ -1,7 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { JsonValue } from "../shared/json";
+import { auditFields, compactAuditFields, toTraceEvent } from "./audit";
+import { fitInitialManuscriptRequest } from "./manuscriptRequest";
 import { ContextRecovery, ContextRecoveryError } from "./recovery";
-import { MemoryContentReferenceStore, type RuntimeAuditEvent, type RuntimeTraceEvent } from "./persistence";
+import { MemoryContentReferenceStore, type RuntimeAuditEvent } from "./persistence";
+import { RuntimeError } from "./runtimeError";
+import { RuntimeToolExecutor, sourceVersionsFrom, validateToolCall } from "./runtimeTools";
+import { createCostAccumulator, createUsageAccumulator } from "./usage";
 import type {
   AssistantContentBlock,
   CanonicalMessage,
@@ -32,20 +37,7 @@ const PROVIDER_REQUEST_MS = 60_000;
 const EXTREME_TRANSITION_FUSE = 10_000;
 const TERMINAL_PREPARATION_TURN = 8;
 
-export class RuntimeError extends Error {
-  providerUsage?: ProviderUsage;
-  estimatedCostUsd?: number;
-
-  constructor(readonly code: "cancelled" | "provider-contract" | "tool" | "emergency-stop" | "validation" | "context-exhausted" | "compaction-circuit-open" | "unsafe-compaction-boundary", message: string) {
-    super(message);
-  }
-
-  withProviderDiagnostics(usage: ProviderUsage, estimatedCostUsd?: number): this {
-    this.providerUsage = usage;
-    this.estimatedCostUsd = estimatedCostUsd;
-    return this;
-  }
-}
+export { RuntimeError } from "./runtimeError";
 
 type AssembledResponse = {
   message: Extract<CanonicalMessage, { role: "assistant" }>;
@@ -57,11 +49,13 @@ export class AgentRuntime {
   private readonly ids: { next(): string };
   private readonly clock: { now(): number };
   private readonly contentStore;
+  private readonly toolExecutor: RuntimeToolExecutor;
 
   constructor(private readonly components: RuntimeComponents) {
     this.ids = components.ids ?? { next: randomUUID };
     this.clock = components.clock ?? { now: Date.now };
     this.contentStore = components.contentReferenceStore ?? new MemoryContentReferenceStore();
+    this.toolExecutor = new RuntimeToolExecutor(components, this.ids, this.clock);
   }
 
   start<Input, Result>(task: TaskProfile<Input, Result>, input: Input, project: ProjectContext): RuntimeHandle<Result> {
@@ -281,13 +275,13 @@ export class AgentRuntime {
         const terminalCalls = calls.filter((call) => call.toolName === task.primaryTerminal.name);
         if (terminalCalls.length > 0) {
           if (calls.length !== 1 || terminalCalls.length !== 1) {
-            await this.rejectCalls(calls, "The primary terminal action must be called alone.", messages, toolTrace, append, emit, invocationId);
+            await this.toolExecutor.reject(calls, "The primary terminal action must be called alone.", messages, toolTrace, append, emit, invocationId);
             continue;
           }
           const call = terminalCalls[0];
-          const invalid = this.validateCall(call, task.primaryTerminal.input);
+          const invalid = validateToolCall(call, task.primaryTerminal.input);
           if (invalid) {
-            messages.push(this.toolError(call, invalid));
+            messages.push(this.toolExecutor.error(call, invalid));
             await append("tool/rejected", messages.at(-1) as unknown as JsonValue);
             toolTrace.push({ callId: call.callId!, toolName: call.toolName!, outcome: "rejected" });
             emit({ type: "protocol/repairing", invocationId, category: "invalid-terminal" });
@@ -332,7 +326,7 @@ export class AgentRuntime {
             }
           };
         }
-        await this.executeCalls(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit);
+        await this.toolExecutor.execute(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit);
         if (modelTurns >= TERMINAL_PREPARATION_TURN && !requireTerminal) {
           messages.push(this.terminalPreparation(task.primaryTerminal.name));
           requireTerminal = true;
@@ -499,10 +493,10 @@ export class AgentRuntime {
       if (block.type !== "json") continue;
       const value = block.value;
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-      const direct = this.sourceVersionsFrom(value);
+      const direct = sourceVersionsFrom(value);
       if (direct.length > 0) return direct;
       const nested = value.sourceVersions;
-      if (Array.isArray(nested)) return this.sourceVersionsFrom({ sourceVersions: nested });
+      if (Array.isArray(nested)) return sourceVersionsFrom({ sourceVersions: nested });
     }
     return [];
   }
@@ -700,194 +694,6 @@ export class AgentRuntime {
     }
   }
 
-  private validateCall(call: ToolCallBlock, schema: { safeParse(value: unknown): { success: boolean } }): string | undefined {
-    if (!call.callId) return "Provider omitted the tool call ID.";
-    if (!call.toolName) return "Provider omitted the tool name.";
-    if (call.parseError) return call.parseError.message;
-    if (!schema.safeParse(call.parsedInput).success) return "Tool arguments failed local schema validation.";
-    return undefined;
-  }
-
-  private async executeCalls<Input, Result>(
-    task: TaskProfile<Input, Result>, calls: readonly ToolCallBlock[], project: ProjectContext, invocationId: string,
-    requestId: string, signal: AbortSignal, messages: CanonicalMessage[], trace: RuntimeToolTrace[], errors: RuntimeDiagnosticError[],
-    sourceVersions: SourceVersion[],
-    append: (type: string, payload: JsonValue) => Promise<void>, emit: (event: RuntimeActivityEvent) => void
-  ): Promise<void> {
-    for (const [index, call] of calls.entries()) {
-      if (!call.callId) throw new RuntimeError("provider-contract", "Provider omitted the tool call ID");
-      if (!call.toolName) throw new RuntimeError("provider-contract", "Provider omitted the tool name");
-      if (signal.aborted) {
-        await this.settleCancelledCalls(calls.slice(index), "skipped", messages, trace, append, emit, invocationId);
-        throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
-      }
-      const grant = task.tools.find((candidate) => candidate.toolName === call.toolName);
-      const tool = this.components.tools.find((candidate) => candidate.name === call.toolName);
-      let rejection: { message: string; retryableByModel: boolean } | undefined;
-      if (!grant || !tool) {
-        rejection = { message: "Tool is not granted for this task.", retryableByModel: true };
-      } else {
-        const invalid = this.validateCall(call, tool.input);
-        if (invalid) rejection = { message: invalid, retryableByModel: true };
-      }
-      if (!rejection && tool && grant) {
-        if (!grant.allowedEffects.includes(tool.effect) || tool.access.some((scope) => !grant.access.includes(scope))) {
-          rejection = { message: "Tool grant does not permit this access or effect.", retryableByModel: false };
-        }
-        const approval = tool.approval === "explicit-author-confirmation"
-          ? tool.approval
-          : (grant.approvalOverride ?? tool.approval);
-        if (!rejection && (approval === "per-call" || approval === "explicit-author-confirmation")) {
-          rejection = {
-            message: `Tool requires ${approval} approval, which is not available in this invocation.`,
-            retryableByModel: false
-          };
-        }
-      }
-      if (rejection || !tool) {
-        const result = this.toolError(
-          call,
-          rejection?.message ?? "Tool is unavailable.",
-          "invalid-tool-call",
-          rejection?.retryableByModel ?? false
-        );
-        messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "rejected" });
-        await append("tool/rejected", result as unknown as JsonValue);
-        emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "rejected" });
-        continue;
-      }
-      emit({
-        type: "tool/requested",
-        invocationId,
-        callId: call.callId,
-        toolName: call.toolName,
-        activityKey: tool.activity?.key,
-        resourceScope: tool.activity?.resourceType
-      });
-      await append("tool/requested", { callId: call.callId, toolName: call.toolName });
-      try {
-        const parsed = tool.input.parse(call.parsedInput);
-        const context = { invocationId, requestId, signal, deadline: this.clock.now() + PROVIDER_REQUEST_MS, project };
-        const domain = await tool.validate?.(parsed, context);
-        if (signal.aborted) throw signal.reason;
-        if (signal.aborted) {
-          await this.settleCancelledCalls([call], "cancelled", messages, trace, append, emit, invocationId);
-          await this.settleCancelledCalls(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
-          throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
-        }
-        if (domain && !domain.ok) {
-          const result = this.toolError(call, domain.message, domain.code, domain.retryableByModel);
-          messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "rejected" });
-          await append("tool/rejected", result as unknown as JsonValue);
-          emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "rejected" });
-          continue;
-        }
-        const rawOutput = await tool.run(parsed, context);
-        if (signal.aborted) throw signal.reason;
-        const output = tool.output.parse(rawOutput);
-        this.collectSourceVersions(output, sourceVersions);
-        if (signal.aborted) {
-          await this.settleCancelledCalls([call], "cancelled", messages, trace, append, emit, invocationId);
-          await this.settleCancelledCalls(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
-          throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
-        }
-        const result: ToolResultMessage = {
-          id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "ok",
-          content: [{ type: "json", value: output as JsonValue }]
-        };
-        messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "ok" });
-        await append("tool/completed", result as unknown as JsonValue);
-        emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "ok" });
-      } catch (cause) {
-        if (signal.aborted) {
-          if (trace.some((entry) => entry.callId === call.callId)) {
-            throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
-          }
-          const result: ToolResultMessage = {
-            id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "cancelled",
-            content: [{ type: "json", value: { error: { code: "cancelled", message: "Tool call was cancelled" } } }]
-          };
-          messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "cancelled" });
-          await append("tool/completed", result as unknown as JsonValue);
-          emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "cancelled" });
-          await this.settleCancelledCalls(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
-          throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
-        }
-        const message = cause instanceof Error ? cause.message : "Tool execution failed";
-        errors.push({ code: "tool", message });
-        const result: ToolResultMessage = {
-          id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "error",
-          content: [{ type: "json", value: { error: { code: "tool-error", message } } }]
-        };
-        messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "error" });
-        await append("tool/completed", result as unknown as JsonValue);
-        emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "error" });
-      }
-    }
-  }
-
-  private collectSourceVersions(output: unknown, destination: SourceVersion[]): void {
-    for (const version of this.sourceVersionsFrom(output)) {
-      if (!destination.some((item) => item.source === version.source && item.id === version.id && item.revision === version.revision)) {
-        destination.push(version);
-      }
-    }
-  }
-
-  private sourceVersionsFrom(output: unknown): SourceVersion[] {
-    if (!output || typeof output !== "object" || !("sourceVersions" in output)) return [];
-    const versions = (output as { sourceVersions?: unknown }).sourceVersions;
-    if (!Array.isArray(versions)) return [];
-    const result: SourceVersion[] = [];
-    for (const version of versions) {
-      if (!version || typeof version !== "object") continue;
-      const candidate = version as Partial<SourceVersion>;
-      if (typeof candidate.source !== "string" || typeof candidate.id !== "string" ||
-          typeof candidate.revision !== "number" || !Number.isInteger(candidate.revision)) continue;
-      if (!result.some((item) => item.source === candidate.source && item.id === candidate.id && item.revision === candidate.revision)) {
-        result.push(candidate as SourceVersion);
-      }
-    }
-    return result;
-  }
-
-  private async settleCancelledCalls(
-    calls: readonly ToolCallBlock[], status: "cancelled" | "skipped", messages: CanonicalMessage[], trace: RuntimeToolTrace[],
-    append: (type: string, payload: JsonValue) => Promise<void>, emit: (event: RuntimeActivityEvent) => void, invocationId: string
-  ): Promise<void> {
-    for (const call of calls) {
-      if (!call.callId || !call.toolName) throw new RuntimeError("provider-contract", "Provider omitted call identity");
-      const result: ToolResultMessage = {
-        id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status,
-        content: [{ type: "json", value: { error: { code: status, message: status === "cancelled" ? "Tool call was cancelled" : "Tool call was skipped after cancellation" } } }]
-      };
-      messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: status });
-      await append("tool/completed", result as unknown as JsonValue);
-      emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: status });
-    }
-  }
-
-  private async rejectCalls(
-    calls: readonly ToolCallBlock[], reason: string, messages: CanonicalMessage[], trace: RuntimeToolTrace[],
-    append: (type: string, payload: JsonValue) => Promise<void>, emit: (event: RuntimeActivityEvent) => void, invocationId: string
-  ): Promise<void> {
-    for (const call of calls) {
-      if (!call.callId || !call.toolName) throw new RuntimeError("provider-contract", "Provider omitted call identity");
-      const result = this.toolError(call, reason);
-      messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "rejected" });
-      await append("tool/rejected", result as unknown as JsonValue);
-      emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "rejected" });
-    }
-  }
-
-  private toolError(call: ToolCallBlock, message: string, code = "invalid-tool-call", retryableByModel = true): ToolResultMessage {
-    if (!call.callId || !call.toolName) throw new RuntimeError("provider-contract", "Cannot return a result without call identity");
-    return {
-      id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "rejected",
-      content: [{ type: "json", value: { error: { code, message, retryableByModel } } }]
-    };
-  }
-
   private repair(text: string): CanonicalMessage {
     return { id: this.ids.next(), role: "user", content: [{ type: "text", text }] };
   }
@@ -896,201 +702,5 @@ export class AgentRuntime {
     return this.repair(
       `The exploration threshold has been reached. Do not read or search again. On the next turn, use the information already available and call ${terminalName}.`
     );
-  }
-}
-
-function auditFields(payload: JsonValue, auditableToolNames: ReadonlySet<string>): Partial<RuntimeAuditEvent> {
-  if (!isRecord(payload)) return {};
-  const toolName = stringField(payload.toolName);
-  const terminalName = stringField(payload.terminalName);
-  return compactAuditFields({
-    status: stringField(payload.status),
-    requestId: stringField(payload.requestId),
-    toolName: toolName && auditableToolNames.has(toolName) ? toolName : undefined,
-    terminalName: terminalName && auditableToolNames.has(terminalName) ? terminalName : undefined,
-    durationMs: numberField(payload.durationMs),
-    inputTokens: numberField(payload.inputTokens),
-    outputTokens: numberField(payload.outputTokens),
-    totalTokens: numberField(payload.totalTokens),
-    estimatedCostUsd: numberField(payload.estimatedCostUsd),
-    retryCount: numberField(payload.retryCount),
-    compactionCount: numberField(payload.compactionCount),
-    errorCode: stringField(payload.code)
-  });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function stringField(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
-
-function numberField(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function compactAuditFields(value: Partial<RuntimeAuditEvent>): Partial<RuntimeAuditEvent> {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
-}
-
-function toTraceEvent(event: RuntimeAuditEvent): RuntimeTraceEvent {
-  const { eventId, ...trace } = event;
-  void eventId;
-  return trace;
-}
-
-function createUsageAccumulator(): UsageAccumulator {
-  const value: ProviderUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0 };
-  return {
-    addRequest() { value.providerRequests += 1; },
-    addUsage(usage) {
-      value.inputTokens += usage.inputTokens;
-      value.outputTokens += usage.outputTokens;
-      value.totalTokens += usage.totalTokens;
-    },
-    snapshot() { return { ...value }; }
-  };
-}
-
-function createCostAccumulator(): CostAccumulator {
-  let total = 0;
-  let hasCost = false;
-  return {
-    addUsd(amount) {
-      if (!Number.isFinite(amount) || amount < 0) return;
-      total += amount;
-      hasCost = true;
-    },
-    snapshotUsd() { return hasCost ? total : undefined; }
-  };
-}
-
-async function fitInitialManuscriptRequest(
-  request: CanonicalRequest,
-  activeDocumentId: string,
-  countTokens: (request: CanonicalRequest) => Promise<{ inputTokens: number }>,
-  capacity: number
-): Promise<CanonicalRequest> {
-  if ((await countTokens(request)).inputTokens <= capacity) return request;
-  const index = request.messages.findIndex((message) => message.role === "user" && message.content.some((block) =>
-    block.type === "text" && parseContext(block.text)?.contextKind === "nearby-manuscript"
-  ));
-  if (index < 0) return request;
-  const original = request.messages[index];
-  if (original.role !== "user") return request;
-  const block = original.content.find((item) => item.type === "text");
-  if (!block || block.type !== "text") return request;
-  const payload = parseContext(block.text);
-  if (!payload) return request;
-  const window = payload.content as ManuscriptWindowPayload | undefined;
-  if (!window || !Array.isArray(window.fragments)) return request;
-  const maximum = window.fragments.reduce((total, fragment) => total + [...fragment.text].length, 0);
-  let low = 0;
-  let high = maximum;
-  let best = replaceManuscriptWindow(request, index, payload, shrinkManuscriptWindow(window, activeDocumentId, 0));
-  while (low <= high) {
-    const middle = Math.floor((low + high) / 2);
-    const candidate = replaceManuscriptWindow(request, index, payload, shrinkManuscriptWindow(window, activeDocumentId, middle));
-    if ((await countTokens(candidate)).inputTokens <= capacity) {
-      best = candidate;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  return best;
-}
-
-type ManuscriptFragmentPayload = {
-  documentId: string;
-  title: string;
-  order: number;
-  revision: number;
-  totalCharacters: number;
-  includedStart: number;
-  includedEnd: number;
-  complete: boolean;
-  text: string;
-};
-
-type ManuscriptWindowPayload = {
-  activeDocumentId?: string;
-  selectionStart?: number;
-  activePosition: number;
-  chaptersBefore: number;
-  chaptersAfter: number;
-  fragments: ManuscriptFragmentPayload[];
-};
-
-function shrinkManuscriptWindow(window: ManuscriptWindowPayload, fallbackActiveId: string, budget: number): ManuscriptWindowPayload {
-  const activeId = window.activeDocumentId ?? fallbackActiveId;
-  const active = window.fragments.find((fragment) => fragment.documentId === activeId);
-  if (!active) return { ...window, fragments: [] };
-  const previous = window.fragments.filter((fragment) => fragment.order < active.order).at(-1);
-  const next = window.fragments.find((fragment) => fragment.order > active.order);
-  const sides = Number(Boolean(previous)) + Number(Boolean(next));
-  const reserved = Math.min(5_000, sides ? Math.floor(budget / (sides + 1)) : 0);
-  const activeQuota = Math.min(active.totalCharacters, Math.max(0, budget - sides * reserved), [...active.text].length);
-  let previousQuota = previous ? Math.min(previous.totalCharacters, reserved, [...previous.text].length) : 0;
-  let nextQuota = next ? Math.min(next.totalCharacters, reserved, [...next.text].length) : 0;
-  let remaining = budget - activeQuota - previousQuota - nextQuota;
-  const previousRoom = previous ? Math.min(previous.totalCharacters, [...previous.text].length) - previousQuota : 0;
-  const nextRoom = next ? Math.min(next.totalCharacters, [...next.text].length) - nextQuota : 0;
-  const previousAdd = Math.min(previousRoom, Math.ceil(remaining / (previousRoom && nextRoom ? 2 : 1)));
-  previousQuota += previousAdd;
-  remaining -= previousAdd;
-  nextQuota += Math.min(nextRoom, remaining);
-  const selection = window.selectionStart ?? active.includedStart;
-  const availableStart = active.includedStart;
-  const availableEnd = active.includedEnd;
-  const activeStart = Math.max(availableStart, Math.min(availableEnd - activeQuota, selection - Math.floor(activeQuota / 2)));
-  const fragments = [
-    previous && trimFragment(previous, Math.max(previous.includedStart, previous.includedEnd - previousQuota), previous.includedEnd),
-    trimFragment(active, activeStart, activeStart + activeQuota),
-    next && trimFragment(next, next.includedStart, next.includedStart + nextQuota)
-  ].filter((value): value is ManuscriptFragmentPayload => value !== undefined && value.includedEnd > value.includedStart);
-  return { ...window, fragments };
-}
-
-function trimFragment(fragment: ManuscriptFragmentPayload, start: number, end: number): ManuscriptFragmentPayload {
-  const characters = [...fragment.text];
-  const relativeStart = Math.max(0, start - fragment.includedStart);
-  const relativeEnd = Math.min(characters.length, end - fragment.includedStart);
-  return {
-    ...fragment,
-    includedStart: start,
-    includedEnd: end,
-    complete: start === 0 && end === fragment.totalCharacters,
-    text: characters.slice(relativeStart, relativeEnd).join("")
-  };
-}
-
-function replaceManuscriptWindow(
-  request: CanonicalRequest,
-  messageIndex: number,
-  payload: Record<string, unknown>,
-  window: ManuscriptWindowPayload
-): CanonicalRequest {
-  const messages = [...request.messages];
-  const message = messages[messageIndex];
-  if (message.role !== "user") return request;
-  messages[messageIndex] = {
-    ...message,
-    content: message.content.map((block) => block.type === "text" ? {
-      ...block,
-      text: JSON.stringify({ ...payload, content: window })
-    } : block)
-  };
-  return { ...request, messages };
-}
-
-function parseContext(value: string): Record<string, unknown> | undefined {
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
-  } catch {
-    return undefined;
   }
 }
