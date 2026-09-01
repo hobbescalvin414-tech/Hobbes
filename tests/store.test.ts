@@ -27,7 +27,17 @@ function project(id: string, title: string, text: string, updatedAt: string): Pr
       updatedAt
     }],
     annotations: [],
-    memory: { generation: 0, items: [] }
+    memory: {
+      generation: 1,
+      files: [{
+        path: "MEMORY.md",
+        content: "# Project Memory\n",
+        byteLength: 17,
+        revision: 1,
+        createdAt: updatedAt,
+        updatedAt
+      }]
+    }
   };
 }
 

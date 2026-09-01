@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Annotation } from "../src/domain/annotation";
 import type { Document, DocumentContent } from "../src/domain/document";
-import type { ProjectMemoryItem } from "../src/domain/memory";
 import type { ProjectData } from "../src/domain/project";
 import {
   AgentRuntime,
@@ -58,22 +57,6 @@ function annotation(id: string, documentId: string, kind: Annotation["kind"], te
   };
 }
 
-function memory(id: string, kind: ProjectMemoryItem["kind"], statement: string): ProjectMemoryItem {
-  return {
-    id,
-    projectId: "project-a",
-    topicKey: id,
-    kind,
-    statement,
-    certainty: "confirmed",
-    source: "author-correction",
-    status: "active",
-    generation: 4,
-    createdAt: "2026-08-30T00:00:00.000Z",
-    updatedAt: "2026-08-30T00:00:00.000Z"
-  };
-}
-
 function fixture(): ProjectData {
   return {
     project: {
@@ -103,13 +86,15 @@ function fixture(): ProjectData {
       { ...annotation("foreign-note", "foreign", "author-note", "不应泄露的批注"), projectId: "project-b" }
     ],
     memory: {
-      generation: 4,
-      items: [
-        memory("disclosure", "constraint", "叙述者知道，读者暂时不知道"),
-        memory("ending", "intent", "真相只在临近结尾时揭示"),
-        memory("question", "open-question", "成年段落从哪里切入"),
-        { ...memory("foreign-memory", "constraint", "不应泄露的记忆"), projectId: "project-b" }
-      ]
+      generation: 1,
+      files: [{
+        path: "MEMORY.md",
+        content: "# Project Memory\n",
+        byteLength: 17,
+        revision: 1,
+        createdAt: "2026-08-30T00:00:00.000Z",
+        updatedAt: "2026-08-30T00:00:00.000Z"
+      }]
     }
   };
 }
@@ -150,7 +135,7 @@ async function runPage(reader: ProjectContextReader, name: string, input: unknow
 }
 
 describe("project context contributors", () => {
-  it("assembles focus, nearby text, author input, annotations, and memory in declared order", async () => {
+  it("assembles focus, nearby text, author input, annotations, and StoryInfo in declared order", async () => {
     const reader = new MutableReader(fixture());
     const contributors = createProjectContextContributors(reader);
     const ids = contributors.map((item) => item.id);
@@ -159,7 +144,6 @@ describe("project context contributors", () => {
       PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby,
       PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput,
       PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations,
-      PROJECT_CONTEXT_CONTRIBUTOR_IDS.memory,
       PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo
     ]);
 
@@ -198,12 +182,7 @@ describe("project context contributors", () => {
         expect.objectContaining({ source: "author-annotations", id: "project-a" })
       ])
     });
-    expect(results[4][0]).toMatchObject({
-      kind: "project-memory",
-      authority: "project-memory",
-      content: { generation: 4 },
-      sourceVersions: [{ source: "project-memory", id: "project-a", revision: 4 }]
-    });
+    expect(results[4]).toEqual([]);
     expect(JSON.stringify(results)).not.toContain("不应泄露");
   });
 
@@ -226,8 +205,7 @@ describe("project context contributors", () => {
         contributors: [
           PROJECT_CONTEXT_CONTRIBUTOR_IDS.focus,
           PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby,
-          PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations,
-          PROJECT_CONTEXT_CONTRIBUTOR_IDS.memory
+          PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations
         ],
         availableSources: []
       },
@@ -264,14 +242,12 @@ describe("project context contributors", () => {
 
     expect(requestText).toContain("湖面很亮");
     expect(requestText).toContain("夏天仿佛永远不会结束");
-    expect(requestText).toContain("结尾前不揭示死亡");
-    expect(requestText).toContain("叙述者知道，读者暂时不知道");
+    expect(requestText).not.toContain("Project Memory");
     expect(requestText).not.toContain("怎样控制揭示时机？");
     expect(outcome.diagnostics.sourceVersions).toEqual(expect.arrayContaining([
-      { source: "manuscript", id: "chapter-1", revision: 7 },
-      { source: "project-memory", id: "project-a", revision: 4 }
+      { source: "manuscript", id: "chapter-1", revision: 7 }
     ]));
-    expect(events.filter((event) => event.type === "context/preparing")).toHaveLength(4);
+    expect(events.filter((event) => event.type === "context/preparing")).toHaveLength(3);
   });
 
   it("allocates the 50k chapter window as 40k/5k/5k for a long active chapter", async () => {
@@ -685,24 +661,4 @@ describe("project read tools", () => {
     });
   });
 
-  it("filters project memory and invalidates cursors when the generation changes", async () => {
-    const reader = new MutableReader(fixture());
-    const read = tool(reader, "read_project_memory");
-    const first = await read.run({ kinds: ["constraint", "intent"], limit: 1 }, context()) as ContextPage;
-    expect(first).toMatchObject({
-      complete: false,
-      sourceVersions: [{ source: "project-memory", id: "project-a", revision: 4 }]
-    });
-    await expect(read.run({ query: "真相" }, context())).resolves.toMatchObject({
-      items: [expect.objectContaining({ id: "ending" })]
-    });
-    const all = await read.run({}, context()) as ContextPage;
-    expect(all.items).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: "foreign-memory" })]));
-
-    reader.data.memory.generation = 5;
-    await expect(read.validate?.({ kinds: ["constraint", "intent"], cursor: first.nextCursor }, context())).resolves.toMatchObject({
-      ok: false,
-      code: "stale-cursor"
-    });
-  });
 });

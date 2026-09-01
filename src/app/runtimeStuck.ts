@@ -13,6 +13,8 @@ import type { RuntimeActivityEvent, RuntimeHandle, RuntimeOutcome } from "../run
 import type { StuckDraft, StuckQuestion, StuckSaveResult } from "../shared/stuck";
 import type { Store } from "../storage/Store";
 import type { ProjectData } from "../domain/project";
+import type { MemoryDirectorySnapshot } from "../domain/memoryFiles";
+import type { MemoryService } from "./memory/MemoryService";
 
 type StuckSession = {
   projectId: string;
@@ -23,6 +25,7 @@ type StuckSession = {
   state: "question-ready" | "replying" | "draft-ready";
   draft: { id: string; value: TagDraft } | null;
   snapshot: ProjectData;
+  memorySnapshot?: MemoryDirectorySnapshot;
 };
 
 export class RuntimeStuckService {
@@ -32,7 +35,8 @@ export class RuntimeStuckService {
 
   constructor(
     private readonly store: Store,
-    private readonly runtime: AgentRuntime
+    private readonly runtime: AgentRuntime,
+    private readonly memory?: MemoryService
   ) {}
 
   async start(
@@ -72,8 +76,14 @@ export class RuntimeStuckService {
         structureRevision: snapshot.project.structureRevision,
         snapshot
       });
+      const memorySnapshot = this.openMemory({
+        invocationId: handle.invocationId,
+        projectId: document.projectId,
+        mode: "interactive",
+        base: snapshot.memory
+      });
       this.active.set(sessionId, handle);
-      const outcome = await waitFor(handle, signal, onActivity);
+      const outcome = await waitFor(handle, signal, onActivity).finally(() => this.memory?.close(handle.invocationId));
       const currentDocument = this.store.getDocument(document.id);
       if (!currentDocument || currentDocument.revision !== anchor.revision) {
         throw new Error("Document changed while Stuck? was open");
@@ -86,7 +96,8 @@ export class RuntimeStuckService {
         question: outcome.value.question,
         state: "question-ready",
         draft: null,
-        snapshot
+        snapshot,
+        memorySnapshot
       });
       return {
         sessionId,
@@ -127,8 +138,14 @@ export class RuntimeStuckService {
         structureRevision: session.snapshot.project.structureRevision,
         snapshot: session.snapshot
       });
+      this.openMemory({
+        invocationId: handle.invocationId,
+        projectId: session.projectId,
+        mode: "interactive",
+        base: session.memorySnapshot
+      });
       this.active.set(sessionId, handle);
-      const outcome = await waitFor(handle, signal, onActivity);
+      const outcome = await waitFor(handle, signal, onActivity).finally(() => this.memory?.close(handle.invocationId));
       if (this.sessions.get(sessionId) !== session || session.state !== "replying") {
         throw new Error("Stuck session was closed");
       }
@@ -162,9 +179,8 @@ export class RuntimeStuckService {
     const document = this.store.getDocument(session.anchor.documentId);
     if (!document || document.revision !== session.anchor.revision) throw new Error("Document changed while Stuck? was open");
     const annotation = this.store.saveTag(session.projectId, session.draft.value);
-    const memory = this.store.getProjectMemory(session.projectId);
     this.sessions.delete(sessionId);
-    return { annotation, memory };
+    return { annotation };
   }
 
   discard(sessionId: string): void {
@@ -186,6 +202,21 @@ export class RuntimeStuckService {
     if (!session) throw new Error("Stuck session not found");
     return session;
   }
+
+  private openMemory(input: {
+    invocationId: string;
+    projectId: string;
+    mode: "interactive";
+    base?: MemoryDirectorySnapshot;
+  }): MemoryDirectorySnapshot | undefined {
+    try {
+      return this.memory?.open(input);
+    } catch {
+      // Memory is auxiliary. Failure to prepare it cannot block the Stuck result.
+      return undefined;
+    }
+  }
+
 }
 
 async function waitFor<Result>(handle: RuntimeHandle<Result>, signal?: AbortSignal, onActivity?: (event: RuntimeActivityEvent) => void): Promise<RuntimeOutcome<Result>> {

@@ -27,7 +27,7 @@ describe("SqliteStore", () => {
     store.close();
 
     const database = new DatabaseSync(path);
-    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
     expect(database.prepare("SELECT COUNT(*) AS count FROM device_preferences").get()).toEqual({ count: 1 });
     database.close();
   });
@@ -154,35 +154,24 @@ describe("SqliteStore", () => {
     store.close();
   });
 
-  it("persists project memory, supersession, undo, and invocation records without content", () => {
+  it("persists document Memory and invocation records without content", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
     paths.push(folder);
     const path = join(folder, "project.sqlite");
     const store = new SqliteStore(path, { seed: true });
     const opened = store.openProject();
     const document = opened.documents[0];
-    const draft = {
-      text: "结尾才揭示",
-      anchor: { documentId: document.id, revision: document.revision, from: 1, to: 6, quote: "从这里开始" }
-    };
-    const saved = store.saveIntentWithMemory(opened.project.id, draft, {
-      topicKey: "ending",
-      kind: "constraint",
-      statement: "最后一节才揭示璇的结局。",
-      certainty: "confirmed",
-      authorQuote: "最后一节",
-      sourceSessionId: "session",
-      sourceDocumentId: document.id,
-      sourceRevision: document.revision,
-      expectedGeneration: 0
+    const index = opened.memory.files.find((file) => file.path === "MEMORY.md")!;
+    store.commitMemoryChanges({
+      projectId: opened.project.id,
+      invocationId: "memory-invocation",
+      mode: "interactive",
+      expectedGeneration: opened.memory.generation,
+      changes: [
+        { operation: "update", path: "MEMORY.md", expectedRevision: index.revision, content: "# Project Memory\n\n- [Ending](ending.md)\n" },
+        { operation: "create", path: "ending.md", content: "# Ending\n\n最后一节才揭示璇的结局。\n" }
+      ]
     });
-    const corrected = store.correctProjectMemory(
-      opened.project.id,
-      saved.memoryUpdate!.item.id,
-      "倒数第二节揭示璇的结局。",
-      saved.memory.generation
-    );
-    const restored = store.undoProjectMemory(opened.project.id, corrected.items[0].id);
     store.recordInvocation({
       id: "invocation-1",
       projectId: opened.project.id,
@@ -212,10 +201,9 @@ describe("SqliteStore", () => {
     store.close();
 
     const reopened = new SqliteStore(path);
-    expect(reopened.openProject().memory.items).toEqual([
-      expect.objectContaining({ statement: "最后一节才揭示璇的结局。", status: "active" })
-    ]);
-    expect(restored.items[0].statement).toBe("最后一节才揭示璇的结局。");
+    expect(reopened.openProject().memory.files).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "ending.md", content: expect.stringContaining("最后一节") })
+    ]));
     expect(reopened.listInvocations(opened.project.id)).toEqual([
       expect.objectContaining({
         id: "invocation-1",
@@ -229,51 +217,6 @@ describe("SqliteStore", () => {
     expect(JSON.stringify(reopened.listInvocations(opened.project.id))).not.toContain("从这里开始");
     expect(JSON.stringify(reopened.listInvocations(opened.project.id))).not.toContain("apiKey");
     reopened.close();
-  });
-
-  it("rolls back the author intent when a memory candidate is stale", () => {
-    const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
-    paths.push(folder);
-    const store = new SqliteStore(join(folder, "project.sqlite"), { seed: true });
-    const opened = store.openProject();
-    const document = opened.documents[0];
-    const draft = {
-      text: "作者意图",
-      anchor: { documentId: document.id, revision: document.revision, from: 1, to: 6, quote: "从这里开始" }
-    };
-    const candidate = {
-      topicKey: "ending",
-      kind: "intent" as const,
-      statement: "结尾延后。",
-      certainty: "confirmed" as const,
-      authorQuote: "结尾",
-      sourceSessionId: "session",
-      sourceDocumentId: document.id,
-      sourceRevision: document.revision,
-      expectedGeneration: 0
-    };
-    store.saveIntentWithMemory(opened.project.id, draft, candidate);
-    const before = store.listAnnotations(document.id).length;
-
-    expect(() => store.saveIntentWithMemory(opened.project.id, draft, {
-      ...candidate,
-      statement: "迟到的更新",
-      expectedGeneration: 0
-    })).toThrow("memory changed");
-    expect(store.listAnnotations(document.id)).toHaveLength(before);
-    store.close();
-  });
-
-  it("keeps memory unchanged when a transactional correction fails", () => {
-    const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
-    paths.push(folder);
-    const store = new SqliteStore(join(folder, "project.sqlite"), { seed: true });
-    const opened = store.openProject();
-    const before = store.getProjectMemory(opened.project.id);
-
-    expect(() => store.correctProjectMemory(opened.project.id, "missing", "修正", before.generation)).toThrow("not found");
-    expect(store.getProjectMemory(opened.project.id)).toEqual(before);
-    store.close();
   });
 
   it("migrates V3 invocation records to the original project and keeps later records isolated", () => {
@@ -448,7 +391,7 @@ describe("SqliteStore", () => {
     store.close();
 
     const migrated = new DatabaseSync(path);
-    expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
     expect(migrated.prepare("SELECT content_json, status, deleted_at FROM documents WHERE id = 'document'").get())
       .toEqual({ content_json: contentJson, status: "active", deleted_at: null });
     expect(migrated.prepare("SELECT anchor_json, status, deleted_at FROM annotations WHERE id = 'annotation'").get())

@@ -45,4 +45,20 @@ function checkIntegrity(database: DatabaseSync, version: number): void {
   if (foreignKeys.length > 0) throw new Error(`V${version} migration failed foreign_key_check`);
   const result = database.prepare("PRAGMA quick_check").get() as { quick_check: string };
   if (result.quick_check !== "ok") throw new Error(`V${version} migration failed quick_check: ${result.quick_check}`);
+  if (version >= 9) {
+    const invalid = database.prepare(`
+      SELECT project_id
+      FROM project_memory_files
+      WHERE status = 'active'
+      GROUP BY project_id
+      HAVING
+        SUM(CASE WHEN path = 'MEMORY.md' THEN 1 ELSE 0 END) <> 1 OR
+        COUNT(*) > 64 OR
+        SUM(byte_length) > 262144 OR
+        MAX(CASE WHEN path = 'MEMORY.md' THEN byte_length ELSE 0 END) > 8192 OR
+        MAX(CASE WHEN path <> 'MEMORY.md' THEN byte_length ELSE 0 END) > 32768
+      LIMIT 1
+    `).get();
+    if (invalid) throw new Error(`V${version} migration produced an invalid Memory directory`);
+  }
 }

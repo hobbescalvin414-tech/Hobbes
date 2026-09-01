@@ -26,8 +26,6 @@ export const channels = {
   saveStuck: "stuck:save",
   discardStuck: "stuck:discard",
   stuckActivity: "stuck:activity",
-  correctMemory: "memory:correct",
-  forgetMemory: "memory:forget",
-  clearMemory: "memory:clear",
-  undoMemory: "memory:undo"
+  getMemory: "memory:get",
+  clearMemory: "memory:clear"
 } as const;

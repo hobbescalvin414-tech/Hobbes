@@ -1,52 +1,46 @@
-import type { ProjectMemoryItem, ProjectMemorySnapshot } from "../domain/memory";
+import {
+  EMPTY_MEMORY_INDEX,
+  MEMORY_INDEX_PATH,
+  type MemoryDirectorySnapshot,
+  type MemoryFileChange
+} from "../domain/memoryFiles";
 import type { Store } from "../storage/Store";
-
-export type MemoryDigest = {
-  generation: number;
-  note: string;
-  items: Array<Pick<ProjectMemoryItem, "topicKey" | "kind" | "statement" | "certainty">>;
-};
-
-export function buildMemoryDigest(
-  snapshot: ProjectMemorySnapshot,
-  limits: { maxItems: number; maxCharacters: number } = { maxItems: 5, maxCharacters: 1_200 }
-): MemoryDigest {
-  const items: MemoryDigest["items"] = [];
-  let used = 0;
-  const ordered = [...snapshot.items].sort((left, right) =>
-    left.topicKey.localeCompare(right.topicKey) || left.id.localeCompare(right.id)
-  );
-  for (const item of ordered) {
-    if (items.length >= limits.maxItems) break;
-    const remaining = limits.maxCharacters - used;
-    if (remaining <= 0) break;
-    const statement = item.statement.slice(0, remaining);
-    items.push({ topicKey: item.topicKey, kind: item.kind, statement, certainty: item.certainty });
-    used += statement.length;
-  }
-  return {
-    generation: snapshot.generation,
-    note: "Older, revisable working hypotheses. Current author statements, manuscript, and author annotations take priority.",
-    items
-  };
-}
 
 export class ProjectMemoryService {
   constructor(private readonly store: Store) {}
 
-  correct(projectId: string, id: string, statement: string, expectedGeneration: number): ProjectMemorySnapshot {
-    return this.store.correctProjectMemory(projectId, id, statement.trim(), expectedGeneration);
+  get(projectId: string): MemoryDirectorySnapshot {
+    return this.store.getMemoryDirectory(projectId);
   }
 
-  forget(projectId: string, id: string, expectedGeneration: number): ProjectMemorySnapshot {
-    return this.store.forgetProjectMemory(projectId, id, expectedGeneration);
-  }
-
-  clear(projectId: string, expectedGeneration: number): ProjectMemorySnapshot {
-    return this.store.clearProjectMemory(projectId, expectedGeneration);
-  }
-
-  undo(projectId: string, id: string): ProjectMemorySnapshot {
-    return this.store.undoProjectMemory(projectId, id);
+  clear(
+    projectId: string,
+    expectedGeneration: number,
+    expectedFiles: readonly { path: string; revision: number }[]
+  ): MemoryDirectorySnapshot {
+    const directory = this.store.getMemoryDirectory(projectId);
+    if (directory.generation !== expectedGeneration) throw new Error("Project Memory changed; reopen it before clearing");
+    const currentVersions = directory.files.map(({ path, revision }) => ({ path, revision }));
+    if (JSON.stringify(currentVersions) !== JSON.stringify([...expectedFiles])) {
+      throw new Error("Project Memory changed; reopen it before clearing");
+    }
+    const index = directory.files.find((file) => file.path === MEMORY_INDEX_PATH);
+    if (!index) throw new Error("Project Memory is missing MEMORY.md");
+    const changes: MemoryFileChange[] = [
+      { operation: "update", path: MEMORY_INDEX_PATH, expectedRevision: index.revision, content: EMPTY_MEMORY_INDEX },
+      ...directory.files
+        .filter((file) => file.path !== MEMORY_INDEX_PATH)
+        .map((file): MemoryFileChange => ({ operation: "delete", path: file.path, expectedRevision: file.revision }))
+    ];
+    const result = this.store.commitMemoryChanges({
+      projectId,
+      mode: "author",
+      kind: "clear",
+      summary: "Clear Project Memory",
+      expectedGeneration,
+      changes
+    });
+    if (result.status === "conflict") throw new Error("Project Memory changed; reopen it before clearing");
+    return this.store.getMemoryDirectory(projectId);
   }
 }

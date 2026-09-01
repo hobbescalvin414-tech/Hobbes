@@ -1,8 +1,10 @@
-# V0
+# Implementation Status
+
+This file records the current candidate state. Product and architecture constraints live in `product.md`, `architecture.md`, and `agent-runtime.md`; historical delivery records live under `archive/`.
 
 ## Status
 
-The current candidate combines Agent Runtime V1 with the writing-experience, StoryInfo, and recoverable wastebasket increments. Automated verification passes with 188 tests and 6 intentionally skipped manual tests; TypeScript, lint, production build, diff checks, and six real DeepSeek smoke cases pass.
+The current candidate combines Agent Runtime V1, project-scoped Agent Memory, and the writing-experience, StoryInfo, and recoverable wastebasket increments. Automated verification passes with 228 tests and 6 intentionally skipped manual tests; TypeScript, lint, production build, diff checks, and six real DeepSeek smoke cases pass.
 
 Author-run product acceptance and integration are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
 
@@ -44,14 +46,25 @@ Author-run product acceptance and integration are still required, so the candida
 - One immutable project snapshot is shared by both turns without blocking ongoing writing.
 - Closing or switching the sidebar preserves the running session and unsaved exchange draft.
 - StoryInfo is versioned author-owned Agent context and has a read-only tool.
-- The flow cannot use manuscript search and cannot update Project Memory.
+- The flow cannot use manuscript search.
+- Both interactive phases may selectively recall and maintain project-scoped virtual Markdown Memory without delaying or invalidating their primary result.
 - Renderer DTOs and panels do not expose model, Provider, token, invocation, tool, or loop diagnostics.
 - Provider-aware manuscript admission sends at most 50,000 Unicode code points and records exact fragment ranges.
 - DeepSeek native SSE, retries, cancellation, schema repair, terminal preparation, evidence, journaling, ContentRefs, and content-free audit.
 
+### Agent Memory
+
+- Project-scoped virtual Markdown directory backed by SQLite rather than the real filesystem.
+- Reserved `MEMORY.md` index plus Agent-created semantic topic documents.
+- Versioned built-in Memory instructions and six narrowly granted Memory tools on both interactive Stuck phases.
+- Invocation-private staging, base/latest/staged conflict reads, file revisions, directory generations, atomic multi-file commits, and bounded four-conflict recovery.
+- V9 migration preserves active V3 items in an imported legacy document and retains the old tables for backup and rollback compatibility.
+- Project Memory is visible through read-only topic cards with one whole-project clear action; there are no direct edit, per-item, history, or undo controls.
+- Memory failures remain auxiliary and cannot invalidate a valid primary Stuck result or block manuscript editing and saving.
+
 ### Persistence and security
 
-- SQLite V7 for projects, structure versions, StoryInfo, device preferences, recovery, and unique chapter ordering, plus V8 recoverable Document/annotation state.
+- SQLite V7 for projects, structure versions, StoryInfo, device preferences, recovery, and unique chapter ordering; V8 recoverable Document/annotation state; and V9 virtual Memory files, revisions, generations, tombstones, and atomic change sets.
 - Pre-migration SQLite-aware backup and integrity validation.
 - Deterministic upgrade from V6 without changing manuscript JSON, IDs, revisions, annotations, or anchors.
 - Strict, sender-validated IPC and a narrow preload API.
@@ -59,7 +72,7 @@ Author-run product acceptance and integration are still required, so the candida
 
 ## Verification recorded
 
-- Unit and integration tests: 188 passed, 6 skipped.
+- Unit and integration tests: 228 passed, 6 skipped.
 - Real DeepSeek smoke suite: 6 passed.
 - TypeScript: passed.
 - ESLint: passed.
@@ -88,7 +101,7 @@ Manual acceptance should cover:
 - Text anchors still use Document revision, positions, and quote; durable recovery after unrelated large edits is not implemented.
 - Active exchange sessions do not resume after restart.
 - StoryInfo contains only title and one free-form description; there are no character, setting, timeline, or relationship models.
-- Project Memory can be inspected and edited, but new memory-building workflows remain deferred.
+- Project Memory is inspected as read-only topic cards and can be cleared as a whole; direct editing, per-item controls, history, and undo UI are intentionally absent.
 - The API key remains plaintext in a user-only configuration file; OS credential storage is not implemented.
 - Cross-platform packaging, very long manuscript performance, crash behavior, and real-provider privacy behavior still require product-level validation.
 

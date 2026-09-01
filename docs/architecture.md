@@ -75,21 +75,21 @@ Editor preferences are device-scoped semantic presets for font, size, line heigh
 
 ## SQLite and migration safety
 
-Schema V7 adds project mode, structure revision, project recency, StoryInfo, device preferences, recovery snapshots, and deterministic unique Document ordering. Schema V8 adds recoverable status and deletion timestamps for Documents and annotations, with the order uniqueness constraint applying only to active Documents.
+Schema V7 adds project mode, structure revision, project recency, StoryInfo, device preferences, recovery snapshots, and deterministic unique Document ordering. Schema V8 adds recoverable status and deletion timestamps for Documents and annotations, with the order uniqueness constraint applying only to active Documents. Schema V9 adds project-scoped virtual Markdown Memory files, independent file revisions, directory generations, tombstones, and atomic change-set records. Active V3 item Memory is preserved in an imported legacy topic document while the old tables remain available for backup and code rollback compatibility.
 
-Before upgrading to V7 or V8, Hobbes creates a SQLite-aware backup with `VACUUM INTO` and verifies it with `quick_check`. Each migration runs transactionally and is followed by `foreign_key_check` and `quick_check`. Failure rolls back the migration and preserves the prior database and backup. Migration does not rewrite Document JSON, IDs, revisions, annotations, anchors, memory, journals, ContentRefs, or audit events.
+Before upgrading to V7, V8, or V9, Hobbes creates a SQLite-aware backup with `VACUUM INTO` and verifies it with `quick_check`. Each migration runs transactionally and is followed by `foreign_key_check` and `quick_check`. Failure rolls back the migration and preserves the prior database and backup. Migration does not rewrite Document JSON, IDs, revisions, annotations, anchors, journals, ContentRefs, or audit events.
 
 ## Agent Runtime
 
 Runtime V1 uses declarative Task Profiles, canonical messages, native provider tool calls, local schema validation, task-specific terminal actions, usage accounting, evidence, and trace metadata. Intermediate text never completes a task. After eight model turns, the Runtime enters terminal preparation and the next request exposes only the active terminal action.
 
-Read tools are project-scoped and side-effect free. They cover manuscript statistics, full manuscript, chapter, range, search, annotations, Project Memory, and StoryInfo. A Task receives only its explicit grants; the bounded exchange does not receive manuscript search.
+Project read tools are project-scoped and side-effect free. They cover manuscript statistics, full manuscript, chapter, range, search, annotations, and StoryInfo. Approved Tasks receive separate virtual Memory tools through explicit grants; the bounded exchange still does not receive manuscript search.
 
 Large tool results are externalized to local ContentRefs. Context reduction and compaction occur only at complete tool-round boundaries, retain authority and source versions, and use a circuit breaker. The content-bearing Execution Journal is short-lived and separate from the durable content-free Audit Log.
 
 ## Immutable product snapshots
 
-Starting an exchange captures an immutable project snapshot containing the manuscript structure and versions, relevant manuscript content, StoryInfo, annotations, and Project Memory. Both visible turns use that snapshot; the second turn does not reread live project state.
+Starting an exchange captures an immutable project snapshot containing the manuscript structure and versions, relevant manuscript content, StoryInfo, annotations, and the base Memory directory. Both visible turns use that snapshot. Each Runtime Invocation receives a private Memory workspace; only an explicit conflict-recovery read may inspect the latest committed version of a conflicting Memory file.
 
 This is snapshot isolation, not a write lock. The author may continue writing or change StoryInfo and chapter structure while the model runs. A later task receives a new snapshot. Changes to the live project therefore do not mutate an active exchange transcript.
 
@@ -116,7 +116,7 @@ selection + author's difficulty
   -> anchored author-note
 ```
 
-The exchange never changes manuscript text or Project Memory. Both invocations bind to the selected Document revision. The first turn may perform limited project reads but cannot search the manuscript; the second turn has no read tools. Renderer-visible responses exclude provider, model, token, tool, and invocation diagnostics; those remain in Journal and Audit. Closing the sidebar or switching tabs leaves the product session active.
+The exchange never changes manuscript text. Both invocations bind to the selected Document revision. The first turn may perform limited project reads but cannot search the manuscript; the second turn performs no additional manuscript or annotation reads. Both turns may optionally maintain Memory through a private staged workspace and an atomic commit, and Memory failure cannot invalidate the primary result. Renderer-visible responses exclude provider, model, token, tool, invocation, and conflict diagnostics; those remain behind application boundaries. Closing the sidebar or switching tabs leaves the product session active.
 
 ## Authority and privacy
 

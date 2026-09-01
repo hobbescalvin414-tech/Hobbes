@@ -1,11 +1,11 @@
-import type { Annotation, AuthorIntent, AuthorTag, IntentDraft, TagDraft, TrashedAnnotation } from "../domain/annotation";
+import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import type { Document, DocumentContent, DocumentRecovery, TrashedDocument } from "../domain/document";
 import type { ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
 import type { ManuscriptMode } from "../domain/project";
 import type { EditorPreferences } from "../domain/preferences";
 import type { InvocationRecord } from "../domain/invocation";
-import type { ProjectMemoryCandidate, ProjectMemorySnapshot, ProjectMemoryUpdate } from "../domain/memory";
 import type { StoryInfo } from "../domain/storyInfo";
+import type { CommitMemoryChangesInput, MemoryCommitResult, MemoryDirectorySnapshot } from "../domain/memoryFiles";
 
 export interface Store {
   listProjects(): ProjectSummary[];
@@ -29,21 +29,12 @@ export interface Store {
   saveDocumentRecovery(documentId: string, baseRevision: number, content: DocumentContent): DocumentRecovery;
   deleteDocumentRecovery(documentId: string): void;
   listAnnotations(documentId: string): Annotation[];
-  saveIntent(projectId: string, draft: IntentDraft): AuthorIntent;
-  saveIntentWithMemory(
-    projectId: string,
-    draft: IntentDraft,
-    candidate: ProjectMemoryCandidate | null
-  ): { intent: AuthorIntent; memoryUpdate?: ProjectMemoryUpdate; memory: ProjectMemorySnapshot };
   saveTag(projectId: string, draft: TagDraft): AuthorTag;
   deleteAnnotation(projectId: string, id: string): boolean;
   listTrashedAnnotations(projectId: string): TrashedAnnotation[];
   restoreAnnotation(projectId: string, id: string): Annotation;
-  getProjectMemory(projectId: string): ProjectMemorySnapshot;
-  correctProjectMemory(projectId: string, id: string, statement: string, expectedGeneration: number): ProjectMemorySnapshot;
-  forgetProjectMemory(projectId: string, id: string, expectedGeneration: number): ProjectMemorySnapshot;
-  clearProjectMemory(projectId: string, expectedGeneration: number): ProjectMemorySnapshot;
-  undoProjectMemory(projectId: string, id: string): ProjectMemorySnapshot;
+  getMemoryDirectory(projectId: string): MemoryDirectorySnapshot;
+  commitMemoryChanges(input: CommitMemoryChangesInput): MemoryCommitResult;
   recordInvocation(record: InvocationRecord): void;
   listInvocations(projectId: string): InvocationRecord[];
   close(): void;

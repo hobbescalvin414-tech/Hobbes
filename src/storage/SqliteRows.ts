@@ -1,7 +1,7 @@
 import type { Annotation, TextAnchor } from "../domain/annotation";
 import type { Document, DocumentContent, DocumentRecovery } from "../domain/document";
 import type { InvocationRecord } from "../domain/invocation";
-import type { ProjectMemoryItem } from "../domain/memory";
+import type { LegacyProjectMemoryItem } from "../domain/legacyMemory";
 import type { ManuscriptMode, Project } from "../domain/project";
 import type { StoryInfo } from "../domain/storyInfo";
 
@@ -58,15 +58,15 @@ export type MemoryRow = {
   id: string;
   project_id: string;
   topic_key: string;
-  kind: ProjectMemoryItem["kind"];
+  kind: LegacyProjectMemoryItem["kind"];
   statement: string;
-  certainty: ProjectMemoryItem["certainty"];
-  source: ProjectMemoryItem["source"];
+  certainty: LegacyProjectMemoryItem["certainty"];
+  source: LegacyProjectMemoryItem["source"];
   source_quote: string | null;
   source_session_id: string | null;
   source_document_id: string | null;
   source_revision: number | null;
-  status: ProjectMemoryItem["status"];
+  status: LegacyProjectMemoryItem["status"];
   supersedes_id: string | null;
   superseded_by: string | null;
   last_confirmed_at: string | null;
@@ -161,7 +161,7 @@ export function annotationFromRow(row: AnnotationRow): Annotation {
   };
 }
 
-export function memoryFromRow(row: MemoryRow): ProjectMemoryItem {
+export function memoryFromRow(row: MemoryRow): LegacyProjectMemoryItem {
   return {
     id: row.id,
     projectId: row.project_id,

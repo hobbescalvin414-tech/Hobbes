@@ -32,6 +32,31 @@ function round(name: string, text: string): CanonicalMessage[] {
   ];
 }
 
+function memoryRound(): CanonicalMessage[] {
+  return [
+    {
+      id: "assistant-memory",
+      role: "assistant",
+      completeness: "complete",
+      stop: "tool_calls",
+      provider: { provider: "fake", model: "fake" },
+      content: [{ type: "tool_call", callId: "call-memory", toolName: "read_memory_file", rawInput: {}, parsedInput: {}, completeness: "complete" }]
+    },
+    {
+      id: "tool-memory",
+      role: "tool",
+      callId: "call-memory",
+      toolName: "read_memory_file",
+      status: "ok",
+      content: [{ type: "json", value: {
+        authority: "project-memory",
+        content: "historical observation",
+        sourceVersions: [{ source: "project-memory-file", id: "project:plot.md", revision: 3 }]
+      } }]
+    }
+  ];
+}
+
 function request(messages: CanonicalMessage[]): CanonicalRequest {
   return {
     invocationId: "invocation-1",
@@ -114,6 +139,17 @@ describe("ContextRecovery", () => {
       type: "context/compacted",
       removedMessageIds: ["assistant-only", "tool-only"]
     });
+  });
+
+  it("preserves project-Memory authority through compaction", async () => {
+    const { recovery } = fixture(async (input) => ({
+      inputTokens: input.messages.some((message) => message.role === "context-summary") ? 1_000 : 4_000
+    }));
+    const result = await recovery.prepare(request([system, ...memoryRound()]), true);
+    const summary = result.request.messages.find((message) => message.role === "context-summary");
+
+    expect(summary?.content[0].text).toContain('"authority":"project-memory"');
+    expect(summary?.content[0].text).toContain('"source":"project-memory-file"');
   });
 
   it("refuses compaction at an incomplete tool boundary", async () => {

@@ -25,10 +25,11 @@ type Options = {
   documentId: string | null;
   selection: Selection | null;
   onStart(documentId: string, selection: Selection, difficulty: string, requestId: string, sessionId: string): Promise<StuckQuestion>;
+  onMemoryChanged(): Promise<void>;
   onSaved(result: StuckSaveResult): void;
 };
 
-export function useStuckSession({ projectId, documentId, selection, onStart, onSaved }: Options): StuckSessionController {
+export function useStuckSession({ projectId, documentId, selection, onStart, onMemoryChanged, onSaved }: Options): StuckSessionController {
   const [question, setQuestion] = useState<StuckQuestion | null>(null);
   const [draft, setDraft] = useState<StuckDraft | null>(null);
   const [difficulty, setDifficulty] = useState("");
@@ -88,7 +89,10 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onS
     session.current = sessionId;
     try {
       const started = await onStart(documentId, selection, difficulty.trim(), requestId, sessionId);
-      if (activeRequest.current === requestId) setQuestion(started);
+      if (activeRequest.current === requestId) {
+        setQuestion(started);
+        void onMemoryChanged().catch(() => undefined);
+      }
     } catch (cause) {
       if (activeRequest.current === requestId) {
         void window.hobbes.discardStuck({ sessionId });
@@ -113,7 +117,10 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onS
     activityRequest.current = requestId;
     try {
       const nextDraft = await window.hobbes.replyStuck({ sessionId: question.sessionId, requestId, text: answer.trim() });
-      if (activeRequest.current === requestId) setDraft(nextDraft);
+      if (activeRequest.current === requestId) {
+        setDraft(nextDraft);
+        void onMemoryChanged().catch(() => undefined);
+      }
     } catch (cause) {
       if (activeRequest.current === requestId) setError(presentStuckError(cause, "无法生成文边标注，请重试。"));
     } finally {
@@ -132,6 +139,7 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onS
       const result = await window.hobbes.saveStuck({ sessionId: draft.sessionId, draftId: draft.draftId });
       session.current = null;
       onSaved(result);
+      void onMemoryChanged().catch(() => undefined);
       clearLocal();
     } catch (cause) {
       setError(presentStuckError(cause, "无法保存文边标注，请重试。"));

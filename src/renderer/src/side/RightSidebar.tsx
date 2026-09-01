@@ -20,7 +20,7 @@ type Props = {
 const tabs: Array<{ id: SidebarTab; label: string }> = [
   { id: "annotations", label: "批注" },
   { id: "hobbes", label: "Hobbes" },
-  { id: "memory", label: "项目理解" }
+  { id: "memory", label: "Memory" }
 ];
 
 export function RightSidebar({ activeTab, width, annotationCount, children, onSelect, onClose, onResize }: Props): React.JSX.Element {

@@ -1,55 +1,69 @@
 import { useState } from "react";
-import type { ProjectMemorySnapshot } from "../../../domain/memory";
+import { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH, type MemoryDirectorySnapshot } from "../../../domain/memoryFiles";
 
 type Props = {
   projectId: string;
-  memory: ProjectMemorySnapshot;
-  onChange(memory: ProjectMemorySnapshot): void;
+  memory: MemoryDirectorySnapshot;
+  onChange(memory: MemoryDirectorySnapshot): void;
 };
 
 export function ProjectMemoryPanel({ projectId, memory, onChange }: Props): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
-  const run = async (operation: () => Promise<ProjectMemorySnapshot>): Promise<void> => {
+  const [busy, setBusy] = useState(false);
+  const files = [...memory.files].sort((left, right) => {
+    if (left.path === MEMORY_INDEX_PATH) return -1;
+    if (right.path === MEMORY_INDEX_PATH) return 1;
+    return left.path.localeCompare(right.path);
+  });
+  const topics = files.filter((file) => file.path !== MEMORY_INDEX_PATH);
+  const index = files.find((file) => file.path === MEMORY_INDEX_PATH);
+  const hasMemory = topics.length > 0 || index?.content !== EMPTY_MEMORY_INDEX;
+
+  const clear = async (): Promise<void> => {
+    if (!window.confirm("清空 Hobbes 对这个项目的记忆？正文、故事信息和批注不会改变。")) return;
     setError(null);
+    setBusy(true);
     try {
-      onChange(await operation());
+      onChange(await window.hobbes.clearMemory({
+        projectId,
+        expectedGeneration: memory.generation,
+        expectedFiles: memory.files.map(({ path, revision }) => ({ path, revision }))
+      }));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "无法更新项目理解");
+      setError(cause instanceof Error ? cause.message : "无法清空 Memory");
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <details className="memory-panel">
-      <summary>项目理解 {memory.items.length > 0 ? `· ${memory.items.length}` : ""}</summary>
-      <p className="memory-help">这是 Hobbes 可修正的工作假设，不会覆盖正文或作者批注。</p>
-      {memory.items.length === 0 ? <p className="memory-empty">还没有保存的项目理解。</p> : (
-        <ul className="memory-list">
-          {memory.items.map((item) => (
-            <li key={item.id}>
-              <span className="memory-meta">{item.kind} · {item.certainty} · {item.source} · {item.lastConfirmedAt ?? "未确认"}</span>
-              <p>{item.statement}</p>
-              {item.sourceQuote && <p className="memory-source">来源：“{item.sourceQuote}”</p>}
-              <div className="memory-actions">
-                <button className="secondary" onClick={() => {
-                  const statement = window.prompt("修正这条理解", item.statement)?.trim();
-                  if (statement) void run(() => window.hobbes.correctMemory({
-                    projectId, id: item.id, statement, expectedGeneration: memory.generation
-                  }));
-                }}>修正</button>
-                <button className="secondary" onClick={() => void run(() => window.hobbes.forgetMemory({
-                  projectId, id: item.id, expectedGeneration: memory.generation
-                }))}>忘记</button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      {memory.items.length > 0 && (
-        <button className="secondary clear-memory" onClick={() => void run(() => window.hobbes.clearMemory({
-          projectId, expectedGeneration: memory.generation
-        }))}>清空项目理解</button>
+    <section className="memory-panel">
+      <h3>Memory {topics.length > 0 ? `· ${topics.length}` : ""}</h3>
+      <p className="memory-help">这是 Hobbes 隐式维护、需要结合当前正文核验的历史观察。</p>
+      {!hasMemory && <p className="memory-empty">Hobbes 还没有留下主题记忆。</p>}
+      <div className="memory-list">
+        {files.map((file) => (
+          <details className="memory-card" key={file.path}>
+            <summary>
+              <span>{file.name ?? (file.path === MEMORY_INDEX_PATH ? "索引" : file.path.replace(/\.md$/u, ""))}</span>
+              <span className="memory-meta">{formatUpdatedAt(file.updatedAt)}</span>
+            </summary>
+            {file.description && <p className="memory-description">{file.description}</p>}
+            <pre>{file.content}</pre>
+          </details>
+        ))}
+      </div>
+      {hasMemory && (
+        <button className="secondary clear-memory" disabled={busy} onClick={() => void clear()}>
+          {busy ? "正在清空…" : "清空 Memory"}
+        </button>
       )}
       {error && <p className="error">{error}</p>}
-    </details>
+    </section>
   );
+}
+
+function formatUpdatedAt(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
 }

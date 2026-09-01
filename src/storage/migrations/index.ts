@@ -346,5 +346,189 @@ export const migrations: Migration[] = [
       CREATE INDEX annotations_by_project_status
       ON annotations(project_id, status, created_at, id);
     `
+  },
+  {
+    version: 9,
+    sql: `
+      CREATE TABLE project_memory_directories (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1)
+      );
+
+      CREATE TABLE project_memory_files (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        content TEXT NOT NULL,
+        name TEXT,
+        description TEXT,
+        file_type TEXT,
+        byte_length INTEGER NOT NULL CHECK (byte_length >= 0),
+        revision INTEGER NOT NULL CHECK (revision >= 1),
+        status TEXT NOT NULL CHECK (status IN ('active', 'deleted')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        PRIMARY KEY (project_id, path),
+        CHECK (path <> '' AND path NOT LIKE '/%' AND instr(path, '..') = 0),
+        CHECK ((status = 'active' AND deleted_at IS NULL) OR (status = 'deleted' AND deleted_at IS NOT NULL)),
+        CHECK (path <> 'MEMORY.md' OR status = 'active')
+      );
+
+      CREATE INDEX project_memory_files_active
+      ON project_memory_files(project_id, status, updated_at DESC, path);
+
+      CREATE TRIGGER project_memory_root_no_delete
+      BEFORE DELETE ON project_memory_files
+      WHEN OLD.path = 'MEMORY.md'
+      BEGIN
+        SELECT RAISE(ABORT, 'MEMORY.md cannot be deleted');
+      END;
+
+      CREATE TRIGGER project_memory_root_no_rename_or_trash
+      BEFORE UPDATE OF path, status ON project_memory_files
+      WHEN OLD.path = 'MEMORY.md' AND (NEW.path <> 'MEMORY.md' OR NEW.status <> 'active')
+      BEGIN
+        SELECT RAISE(ABORT, 'MEMORY.md cannot be renamed or deleted');
+      END;
+
+      CREATE TABLE project_memory_changes (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        invocation_id TEXT,
+        mode TEXT NOT NULL CHECK (mode IN ('interactive', 'cruising', 'author', 'migration')),
+        kind TEXT NOT NULL CHECK (kind IN ('agent', 'clear', 'migration')),
+        summary TEXT,
+        base_generation INTEGER NOT NULL CHECK (base_generation >= 0),
+        result_generation INTEGER NOT NULL CHECK (result_generation >= 1),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX project_memory_changes_by_project
+      ON project_memory_changes(project_id, created_at DESC, id);
+
+      CREATE TABLE project_memory_change_files (
+        change_id TEXT NOT NULL REFERENCES project_memory_changes(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        operation TEXT NOT NULL CHECK (operation IN ('create', 'update', 'delete')),
+        before_json TEXT,
+        after_json TEXT,
+        PRIMARY KEY (change_id, path),
+        CHECK (before_json IS NOT NULL OR after_json IS NOT NULL)
+      );
+
+      CREATE TABLE project_memory_legacy_imports (
+        item_id TEXT PRIMARY KEY REFERENCES project_memory_items(id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        imported_at TEXT NOT NULL
+      );
+
+      CREATE INDEX project_memory_legacy_imports_by_project
+      ON project_memory_legacy_imports(project_id, path);
+
+      INSERT INTO project_memory_directories (project_id, generation)
+      SELECT id, 1 FROM projects;
+
+      INSERT INTO project_memory_files (
+        project_id, path, content, byte_length, revision, status, created_at, updated_at, deleted_at
+      )
+      SELECT
+        projects.id,
+        'MEMORY.md',
+        '# Project Memory\n',
+        length(CAST('# Project Memory\n' AS BLOB)),
+        1,
+        'active',
+        projects.updated_at,
+        projects.updated_at,
+        NULL
+      FROM projects;
+
+      INSERT INTO project_memory_files (
+        project_id, path, content, byte_length, revision, status, created_at, updated_at, deleted_at
+      )
+      WITH ordered AS (
+        SELECT
+          project_id,
+          ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY generation, created_at, id) AS ordinal,
+          created_at,
+          updated_at,
+          '## ' || topic_key || '\n\n' || statement ||
+          '\n\n<details><summary>Imported metadata</summary>\n\n' ||
+          '\`\`\`json\n' || json_object(
+            'id', id,
+            'topicKey', topic_key,
+            'kind', kind,
+            'certainty', certainty,
+            'source', source,
+            'sourceQuote', source_quote,
+            'sourceSessionId', source_session_id,
+            'sourceDocumentId', source_document_id,
+            'sourceRevision', source_revision,
+            'lastConfirmedAt', last_confirmed_at,
+            'generation', generation,
+            'createdAt', created_at,
+            'updatedAt', updated_at
+          ) || '\n\`\`\`\n\n</details>\n' AS content
+        FROM project_memory_items
+        WHERE status = 'active'
+      ), grouped AS (
+        SELECT
+          project_id,
+          CAST((ordinal - 1) / 20 AS INTEGER) + 1 AS chunk,
+          '# Imported Project Memory\n\nThese active observations were imported from Hobbes'' earlier item-based Memory.\n\n' ||
+            group_concat(content, '\n\n') AS content,
+          min(created_at) AS created_at,
+          max(updated_at) AS updated_at
+        FROM (SELECT * FROM ordered ORDER BY project_id, ordinal)
+        GROUP BY project_id, CAST((ordinal - 1) / 20 AS INTEGER)
+      )
+      SELECT
+        project_id,
+        printf('legacy-memory-%04d.md', chunk),
+        content,
+        length(CAST(content AS BLOB)),
+        1,
+        'active',
+        created_at,
+        updated_at,
+        NULL
+      FROM grouped;
+
+      UPDATE project_memory_files
+      SET content = '# Project Memory\n\n' || COALESCE((
+        SELECT group_concat(link, '\n') || '\n'
+        FROM (
+          SELECT '- [Imported Memory](' || imported.path || ')' AS link
+          FROM project_memory_files AS imported
+          WHERE imported.project_id = project_memory_files.project_id
+            AND imported.path LIKE 'legacy-memory-%.md'
+          ORDER BY imported.path
+        )
+      ), ''),
+      byte_length = length(CAST('# Project Memory\n\n' || COALESCE((
+        SELECT group_concat(link, '\n') || '\n'
+        FROM (
+          SELECT '- [Imported Memory](' || imported.path || ')' AS link
+          FROM project_memory_files AS imported
+          WHERE imported.project_id = project_memory_files.project_id
+            AND imported.path LIKE 'legacy-memory-%.md'
+          ORDER BY imported.path
+        )
+      ), '') AS BLOB))
+      WHERE path = 'MEMORY.md';
+
+      INSERT INTO project_memory_legacy_imports (item_id, project_id, path, imported_at)
+      SELECT id, project_id, printf('legacy-memory-%04d.md', CAST((ordinal - 1) / 20 AS INTEGER) + 1), updated_at
+      FROM (
+        SELECT
+          id,
+          project_id,
+          updated_at,
+          ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY generation, created_at, id) AS ordinal
+        FROM project_memory_items
+        WHERE status = 'active'
+      );
+    `
   }
 ];

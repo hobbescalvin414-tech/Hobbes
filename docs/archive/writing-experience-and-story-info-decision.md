@@ -1,10 +1,12 @@
 # Writing Experience and Story Information
 
+> Archived decision record. The implemented current behavior is documented in `../product.md`, `../architecture.md`, and `../status.md`; this file is retained only for rationale and history.
+
 ## Status
 
 Implemented on the uncommitted `feat/writing-experience-design` worktree and retained as the decision record for the writing-experience and StoryInfo increment.
 
-The canonical description of current behavior now lives in `docs/product.md`, `docs/architecture.md`, and `docs/v0.md`. This document preserves the decisions and rationale that led to the implementation; future status changes should be made in the canonical documents rather than by expanding this record.
+The canonical description of current behavior now lives in `../product.md`, `../architecture.md`, and `../status.md`. This document preserves the decisions and rationale that led to the implementation; future status changes should be made in the canonical documents rather than by expanding this record.
 
 ## Product intent
 

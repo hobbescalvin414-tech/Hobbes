@@ -1,5 +1,7 @@
 # Agent Runtime V1 Implementation Plan
 
+> Archived implementation record. The described sequence has already been executed and must not be treated as a current plan. See `../agent-runtime.md`, `../architecture.md`, and `../status.md`.
+
 - Status: Implemented through C9; author-run *The Lake* acceptance deferred by explicit product decision
 - Date: 2026-08-30
 - Design authority: `docs/agent-runtime.md`
@@ -234,7 +236,7 @@ Prove the complete product path with real DeepSeek and real manuscript context, 
 6. Commit a redacted acceptance record.
 7. Delete the old `AgentCore` and superseded gateway/profile/tool code and tests.
 8. Run the complete automated suite, typecheck, lint, build, and Electron smoke again.
-9. Update `docs/architecture.md`, `docs/v0.md`, README, and the Runtime design status.
+9. Update the then-current architecture, status, README, and Runtime design documents.
 
 **The Lake acceptance**
 

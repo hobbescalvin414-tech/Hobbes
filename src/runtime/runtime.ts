@@ -72,6 +72,7 @@ export class AgentRuntime {
     };
     const result = Promise.resolve().then(() => this.run(task, input, project, invocationId, controller.signal, emit));
     return {
+      invocationId,
       result,
       subscribe(listener) {
         if (closed) return () => undefined;
@@ -161,7 +162,8 @@ export class AgentRuntime {
         countTokens: (request) => this.components.provider.countTokens(request),
         nextId: () => this.ids.next(),
         contextWindow: capabilities.contextWindow,
-        outputReserve: capabilities.maxOutputTokens
+        outputReserve: capabilities.maxOutputTokens,
+        toolResultAuthority: (message) => this.toolResultAuthority(message)
       });
       const parsedInput = task.input.parse(input);
       messages.push({ id: this.ids.next(), role: "system", content: [{ type: "text", text: this.prompt(task) }] });
@@ -453,13 +455,7 @@ export class AgentRuntime {
   } | undefined {
     if (message.role === "tool" && message.status === "ok") {
       const revisions = this.sourceVersionsFromToolMessage(message);
-      const tool = this.components.tools.find((candidate) => candidate.name === message.toolName);
-      const authority = tool?.access.includes("author-annotations:read")
-        ? "author-annotation"
-        : tool?.access.includes("project-memory:read")
-          ? "project-memory"
-          : "manuscript";
-      return { kind: `tool:${message.toolName}`, revisions, authority };
+      return { kind: `tool:${message.toolName}`, revisions, authority: this.toolResultAuthority(message) };
     }
     if (message.role === "context-summary") {
       return { kind: "runtime-context-summary", revisions: [], authority: "ai-inference" };
@@ -486,6 +482,14 @@ export class AgentRuntime {
       }
     }
     return undefined;
+  }
+
+  private toolResultAuthority(message: ToolResultMessage): EvidenceRecord["authority"] {
+    const tool = this.components.tools.find((candidate) => candidate.name === message.toolName);
+    const output = message.content.find((block) => block.type === "json")?.value;
+    return tool?.evidenceAuthority && output !== undefined
+      ? tool.evidenceAuthority(output)
+      : "ai-inference";
   }
 
   private sourceVersionsFromToolMessage(message: ToolResultMessage): SourceVersion[] {

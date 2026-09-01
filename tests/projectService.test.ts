@@ -15,7 +15,10 @@ describe("ProjectService", () => {
     expect(created.documents).toHaveLength(1);
     expect(created.documents[0].title).toBe("");
     expect(getDocumentText(created.documents[0].content)).toBe("");
-    expect(created.memory).toEqual({ generation: 0, items: [] });
+    expect(created.memory).toEqual({
+      generation: 1,
+      files: [expect.objectContaining({ path: "MEMORY.md", content: "# Project Memory\n", revision: 1 })]
+    });
     expect(store.getLastOpenedProjectId()).toBe(created.project.id);
   });
 

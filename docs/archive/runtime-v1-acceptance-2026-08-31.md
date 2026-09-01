@@ -1,5 +1,7 @@
 # Runtime V1 Acceptance Record
 
+> Archived dated acceptance record. It describes evidence available on 2026-08-31, not the complete current product state. See `../status.md` for current verification and pending acceptance.
+
 - Date: 2026-08-31
 - Branch: `feat/runtime-v1`
 - Status: automated and synthetic acceptance passed; author-run *The Lake* acceptance deferred
@@ -45,4 +47,4 @@ The author must run the complete two-phase Stuck flow on *The Lake* and confirm:
 - another chapter can be read repeatedly when useful;
 - the low-attention activity presentation feels appropriate.
 
-The author explicitly deferred this product acceptance and authorized legacy `AgentCore` deletion and local integration before that acceptance. The later writing-experience increment addressed the separate editor and frontend work that originally blocked the test, but this checklist itself remains open. Current status is tracked in `docs/v0.md`.
+The author explicitly deferred this product acceptance and authorized legacy `AgentCore` deletion and local integration before that acceptance. The later writing-experience increment addressed the separate editor and frontend work that originally blocked the test, but this checklist itself remained open at the time. Current status is tracked in `../status.md`.

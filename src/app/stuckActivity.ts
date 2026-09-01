@@ -83,8 +83,13 @@ export class StuckActivityProjector {
       this.show(activity);
       return;
     }
-    if (this.visible.status === activity.status) return;
+    if (this.visible.status === activity.status && this.visible.label === activity.label) return;
     if (this.updateTimer) clearTimeout(this.updateTimer);
+    if (isSpecificActivity(activity)) {
+      this.updateTimer = null;
+      this.show(activity);
+      return;
+    }
     const remaining = Math.max(0, this.timing.minimumVisibleMs - (this.now() - this.visibleAt));
     this.updateTimer = setTimeout(() => {
       this.updateTimer = null;
@@ -126,16 +131,24 @@ export function projectActivity(phase: StuckActivity["phase"], event: RuntimeAct
       if (event.activityKey === "manuscript.focus" || event.activityKey === "manuscript.nearby") {
         return [event.activityKey === "manuscript.focus" ? "reading-selection" : "reading-chapter", "Hobbes 正在阅读"] as const;
       }
-      if (event.activityKey === "project-memory.read") return ["reading-memory", "Hobbes 正在思索"] as const;
+      if (event.activityKey === "project-memory.read") return ["reading-memory", "正在回忆往事……"] as const;
       return ["preparing", "Hobbes 正在思索"] as const;
     }
     if (event.type === "tool/requested") {
+      if (event.toolName === "list_memory_files" || event.toolName === "read_memory_file") {
+        return ["reading-memory", "正在回忆往事……"] as const;
+      }
+      if (event.toolName === "write_memory_file" || event.toolName === "edit_memory_file" || event.toolName === "delete_memory_file") {
+        return ["reading-memory", "你的文字让 Hobbes 印象深刻……"] as const;
+      }
       if (event.activityKey === "manuscript.search") return ["searching-manuscript", "Hobbes 正在阅读"] as const;
       if (event.activityKey === "manuscript.read" || event.activityKey === "manuscript.stats") {
         return ["reading-manuscript", "Hobbes 正在阅读"] as const;
       }
       if (event.activityKey === "author-annotations.read") return ["reading-annotations", "Hobbes 在查看你的标签"] as const;
-      if (event.activityKey === "project-memory.read") return ["reading-memory", "Hobbes 正在思索"] as const;
+      if (event.activityKey === "story-info.read") return ["reading-manuscript", "Hobbes 正在梳理故事信息"] as const;
+      if (event.activityKey === "project-memory.read") return ["reading-memory", "正在回忆往事……"] as const;
+      if (event.activityKey === "project-memory.stage") return ["reading-memory", "Hobbes 正在整理记忆……"] as const;
     }
     if (event.type === "context/reducing" || event.type === "context/compacting") return ["organizing-context", "Hobbes 正在冥思苦想"] as const;
     if (event.type === "provider/requested") return ["thinking", "Hobbes 正在冥思苦想"] as const;
@@ -143,4 +156,8 @@ export function projectActivity(phase: StuckActivity["phase"], event: RuntimeAct
     return null;
   })();
   return status ? { phase, status: status[0], label: status[1] } : null;
+}
+
+function isSpecificActivity(activity: StuckActivity): boolean {
+  return !["preparing", "organizing-context", "thinking", "preparing-result", "still-working"].includes(activity.status);
 }

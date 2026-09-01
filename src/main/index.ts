@@ -11,7 +11,9 @@ import { channels } from "../shared/channels";
 import { SqliteStore } from "../storage/SqliteStore";
 import { AgentRuntime } from "../runtime/runtime";
 import { createProjectContextContributors, createProjectReadTools, createStoreProjectReader } from "../runtime/projectContext";
+import { createMemoryTools } from "../runtime/memoryTools";
 import { stuckSessionContextContributor } from "../runtime/stuckTasks";
+import { MemoryService } from "../app/memory/MemoryService";
 import { clearIpc, registerIpc } from "./ipc";
 import { createConfiguredRuntimeProvider, FileModelConfigSource } from "./modelConfig";
 import { createWindow } from "./window";
@@ -23,9 +25,10 @@ app.whenReady().then(async () => {
   closeStore = () => store.close();
   const provider = await createConfiguredRuntimeProvider(new FileModelConfigSource(join(app.getPath("userData"), "config.json")));
   const projectReader = createStoreProjectReader(store);
+  const agentMemory = new MemoryService(store);
   const runtime = new AgentRuntime({
     provider,
-    tools: createProjectReadTools(projectReader),
+    tools: [...createProjectReadTools(projectReader), ...createMemoryTools(agentMemory)],
     contextContributors: [...createProjectContextContributors(projectReader), stuckSessionContextContributor],
     executionJournal: store,
     contentReferenceStore: store,
@@ -34,7 +37,7 @@ app.whenReady().then(async () => {
   const services = {
     project: new ProjectService(store),
     document: new DocumentService(store),
-    stuck: new RuntimeStuckService(store, runtime),
+    stuck: new RuntimeStuckService(store, runtime, agentMemory),
     tag: new TagService(store),
     memory: new ProjectMemoryService(store),
     preferences: new PreferenceService(store),
