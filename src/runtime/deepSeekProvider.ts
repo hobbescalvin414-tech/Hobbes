@@ -268,6 +268,9 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
       messages: request.messages.map((message) => this.toMessage(message, capabilities)) as unknown as JsonValue,
       tools: tools as unknown as JsonValue,
       tool_choice: choice as unknown as JsonValue,
+      ...(usesDeepSeekV4ToolMode(this.config.provider, request.model, toolChoice)
+        ? { thinking: { type: "disabled" } }
+        : {}),
       max_tokens: request.maxOutputTokens,
       stream: true,
       stream_options: { include_usage: true }
@@ -352,6 +355,12 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
     context.usage.addUsage(usage);
     this.addCost(usage, context);
   }
+}
+
+function usesDeepSeekV4ToolMode(provider: string, model: string, toolChoice: string): boolean {
+  return provider.toLocaleLowerCase() === "deepseek"
+    && model === "deepseek-v4-pro"
+    && (toolChoice === "required" || toolChoice === "specific");
 }
 
 export class DeepSeekChatAdapter extends OpenAICompatibleChatAdapter {
