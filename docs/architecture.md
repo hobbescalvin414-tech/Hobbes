@@ -81,7 +81,9 @@ Before upgrading to V7, V8, or V9, Hobbes creates a SQLite-aware backup with `VA
 
 ## Agent Runtime
 
-Runtime V1 uses declarative Task Profiles, canonical messages, native provider tool calls, local schema validation, task-specific terminal actions, usage accounting, evidence, and trace metadata. Intermediate text never completes a task. After eight model turns, the Runtime enters terminal preparation and the next request exposes only the active terminal action.
+Runtime V1 uses declarative Task Profiles, canonical messages, native provider tool calls, local schema validation, task-specific terminal actions, usage accounting, evidence, and trace metadata. Intermediate text never completes a task. Task Profiles declare turn policy explicitly; the Stuck tasks allow up to 16 ordinary tool turns, enter terminal-only mode immediately after a prose-only response or after that tool-turn limit, and allow at most three terminal repair attempts. Terminal-only requests expose only the active terminal action.
+
+Provider streaming uses separate response-start and chunk-idle timeouts rather than one absolute full-response deadline. The idle watchdog resets for every received chunk, so a long response remains valid while it continues making progress. Retries are bounded to transport failures before any response headers arrive; once headers or SSE data arrive, the attempt is never retried transparently. Interrupted, idle, malformed, or incomplete attempts fail atomically and contribute no partial assistant envelope. Content-free waiting, reasoning, responding, and completion progress is projected to the UI without exposing model text, hidden reasoning, tool arguments, or raw Provider bodies.
 
 Project read tools are project-scoped and side-effect free. They cover manuscript statistics, full manuscript, chapter, range, search, annotations, and StoryInfo. Approved Tasks receive separate virtual Memory tools through explicit grants; the bounded exchange still does not receive manuscript search.
 
@@ -131,6 +133,8 @@ current explicit author input
 ```
 
 Editing and persistence are local. Model tasks send only their bounded context to the configured external provider. API keys stay in the Electron user-data configuration file and never enter the renderer, project database, Runtime Journal, Audit, or test records.
+
+Unpackaged development builds append DeepSeek reasoning text and content-free attempt metadata to a local developer log for prompt diagnosis. This log is not created by packaged builds, is never sent to the Renderer or Audit, and excludes API keys, tool arguments, and raw Provider bodies. It is intentionally retained until a developer removes it.
 
 The Journal may contain provider-visible content and has short retention. Audit records only identifiers, versions, tool names, hashes, sizes, usage, timing, status, and error codes. Observability failures cannot change task authority or block writing.
 

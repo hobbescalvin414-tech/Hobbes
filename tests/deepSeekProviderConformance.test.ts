@@ -54,7 +54,6 @@ function context(): ProviderCallContext {
     requestId: "request",
     attempt: 1,
     signal: new AbortController().signal,
-    deadline: Date.now() + 5_000,
     resolvedCapabilities: deepSeekCapabilities(),
     usage: usageAccumulator,
     cost: costAccumulator
@@ -125,7 +124,8 @@ describe("OpenAI-compatible Provider conformance", () => {
       tools: [],
       primaryTerminal: { name: "finish", description: "Finish", input: schema },
       providerRequirements: ["native-tools", "required-tool-choice"],
-      activityMappingKey: "test"
+      activityMappingKey: "test",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     }, { answer: "input" }, { projectId: "project", currentDocumentId: "document", currentDocumentRevision: 1 }).result;
 
     const assistant = (await journal.read(outcome.diagnostics.invocationId))
@@ -133,5 +133,45 @@ describe("OpenAI-compatible Provider conformance", () => {
     expect(assistant?.payload).toMatchObject({
       content: expect.arrayContaining([{ type: "reasoning", value: "firstsecond" }])
     });
+  });
+
+  it("does not send canonical reasoning fields to a generic OpenAI-compatible provider", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(sse(
+      {
+        choices: [{
+          delta: { tool_calls: [{ index: 0, id: "terminal", function: { name: "finish", arguments: '{"answer":"ok"}' } }] },
+          finish_reason: "tool_calls"
+        }]
+      },
+      "[DONE]"
+    ));
+    const adapter = new OpenAICompatibleChatAdapter({
+      provider: "configured",
+      baseURL: "https://example.invalid/v1",
+      model: "deepseek-chat",
+      apiKey: "secret",
+      maxRetries: 0,
+      capabilities: deepSeekCapabilities()
+    }, fetcher);
+    const continuation: CanonicalRequest = {
+      ...request,
+      messages: [{
+        id: "assistant",
+        role: "assistant",
+        completeness: "complete",
+        stop: "tool_calls",
+        provider: { provider: "configured", model: "deepseek-chat" },
+        content: [
+          { type: "reasoning", value: "provider-private-state" },
+          { type: "tool_call", callId: "call", toolName: "finish", rawInput: '{"answer":"ok"}', parsedInput: { answer: "ok" }, completeness: "complete" }
+        ]
+      }]
+    };
+
+    for await (const event of adapter.stream(continuation, context())) void event;
+
+    const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
+    expect(body.messages[0].reasoning_content).toBeUndefined();
+    expect(JSON.stringify(body.messages[0])).not.toContain("provider-private-state");
   });
 });

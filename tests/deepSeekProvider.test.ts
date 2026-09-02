@@ -11,6 +11,7 @@ import {
   type CostAccumulator,
   type ProviderCallContext,
   type ProviderEvent,
+  type ProviderProgress,
   type ProviderUsage,
   type UsageAccumulator
 } from "../src/runtime";
@@ -48,14 +49,13 @@ function trackers() {
   return { usage, usageAccumulator, costAccumulator, get cost() { return cost; } };
 }
 
-function context(controller = new AbortController(), deadline = Date.now() + 5_000): ProviderCallContext & { tracking: ReturnType<typeof trackers> } {
+function context(controller = new AbortController()): ProviderCallContext & { tracking: ReturnType<typeof trackers> } {
   const tracking = trackers();
   return {
     invocationId: "invocation",
     requestId: "request",
     attempt: 1,
     signal: controller.signal,
-    deadline,
     resolvedCapabilities: deepSeekCapabilities(),
     usage: tracking.usageAccumulator,
     cost: tracking.costAccumulator,
@@ -105,14 +105,15 @@ describe("DeepSeekChatAdapter", () => {
     const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
     expect(body.stream).toBe(true);
     expect(body.stream_options).toEqual({ include_usage: true });
+    expect(body.tool_choice).toBe("required");
     expect(body.thinking).toBeUndefined();
     expect(body.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["read_context", "finish"]);
     expect(body.tools[0].function.strict).toBeUndefined();
     expect((fetcher.mock.calls[0]?.[1]?.headers as Record<string, string>).authorization).toBe("Bearer secret");
   });
 
-  it("disables DeepSeek V4 Pro thinking mode for required tool choice", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(sse(
+  it("maps DeepSeek V4 Pro required and specific choices to auto without disabling thinking", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => sse(
       { choices: [{ delta: { tool_calls: [{ index: 0, id: "finish-call", function: { name: "finish", arguments: "{\"answer\":\"ok\"}" } }] }, finish_reason: "tool_calls" }] },
       "[DONE]"
     ));
@@ -128,9 +129,67 @@ describe("DeepSeekChatAdapter", () => {
     for await (const event of adapter.stream(v4Request, context())) events.push(event);
 
     expect(events.at(-1)).toEqual({ type: "response-end", finishReason: "tool_calls" });
+    const requiredBody = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
+    expect(requiredBody.tool_choice).toBe("auto");
+    expect(requiredBody.thinking).toBeUndefined();
+    expect(adapter.capabilities("deepseek-v4-pro").toolChoice).toEqual(new Set(["auto", "none"]));
+    expect(adapter.capabilities("deepseek-v4-pro").toolChoiceFallback).toEqual({ required: "auto", specific: "auto" });
+
+    const specificEvents: ProviderEvent[] = [];
+    for await (const event of adapter.stream({
+      ...v4Request,
+      toolChoice: { specific: "finish" }
+    }, context())) specificEvents.push(event);
+
+    expect(specificEvents.at(-1)).toEqual({ type: "response-end", finishReason: "tool_calls" });
+    const specificBody = JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body));
+    expect(specificBody.tool_choice).toBe("auto");
+    expect(specificBody.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["finish"]);
+    expect(specificBody.thinking).toBeUndefined();
+  });
+
+  it("returns DeepSeek reasoning_content in the next assistant message without exposing it as text", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(sse(
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: "finish-call", function: { name: "finish", arguments: "{\"answer\":\"ok\"}" } }] }, finish_reason: "tool_calls" }] },
+      "[DONE]"
+    ));
+    const adapter = new DeepSeekChatAdapter({
+      baseURL: "https://api.deepseek.com",
+      model: "deepseek-v4-pro",
+      apiKey: "secret",
+      maxRetries: 0
+    }, fetcher);
+    const continuation: CanonicalRequest = {
+      ...request,
+      model: "deepseek-v4-pro",
+      messages: [
+        ...request.messages,
+        {
+          id: "assistant",
+          role: "assistant",
+          completeness: "complete",
+          stop: "tool_calls",
+          provider: { provider: "deepseek", model: "deepseek-v4-pro" },
+          content: [
+            { type: "reasoning", value: "private-continuation" },
+            { type: "tool_call", callId: "read-call", toolName: "read_context", rawInput: "{}", parsedInput: {}, completeness: "complete" }
+          ]
+        },
+        { id: "tool", role: "tool", callId: "read-call", toolName: "read_context", status: "ok", content: [{ type: "json", value: {} }] }
+      ]
+    };
+
+    for await (const event of adapter.stream(continuation, context())) void event;
+
     const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
-    expect(body.tool_choice).toBe("required");
-    expect(body.thinking).toEqual({ type: "disabled" });
+    const assistant = body.messages.find((message: { role: string }) => message.role === "assistant");
+    expect(assistant).toMatchObject({
+      role: "assistant",
+      content: null,
+      reasoning_content: "private-continuation",
+      tool_calls: [expect.objectContaining({ id: "read-call" })]
+    });
+    expect(JSON.stringify(assistant.content)).not.toContain("private-continuation");
   });
 
   it("preserves content-block order when text resumes after a tool call", async () => {
@@ -159,39 +218,58 @@ describe("DeepSeekChatAdapter", () => {
     ]);
   });
 
-  it("discards an interrupted partial attempt and retries without leaking its events", async () => {
+  it("discards an interrupted partial attempt without retrying or leaking its events", async () => {
+    const reasoningLog = vi.fn();
     const fetcher = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(sse({ id: "partial", choices: [{ delta: { content: "must-not-leak" }, finish_reason: null }] }))
+      .mockResolvedValueOnce(sse({ id: "partial", choices: [{ delta: { reasoning_content: "partial-debug-reasoning", content: "must-not-leak" }, finish_reason: null }] }))
       .mockResolvedValueOnce(sse(
         { id: "complete", choices: [{ delta: { tool_calls: [{ index: 0, id: "finish-call", function: { name: "finish", arguments: "{\"answer\":\"ok\"}" } }] }, finish_reason: "tool_calls" }] },
         "[DONE]"
       ));
-    const adapter = new DeepSeekChatAdapter({ baseURL: "https://api.deepseek.com/v1", model: "deepseek-chat", apiKey: "secret", maxRetries: 1, retryBaseMs: 1 }, fetcher);
+    const adapter = new DeepSeekChatAdapter({
+      baseURL: "https://api.deepseek.com/v1",
+      model: "deepseek-chat",
+      apiKey: "secret",
+      maxRetries: 1,
+      retryBaseMs: 1,
+      reasoningLog
+    }, fetcher);
     const callContext = context();
 
     const events = await collect(adapter, callContext);
 
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(callContext.tracking.usage.providerRequests).toBe(2);
-    expect(callContext.attempt).toBe(2);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(callContext.tracking.usage.providerRequests).toBe(1);
+    expect(callContext.attempt).toBe(1);
     expect(events).not.toContainEqual(expect.objectContaining({ providerResponseId: "partial" }));
     expect(JSON.stringify(events)).not.toContain("must-not-leak");
-    expect(events).toContainEqual({ type: "response-start", providerResponseId: "complete" });
+    expect(events).toEqual([{ type: "transport-error", error: expect.objectContaining({ code: "provider-contract", retryable: false }) }]);
+    expect(reasoningLog).toHaveBeenCalledWith(expect.objectContaining({
+      status: "failed",
+      errorCode: "provider-contract",
+      reasoningContent: "partial-debug-reasoning"
+    }));
   });
 
-  it("retries 429 and 5xx responses but redacts authentication details", async () => {
+  it("does not retry after HTTP response headers and redacts authentication details", async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response("busy", { status: 429, headers: { "retry-after": "0" } }))
-      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
-      .mockResolvedValueOnce(sse(
-        { choices: [{ delta: { tool_calls: [{ index: 0, id: "finish-call", function: { name: "finish", arguments: "{}" } }] }, finish_reason: "tool_calls" }] },
-        "[DONE]"
-      ));
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
     const adapter = new DeepSeekChatAdapter({ baseURL: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "secret", maxRetries: 2, retryBaseMs: 1 }, fetcher);
     const callContext = context();
-    await collect(adapter, callContext);
-    expect(fetcher).toHaveBeenCalledTimes(3);
-    expect(callContext.tracking.usage.providerRequests).toBe(3);
+    await expect(collect(adapter, callContext)).resolves.toEqual([{
+      type: "transport-error",
+      error: expect.objectContaining({ code: "rate-limit", retryable: false })
+    }]);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(callContext.tracking.usage.providerRequests).toBe(1);
+
+    const unavailable = new DeepSeekChatAdapter({ baseURL: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "secret", maxRetries: 2, retryBaseMs: 1 }, fetcher);
+    await expect(collect(unavailable)).resolves.toEqual([{
+      type: "transport-error",
+      error: expect.objectContaining({ code: "provider", retryable: false })
+    }]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
 
     const denied = new DeepSeekChatAdapter({ baseURL: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "never-print-this", maxRetries: 2 }, vi.fn<typeof fetch>().mockResolvedValue(new Response("denied never-print-this", { status: 401 })));
     const deniedEvents = await collect(denied);
@@ -199,7 +277,184 @@ describe("DeepSeekChatAdapter", () => {
     expect(JSON.stringify(deniedEvents)).not.toContain("never-print-this");
   });
 
-  it("reports truncation only after retries are exhausted", async () => {
+  it("retries a network failure before response start", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new Error("synthetic connection failure"))
+      .mockResolvedValueOnce(sse(
+        { choices: [{ delta: { content: "done" }, finish_reason: "stop" }] },
+        "[DONE]"
+      ));
+    const adapter = new DeepSeekChatAdapter({
+      baseURL: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      apiKey: "secret",
+      maxRetries: 1,
+      retryBaseMs: 1
+    }, fetcher);
+
+    const events = await collect(adapter);
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(events.at(-1)).toEqual({ type: "response-end", finishReason: "stop" });
+  });
+
+  it("classifies an exhausted pre-stream network failure", async () => {
+    const adapter = new DeepSeekChatAdapter({
+      baseURL: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      apiKey: "secret",
+      maxRetries: 0
+    }, vi.fn<typeof fetch>().mockRejectedValue(new Error("synthetic connection failure")));
+
+    await expect(collect(adapter)).resolves.toEqual([{
+      type: "transport-error",
+      error: expect.objectContaining({ code: "provider-network", retryable: true })
+    }]);
+  });
+
+  it("classifies response-start timeout without retrying", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation((_input, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    }));
+    const adapter = new DeepSeekChatAdapter({
+      baseURL: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      apiKey: "secret",
+      maxRetries: 2,
+      responseStartTimeoutMs: 5
+    }, fetcher);
+
+    const events = await collect(adapter);
+
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(events).toEqual([{ type: "transport-error", error: expect.objectContaining({ code: "response-start", retryable: false }) }]);
+  });
+
+  it("classifies first-chunk and mid-stream idle without retrying", async () => {
+    const idle = () => new ReadableStream<Uint8Array>({ cancel() { return undefined; } });
+    const midStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"reasoning_content":"partial"},"finish_reason":null}]}\n\n'));
+      },
+      cancel() { return undefined; }
+    });
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(idle()))
+      .mockResolvedValueOnce(new Response(midStream));
+    const adapter = new DeepSeekChatAdapter({
+      baseURL: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      apiKey: "secret",
+      maxRetries: 2,
+      streamIdleTimeoutMs: 5
+    }, fetcher);
+
+    const firstChunk = await collect(adapter);
+    const middle = await collect(adapter);
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(firstChunk).toEqual([{ type: "transport-error", error: expect.objectContaining({ code: "stream-idle", retryable: false }) }]);
+    expect(middle).toEqual([{ type: "transport-error", error: expect.objectContaining({ code: "stream-idle", retryable: false }) }]);
+    expect(JSON.stringify(middle)).not.toContain("partial");
+  });
+
+  it("allows a response to run longer than 60 seconds while chunks keep arriving", async () => {
+    vi.useFakeTimers();
+    try {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"reasoning_content":"a"},"finish_reason":null}]}\n\n'));
+          setTimeout(() => controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"reasoning_content":"b"},"finish_reason":null}]}\n\n')), 40_000);
+          setTimeout(() => {
+            controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"c"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+            controller.close();
+          }, 80_000);
+        }
+      });
+      const adapter = new DeepSeekChatAdapter({
+        baseURL: "https://api.deepseek.com",
+        model: "deepseek-chat",
+        apiKey: "secret",
+        maxRetries: 0,
+        streamIdleTimeoutMs: 60_000
+      }, vi.fn<typeof fetch>().mockResolvedValue(new Response(stream)));
+
+      const pending = collect(adapter);
+      await vi.advanceTimersByTimeAsync(40_000);
+      await vi.advanceTimersByTimeAsync(40_000);
+      const events = await pending;
+
+      expect(events.at(-1)).toEqual({ type: "response-end", finishReason: "stop" });
+      expect(events).toContainEqual({ type: "reasoning-delta", index: 0, value: "a" });
+      expect(events).toContainEqual({ type: "reasoning-delta", index: 0, value: "b" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports content-free waiting, reasoning, responding, and completed progress", async () => {
+    const reasoningLog = vi.fn();
+    const adapter = new DeepSeekChatAdapter({
+      baseURL: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      apiKey: "secret",
+      maxRetries: 0,
+      reasoningLog
+    }, vi.fn<typeof fetch>().mockResolvedValue(sse(
+      { choices: [{ delta: { reasoning_content: "private-thought" }, finish_reason: null }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: "call", function: { name: "finish", arguments: '{"answer":"private-argument"}' } }] }, finish_reason: "tool_calls" }] },
+      "[DONE]"
+    )));
+    const callContext = context();
+    const progress: unknown[] = [];
+    callContext.onProgress = (event) => progress.push(event);
+
+    await collect(adapter, callContext);
+
+    expect(progress.map((event) => (event as { phase: string }).phase)).toEqual([
+      "waiting", "reasoning", "responding", "completed"
+    ]);
+    expect(JSON.stringify(progress)).not.toContain("private-thought");
+    expect(JSON.stringify(progress)).not.toContain("private-argument");
+    expect(reasoningLog).toHaveBeenCalledWith(expect.objectContaining({
+      status: "completed",
+      finishReason: "tool_calls",
+      reasoningContent: "private-thought"
+    }));
+    expect(JSON.stringify(reasoningLog.mock.calls)).not.toContain("private-argument");
+  });
+
+  it("does not manufacture progress heartbeats while the stream is actually idle", async () => {
+    vi.useFakeTimers();
+    try {
+      const adapter = new DeepSeekChatAdapter({
+        baseURL: "https://api.deepseek.com",
+        model: "deepseek-chat",
+        apiKey: "secret",
+        maxRetries: 0,
+        streamIdleTimeoutMs: 5_000
+      }, vi.fn<typeof fetch>().mockResolvedValue(new Response(new ReadableStream<Uint8Array>({
+        cancel() { return undefined; }
+      }))));
+      const callContext = context();
+      const progress: ProviderProgress[] = [];
+      callContext.onProgress = (event) => progress.push(event);
+
+      const pending = collect(adapter, callContext);
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      await expect(pending).resolves.toEqual([{
+        type: "transport-error",
+        error: expect.objectContaining({ code: "stream-idle", retryable: false })
+      }]);
+      expect(progress).toEqual([{ phase: "waiting", elapsedMs: 0 }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not retry a response truncated after streaming starts", async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(sse(
         { id: "length", choices: [{ delta: { tool_calls: [{ index: 0, id: "call", function: { name: "read_context", arguments: "{" } }] }, finish_reason: "length" }], usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 } },
@@ -213,12 +468,12 @@ describe("DeepSeekChatAdapter", () => {
 
     const events = await collect(adapter, callContext);
 
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(callContext.tracking.usage).toMatchObject({ providerRequests: 2, inputTokens: 4, outputTokens: 2, totalTokens: 6 });
-    expect(events).toEqual([{ type: "transport-error", error: expect.objectContaining({ code: "provider-contract", retryable: true }) }]);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(callContext.tracking.usage).toMatchObject({ providerRequests: 1, inputTokens: 4, outputTokens: 2, totalTokens: 6 });
+    expect(events).toEqual([{ type: "transport-error", error: expect.objectContaining({ code: "provider-contract", retryable: false }) }]);
   });
 
-  it("honors cancellation and deadline during streaming and retry waits", async () => {
+  it("honors cancellation during streaming", async () => {
     const controller = new AbortController();
     const stream = new ReadableStream<Uint8Array>({
       start(streamController) {
@@ -232,8 +487,6 @@ describe("DeepSeekChatAdapter", () => {
     controller.abort(new Error("cancelled by test"));
     await expect(pending).rejects.toThrow("cancelled by test");
 
-    const expired = context(new AbortController(), Date.now() - 1);
-    await expect(collect(adapter, expired)).rejects.toThrow("Provider deadline exceeded");
   });
 
   it("keeps Provider request accounting when Runtime cancellation interrupts streaming", async () => {
@@ -262,7 +515,8 @@ describe("DeepSeekChatAdapter", () => {
       tools: [],
       primaryTerminal: { name: "finish", description: "Finish", input: empty },
       providerRequirements: ["native-tools", "required-tool-choice"],
-      activityMappingKey: "test"
+      activityMappingKey: "test",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     }, {}, { projectId: "project", currentDocumentId: "document", currentDocumentRevision: 1 });
     await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
 
@@ -338,11 +592,12 @@ describe("DeepSeekChatAdapter", () => {
       tools: [],
       primaryTerminal: { name: "finish", description: "Finish", input: schema },
       providerRequirements: ["native-tools", "required-tool-choice"],
-      activityMappingKey: "test"
+      activityMappingKey: "test",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     }, { answer: "input" }, { projectId: "project", currentDocumentId: "document", currentDocumentRevision: 1 });
 
     await expect(handle.result).rejects.toMatchObject({
-      code: "provider-contract",
+      code: "authentication",
       providerUsage: { providerRequests: 1, inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     });
   });
@@ -394,17 +649,18 @@ describe("DeepSeekChatAdapter", () => {
       tools: [{ toolName: "read_context", access: ["manuscript:read"], allowedEffects: ["none"] }],
       primaryTerminal: { name: "finish", description: "Finish", input: empty },
       providerRequirements: ["native-tools", "required-tool-choice"],
-      activityMappingKey: "test"
+      activityMappingKey: "test",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     }, {}, { projectId: "project", currentDocumentId: "document", currentDocumentRevision: 1 });
 
     await expect(handle.result).rejects.toMatchObject({
-      code: "provider-contract",
+      code: "authentication",
       providerUsage: { providerRequests: 2, inputTokens: 4, outputTokens: 2, totalTokens: 6 },
       estimatedCostUsd: 0.000008
     });
   });
 
-  it("accounts usage from a complete attempt rejected during event assembly", async () => {
+  it("accounts usage from a complete attempt rejected during event assembly without retrying", async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(sse(
         {
@@ -430,7 +686,7 @@ describe("DeepSeekChatAdapter", () => {
     const runtime = new AgentRuntime({ provider: adapter, tools: [], executionJournal: new MemoryExecutionJournal() });
     const schema = defineSchema("1", z.object({ answer: z.string() }).strict());
 
-    const outcome = await runtime.start({
+    const handle = runtime.start({
       id: "assembly-retry-accounting",
       version: "1",
       input: schema,
@@ -440,15 +696,20 @@ describe("DeepSeekChatAdapter", () => {
       tools: [],
       primaryTerminal: { name: "finish", description: "Finish", input: schema },
       providerRequirements: ["native-tools", "required-tool-choice"],
-      activityMappingKey: "test"
-    }, { answer: "input" }, { projectId: "project", currentDocumentId: "document", currentDocumentRevision: 1 }).result;
+      activityMappingKey: "test",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
+    }, { answer: "input" }, { projectId: "project", currentDocumentId: "document", currentDocumentRevision: 1 });
 
-    expect(outcome.diagnostics.usage).toEqual({
-      providerRequests: 2,
-      inputTokens: 10,
-      outputTokens: 5,
-      totalTokens: 15
+    await expect(handle.result).rejects.toMatchObject({
+      code: "provider-contract",
+      providerUsage: {
+        providerRequests: 1,
+        inputTokens: 4,
+        outputTokens: 2,
+        totalTokens: 6
+      }
     });
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 });
 

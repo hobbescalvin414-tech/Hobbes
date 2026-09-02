@@ -16,6 +16,7 @@ import { stuckSessionContextContributor } from "../runtime/stuckTasks";
 import { MemoryService } from "../app/memory/MemoryService";
 import { clearIpc, registerIpc } from "./ipc";
 import { createConfiguredRuntimeProvider, FileModelConfigSource } from "./modelConfig";
+import { createDevelopmentReasoningLog } from "./reasoningLog";
 import { createWindow } from "./window";
 
 let closeStore: (() => void) | null = null;
@@ -23,7 +24,12 @@ let closeStore: (() => void) | null = null;
 app.whenReady().then(async () => {
   const store = new SqliteStore(join(app.getPath("userData"), "hobbes.sqlite"));
   closeStore = () => store.close();
-  const provider = await createConfiguredRuntimeProvider(new FileModelConfigSource(join(app.getPath("userData"), "config.json")));
+  const provider = await createConfiguredRuntimeProvider(
+    new FileModelConfigSource(join(app.getPath("userData"), "config.json")),
+    app.isPackaged
+      ? {}
+      : { reasoningLog: createDevelopmentReasoningLog(join(app.getPath("userData"), "logs", "reasoning.ndjson")) }
+  );
   const projectReader = createStoreProjectReader(store);
   const agentMemory = new MemoryService(store);
   const runtime = new AgentRuntime({

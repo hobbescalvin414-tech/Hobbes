@@ -38,9 +38,19 @@ Separate Invocations do not inherit hidden reasoning, Provider state, tool histo
 - The declared primary terminal action must be called alone and is the only successful completion path.
 - Provider-specific types and partial streaming state remain inside the Provider adapter.
 
+Provider capabilities distinguish tool choices accepted natively by the wire API from explicit adapter fallbacks. A Provider that accepts only `auto` may declare bounded Runtime enforcement for canonical `required` or `specific` semantics; the Runtime still rejects prose-only completion, and terminal preparation exposes only the primary terminal action. Terminal-only repair is bounded to three Provider attempts.
+
+Provider reasoning is private continuation state. Canonical assistant envelopes may retain it when a Provider requires it for later tool rounds, and the owning adapter may return it to that same Provider. It must not be projected into Renderer results, activity, durable Audit, or user-visible output.
+
+For prompt diagnosis, unpackaged development builds may additionally append reasoning text from complete or failed DeepSeek attempts to a private local developer log. This diagnostic sink is outside canonical history, Journal, Audit, and Renderer state; it records no API key, tool arguments, or raw Provider body and does not exist in packaged builds.
+
+Provider attempts are committed atomically. Response-start timeout, stream-idle timeout, cancellation, pre-stream network failure, and Provider contract failure remain distinct diagnostic categories. Only complete successful attempts may add assistant text, tool calls, or reasoning continuation to canonical history. A DeepSeek attempt may run longer than 60 seconds while chunks continue to arrive; each chunk resets the idle watchdog.
+
 ## Task and tool design
 
 Task Profiles declare objective, prompt sections, Context Contributors, available sources, tool grants, Provider requirements, activity mapping, and one terminal schema. They do not implement a custom loop or infrastructure policy.
+
+Task Profiles also declare a bounded turn policy. Stuck permits 16 assistant turns containing ordinary tools. A prose-only assistant response moves the next request directly to terminal-only mode, as does reaching the ordinary-tool limit. Terminal-only mode exposes only the primary terminal action and allows at most three attempts; the terminal action must still be called alone. Ordinary tools are optional and should be used only to gather relevant context, verify manuscript understanding, trace characters or narrative relationships, or read relevant Memory.
 
 Model-facing actions must be bounded, coherent, and locally validatable. Programs generate IDs, revisions, authority, evidence, provenance, persistence state, deduplication, and final object assembly.
 
@@ -77,6 +87,7 @@ EvidenceRecords are issued by the Runtime only for content actually visible to t
 - The durable Audit Log is content-free and may contain identifiers, versions, hashes, sizes, timing, usage, tool names, status, and error codes.
 - Audit and trace failures are best-effort and cannot change task results or commit authority.
 - Renderer activity is a low-attention projection of factual Runtime events. It must not expose reasoning, raw arguments, Provider protocol details, or model text.
+- Provider progress reports only phase, elapsed time, and chunk/frame counts. It is ephemeral, refreshes the activity quiet timer, and is not persisted to the Journal or Audit.
 
 ## Current product integration
 
@@ -85,7 +96,7 @@ The current “卡住了？” Product Session uses two independent Invocations 
 1. `present_stuck_question({ recognition, question })`
 2. `propose_marginal_note({ note })`
 
-The first turn receives bounded read-only project tools. The second performs no further manuscript or annotation reads. Both turns may use the built-in versioned Memory instructions and virtual Memory tools; their private workspaces are independent, and Memory failure never changes the primary result. Saving remains explicit and creates only an anchored `author-note`; it never modifies manuscript text.
+The first turn receives bounded read-only project tools. The second performs no further manuscript or annotation reads. Both turns may use the built-in versioned Memory instructions and virtual Memory tools; their private workspaces are independent. Before finishing, Stuck briefly considers whether the task naturally produced durable cross-task information: if so it may maintain and commit Memory, otherwise it proceeds directly to the terminal action. It does not inspect an empty Memory merely to initialize it or refresh its index, and Memory failure never changes or delays the primary result. Saving remains explicit and creates only an anchored `author-note`; it never modifies manuscript text.
 
 ## Extension rules
 

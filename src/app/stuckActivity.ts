@@ -151,8 +151,15 @@ export function projectActivity(phase: StuckActivity["phase"], event: RuntimeAct
       if (event.activityKey === "project-memory.stage") return ["reading-memory", "Hobbes 正在整理记忆……"] as const;
     }
     if (event.type === "context/reducing" || event.type === "context/compacting") return ["organizing-context", "Hobbes 正在冥思苦想"] as const;
-    if (event.type === "provider/requested") return ["thinking", "Hobbes 正在冥思苦想"] as const;
-    if (event.type === "terminal/preparing") return ["preparing-result", "Hobbes 正在冥思苦想"] as const;
+    if (event.type === "provider/requested") return ["thinking", "Hobbes 正在思考"] as const;
+    if (event.type === "provider/progress") {
+      if (event.phase === "waiting") return ["thinking", "Hobbes 正在思考"] as const;
+      if (event.phase === "reasoning") return ["thinking", "Hobbes 正在冥思苦想"] as const;
+      if (event.phase === "responding" || event.phase === "completed") {
+        return ["preparing-result", "Hobbes 正在整理思路"] as const;
+      }
+    }
+    if (event.type === "terminal/preparing") return ["preparing-result", "Hobbes 正在整理思路"] as const;
     return null;
   })();
   return status ? { phase, status: status[0], label: status[1] } : null;

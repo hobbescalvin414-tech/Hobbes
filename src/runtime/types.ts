@@ -76,6 +76,7 @@ export interface CostAccumulator {
 export type ProviderCapabilities = {
   nativeTools: boolean;
   toolChoice: ReadonlySet<"auto" | "required" | "specific" | "none">;
+  toolChoiceFallback?: Readonly<Partial<Record<"required" | "specific", "auto">>>;
   strictJsonSchema: "unsupported" | "best-effort" | "enforced";
   parallelToolCalls: boolean;
   mixedTextAndToolBlocks: boolean;
@@ -108,6 +109,10 @@ export type ProviderEvent =
   | { type: "response-end"; finishReason: ProviderFinishReason }
   | { type: "transport-error"; error: { code: string; message: string; retryable: boolean } };
 
+export type ProviderProgress =
+  | { phase: "waiting"; elapsedMs: number }
+  | { phase: "reasoning" | "responding" | "completed"; elapsedMs: number; chunks: number; frames: number };
+
 export type ProviderToolDefinition = {
   name: string;
   description: string;
@@ -138,10 +143,10 @@ export type ProviderCallContext = {
   requestId: string;
   attempt: number;
   signal: AbortSignal;
-  deadline: number;
   resolvedCapabilities: ProviderCapabilities;
   usage: UsageAccumulator;
   cost: CostAccumulator;
+  onProgress?: (progress: ProviderProgress) => void;
 };
 
 export type ProjectContext = {
@@ -254,6 +259,11 @@ export type TaskProfile<Input, Result> = {
   primaryTerminal: { name: string; description: string; input: Schema<Result> };
   providerRequirements: readonly string[];
   activityMappingKey: string;
+  turns: {
+    maxToolTurns: number;
+    maxTerminalAttempts: number;
+    proseResponse: "finalize";
+  };
 };
 
 export type ExecutionJournalEvent = {
@@ -277,6 +287,7 @@ export type RuntimeActivityEvent =
   | { type: "context/reducing"; invocationId: string }
   | { type: "context/compacting"; invocationId: string }
   | { type: "provider/requested"; invocationId: string; requestId: string }
+  | ({ type: "provider/progress"; invocationId: string; requestId: string } & ProviderProgress)
   | { type: "tool/requested"; invocationId: string; callId: string; toolName: string; activityKey?: string; resourceScope?: string }
   | { type: "tool/completed"; invocationId: string; callId: string; toolName: string; outcome: ToolResultMessage["status"] }
   | { type: "protocol/repairing"; invocationId: string; category: string }

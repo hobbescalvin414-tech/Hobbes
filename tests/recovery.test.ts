@@ -200,7 +200,8 @@ describe("ContextRecovery", () => {
       context: { contributors: [], availableSources: ["manuscript"] },
       tools: [{ toolName: "read_large", access: ["manuscript:read"], allowedEffects: ["none"] }],
       primaryTerminal: { name: "finish_recovery", description: "finish", input: output },
-      providerRequirements: ["native-tools"], activityMappingKey: "recovery"
+      providerRequirements: ["native-tools"], activityMappingKey: "recovery",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     };
     const tool: ToolDefinition<{ key: string }, { text: string; sourceVersions: { source: string; id: string; revision: number }[] }> = {
       name: "read_large", version: "1", description: "read", input: toolInput, output: toolOutput,

@@ -15,6 +15,7 @@ import type {
   ProviderEvent,
   ProviderCapabilities,
   ProviderFinishReason,
+  ProviderProgress,
   ProviderUsage,
   RuntimeActivityEvent,
   RuntimeComponents,
@@ -33,9 +34,7 @@ import type {
   CostAccumulator
 } from "./types";
 
-const PROVIDER_REQUEST_MS = 60_000;
 const EXTREME_TRANSITION_FUSE = 10_000;
-const TERMINAL_PREPARATION_TURN = 8;
 
 export { RuntimeError } from "./runtimeError";
 
@@ -99,6 +98,7 @@ export class AgentRuntime {
     emit: (event: RuntimeActivityEvent) => void
   ): Promise<RuntimeOutcome<Result>> {
     const startedAtMs = this.clock.now();
+    const turnPolicy = task.turns;
     const startedAt = new Date(startedAtMs).toISOString();
     const messages: CanonicalMessage[] = [];
     const usage: ProviderUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0 };
@@ -113,7 +113,9 @@ export class AgentRuntime {
     let sequence = 0;
     let transitions = 0;
     let modelTurns = 0;
+    let toolTurns = 0;
     let requireTerminal = false;
+    let terminalPreparationAttempts = 0;
     const auditableToolNames = new Set([
       task.primaryTerminal.name,
       ...this.components.tools.map((tool) => tool.name)
@@ -156,6 +158,10 @@ export class AgentRuntime {
 
     emit({ type: "invocation/started", invocationId });
     try {
+      if (!Number.isInteger(turnPolicy.maxToolTurns) || turnPolicy.maxToolTurns < 1
+        || !Number.isInteger(turnPolicy.maxTerminalAttempts) || turnPolicy.maxTerminalAttempts < 1) {
+        throw new RuntimeError("validation", "Task turn limits must be positive integers");
+      }
       const capabilities = this.components.provider.capabilities(this.components.provider.model);
       const recovery = new ContextRecovery({
         contentStore: this.contentStore,
@@ -211,6 +217,10 @@ export class AgentRuntime {
       for (;;) {
         if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
         if (++transitions > EXTREME_TRANSITION_FUSE) throw new RuntimeError("emergency-stop", "Extreme runtime transition fuse reached");
+        if (requireTerminal && terminalPreparationAttempts >= turnPolicy.maxTerminalAttempts) {
+          throw new RuntimeError("provider-contract", "Model did not call the primary terminal action within the bounded repair attempts");
+        }
+        if (requireTerminal) terminalPreparationAttempts += 1;
         const requestId = this.ids.next();
         let request = this.request(task, invocationId, requestId, messages, requireTerminal);
         if (modelTurns === 0) {
@@ -242,7 +252,9 @@ export class AgentRuntime {
         await this.issueRequestEvidence(request.messages, invocationId, internalEvidence, evidencedMessages, append);
         await append("provider/requested", request as unknown as JsonValue);
         emit({ type: "provider/requested", invocationId, requestId });
-        const assembled = await this.assemble(request, signal);
+        const assembled = await this.assemble(request, signal, (progress) => {
+          emit({ type: "provider/progress", invocationId, requestId, ...progress });
+        });
         modelTurns += 1;
         usage.inputTokens += assembled.usage.inputTokens;
         usage.outputTokens += assembled.usage.outputTokens;
@@ -266,18 +278,21 @@ export class AgentRuntime {
 
         const calls = responseCalls;
         if (calls.length === 0) {
-          messages.push(this.repair("Use a granted tool or finish with the declared primary terminal action."));
-          if (modelTurns >= TERMINAL_PREPARATION_TURN) {
-            messages.push(this.terminalPreparation(task.primaryTerminal.name));
-            requireTerminal = true;
-          }
+          messages.push(this.terminalPreparation(task.primaryTerminal.name));
+          requireTerminal = turnPolicy.proseResponse === "finalize";
           emit({ type: "protocol/repairing", invocationId, category: "missing-tool-call" });
           continue;
         }
+        if (calls.some((call) => call.toolName !== task.primaryTerminal.name)) toolTurns += 1;
         const terminalCalls = calls.filter((call) => call.toolName === task.primaryTerminal.name);
         if (terminalCalls.length > 0) {
           if (calls.length !== 1 || terminalCalls.length !== 1) {
             await this.toolExecutor.reject(calls, "The primary terminal action must be called alone.", messages, toolTrace, append, emit, invocationId);
+            if (toolTurns >= turnPolicy.maxToolTurns && !requireTerminal) {
+              messages.push(this.terminalPreparation(task.primaryTerminal.name));
+              requireTerminal = true;
+              emit({ type: "protocol/repairing", invocationId, category: "terminal-preparation-threshold" });
+            }
             continue;
           }
           const call = terminalCalls[0];
@@ -329,7 +344,7 @@ export class AgentRuntime {
           };
         }
         await this.toolExecutor.execute(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit);
-        if (modelTurns >= TERMINAL_PREPARATION_TURN && !requireTerminal) {
+        if (toolTurns >= turnPolicy.maxToolTurns && !requireTerminal) {
           messages.push(this.terminalPreparation(task.primaryTerminal.name));
           requireTerminal = true;
           emit({ type: "protocol/repairing", invocationId, category: "terminal-preparation-threshold" });
@@ -351,7 +366,10 @@ export class AgentRuntime {
       }, hasEstimatedCost || failedCost !== undefined ? estimatedCostUsd + (failedCost ?? 0) : undefined);
       const status = error.code === "cancelled" ? "cancelled" : error.code === "emergency-stop" ? "emergency-stopped" : "failed";
       try {
-        await append("invocation/completed", { status, code: error.code }, {
+        const errorCode = error.code === "deadline" && error.deadlinePhase
+          ? `${error.code}/${error.deadlinePhase}`
+          : error.code;
+        await append("invocation/completed", { status, code: errorCode }, {
           durationMs: this.clock.now() - startedAtMs,
           inputTokens: error.providerUsage?.inputTokens ?? 0,
           outputTokens: error.providerUsage?.outputTokens ?? 0,
@@ -506,7 +524,12 @@ export class AgentRuntime {
   }
 
   private prompt<Input, Result>(task: TaskProfile<Input, Result>): string {
-    return [task.objective, ...task.instructions.map((section) => section.text), `Finish only by calling ${task.primaryTerminal.name}.`].join("\n\n");
+    return [
+      task.objective,
+      ...task.instructions.map((section) => section.text),
+      "Use ordinary tools only when they help gather context, verify understanding, trace characters or narrative relationships, or read relevant Memory. Do not call an unrelated tool merely to satisfy the protocol.",
+      `Finish only by calling ${task.primaryTerminal.name}, and call that primary terminal action alone. When the result is ready, call it directly instead of returning a separate prose answer.`
+    ].join("\n\n");
   }
 
   private request<Input, Result>(
@@ -545,7 +568,8 @@ export class AgentRuntime {
           : requirement === "mixed-text-and-tool-blocks" ? capabilities.mixedTextAndToolBlocks
             : requirement === "streaming-tool-arguments" ? capabilities.streamingToolArguments
               : requirement === "reasoning-blocks" ? capabilities.reasoningBlocks
-                : requirement === "required-tool-choice" ? capabilities.toolChoice.has("required")
+                : requirement === "required-tool-choice"
+                  ? capabilities.toolChoice.has("required") || capabilities.toolChoiceFallback?.required === "auto"
                   : false;
       if (!met) throw new RuntimeError("validation", `Provider capability requirement is not met: ${requirement}`);
     }
@@ -555,7 +579,11 @@ export class AgentRuntime {
     return { name: tool.name, description: tool.description, inputSchema: tool.input.jsonSchema() };
   }
 
-  private async assemble(request: CanonicalRequest, signal: AbortSignal): Promise<AssembledResponse> {
+  private async assemble(
+    request: CanonicalRequest,
+    signal: AbortSignal,
+    onProgress: (progress: ProviderProgress) => void
+  ): Promise<AssembledResponse> {
     const blocks = new Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; providerIndex?: number; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>();
     let finishReason: ProviderFinishReason | undefined;
     let responseId: string | undefined;
@@ -563,10 +591,9 @@ export class AgentRuntime {
     let responseEnded = false;
     const usage = createUsageAccumulator();
     const cost = createCostAccumulator();
-    const deadline = this.clock.now() + PROVIDER_REQUEST_MS;
     const stream = this.components.provider.stream(request, {
-      invocationId: request.invocationId, requestId: request.requestId, attempt: 1, signal, deadline,
-      resolvedCapabilities: this.components.provider.capabilities(request.model), usage, cost
+      invocationId: request.invocationId, requestId: request.requestId, attempt: 1, signal,
+      resolvedCapabilities: this.components.provider.capabilities(request.model), usage, cost, onProgress
     });
     try {
       for await (const event of stream) {
@@ -692,7 +719,18 @@ export class AgentRuntime {
       case "usage": usage.addUsage(event.usage); break;
       case "response-end": finish(event.finishReason); break;
       case "transport-error": {
-        throw new RuntimeError("provider-contract", event.error.message)
+        const error = event.error.code === "response-start" || event.error.code === "stream-idle"
+          ? new RuntimeError("deadline", event.error.message, event.error.code)
+          : event.error.code === "cancelled"
+            ? new RuntimeError("cancelled", event.error.message)
+            : event.error.code === "provider-network"
+              ? new RuntimeError("provider-network", event.error.message)
+              : event.error.code === "authentication" || event.error.code === "rate-limit"
+                || event.error.code === "provider" || event.error.code === "capability"
+                || event.error.code === "provider-contract"
+                ? new RuntimeError(event.error.code, event.error.message)
+                : new RuntimeError("provider-contract", event.error.message);
+        throw error
           .withProviderDiagnostics(usage.snapshot(), cost.snapshotUsd());
       }
     }
@@ -704,7 +742,7 @@ export class AgentRuntime {
 
   private terminalPreparation(terminalName: string): CanonicalMessage {
     return this.repair(
-      `The exploration threshold has been reached. Do not read or search again. On the next turn, use the information already available and call ${terminalName}.`
+      `Stop exploring. Do not read, search, or reply with prose. On the next turn, use the information already available and call ${terminalName} alone. This tool call is required to complete the task.`
     );
   }
 }

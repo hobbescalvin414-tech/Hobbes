@@ -27,7 +27,8 @@ const task: TaskProfile<{ secret: string }, { answer: string }> = {
   tools: [],
   primaryTerminal: { name: "finish_audit_test", description: "finish", input: result },
   providerRequirements: ["native-tools"],
-  activityMappingKey: "audit-test"
+  activityMappingKey: "audit-test",
+  turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
 };
 const project = { projectId: "project", currentDocumentId: "document", currentDocumentRevision: 1 };
 
@@ -204,8 +205,20 @@ describe("runtime observability", () => {
   it("emits only fixed content-free audit and trace fields", async () => {
     const audit: RuntimeAuditEvent[] = [];
     const traces: RuntimeTraceEvent[] = [];
+    const response = [
+      { type: "response-start" as const },
+      { type: "block-start" as const, index: 0, block: "reasoning" as const },
+      { type: "reasoning-delta" as const, index: 0, value: "private hidden reasoning" },
+      { type: "block-end" as const, index: 0 },
+      { type: "block-start" as const, index: 1, block: "tool-call" as const },
+      { type: "tool-call-start" as const, index: 1, callId: "terminal", toolName: "finish_audit_test" },
+      { type: "tool-arguments-delta" as const, index: 1, raw: '{"answer":"private model text"}' },
+      { type: "block-end" as const, index: 1 },
+      { type: "usage" as const, usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } },
+      { type: "response-end" as const, finishReason: "tool_calls" as const }
+    ];
     const runtime = new AgentRuntime({
-      provider: new FakeProvider([toolCallEvents("terminal", "finish_audit_test", { answer: "private model text" })]),
+      provider: new FakeProvider([response]),
       tools: [],
       executionJournal: new MemoryExecutionJournal(),
       auditLog: {
@@ -225,6 +238,7 @@ describe("runtime observability", () => {
     const serialized = JSON.stringify({ audit, traces });
     expect(serialized).not.toContain("private manuscript text");
     expect(serialized).not.toContain("private model text");
+    expect(serialized).not.toContain("private hidden reasoning");
     expect(serialized).not.toContain("finish_audit_test\",\"rawInput");
     expect(audit.at(-1)).toMatchObject({
       eventType: "invocation/completed",
@@ -289,6 +303,67 @@ describe("runtime observability", () => {
     });
     expect(JSON.stringify(audit)).not.toContain("do not record");
     expect(JSON.stringify(audit)).not.toContain("Fake Provider has no remaining response");
+  });
+
+  it("keeps Provider progress ephemeral and content-free", async () => {
+    const audit: RuntimeAuditEvent[] = [];
+    const journal = new MemoryExecutionJournal();
+    const provider = new FakeProvider([toolCallEvents("terminal", "finish_audit_test", { answer: "done" })]);
+    const stream = provider.stream.bind(provider);
+    provider.stream = async function* (request, context) {
+      context.onProgress?.({ phase: "waiting", elapsedMs: 0 });
+      context.onProgress?.({ phase: "reasoning", elapsedMs: 10, chunks: 1, frames: 1 });
+      context.onProgress?.({ phase: "responding", elapsedMs: 20, chunks: 2, frames: 2 });
+      yield* stream(request, context);
+      context.onProgress?.({ phase: "completed", elapsedMs: 30, chunks: 3, frames: 3 });
+    };
+    const runtime = new AgentRuntime({
+      provider,
+      tools: [],
+      executionJournal: journal,
+      auditLog: {
+        appendAudit: async (event) => { audit.push(event); },
+        readAudit: async () => audit
+      }
+    });
+    const handle = runtime.start(task, { secret: "private manuscript text" }, project);
+    const activity: unknown[] = [];
+    handle.subscribe((event) => activity.push(event));
+
+    await handle.result;
+
+    expect(activity).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "provider/progress", phase: "waiting", elapsedMs: 0 }),
+      expect.objectContaining({ type: "provider/progress", phase: "reasoning", chunks: 1, frames: 1 }),
+      expect.objectContaining({ type: "provider/progress", phase: "responding", chunks: 2, frames: 2 }),
+      expect.objectContaining({ type: "provider/progress", phase: "completed", chunks: 3, frames: 3 })
+    ]));
+    expect(activity.every((event) => !JSON.stringify(event).includes("private manuscript text"))).toBe(true);
+    expect((await journal.read(handle.invocationId)).some((event) => event.type === "provider/progress")).toBe(false);
+    expect(audit.some((event) => event.eventType === "provider/progress")).toBe(false);
+  });
+
+  it("records deadline phase without persisting Provider error detail", async () => {
+    const audit: RuntimeAuditEvent[] = [];
+    const runtime = new AgentRuntime({
+      provider: new FakeProvider([[
+        { type: "transport-error", error: { code: "stream-idle", message: "private transport detail", retryable: false } }
+      ]]),
+      tools: [],
+      executionJournal: new MemoryExecutionJournal(),
+      auditLog: {
+        appendAudit: async (event) => { audit.push(event); },
+        readAudit: async () => audit
+      }
+    });
+
+    await expect(runtime.start(task, { secret: "private manuscript text" }, project).result).rejects.toMatchObject({
+      code: "deadline",
+      deadlinePhase: "stream-idle"
+    });
+    expect(audit.at(-1)).toMatchObject({ errorCode: "deadline/stream-idle" });
+    expect(JSON.stringify(audit)).not.toContain("private transport detail");
+    expect(JSON.stringify(audit)).not.toContain("private manuscript text");
   });
 
   it("does not copy an untrusted unknown tool name into audit metadata", async () => {

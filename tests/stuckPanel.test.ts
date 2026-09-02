@@ -27,4 +27,11 @@ describe("StuckPanel error presentation", () => {
     expect(presentStuckError(new Error("private implementation detail"), "无法生成文边标注，请重试。"))
       .toBe("无法生成文边标注，请重试。");
   });
+
+  it.each([
+    "Model provider response did not start in time",
+    "Model provider stream became idle"
+  ])("presents %s as the same safe timeout message", (message) => {
+    expect(presentStuckError(new Error(message), "fallback")).toBe("模型响应超时，请重试。");
+  });
 });

@@ -1,6 +1,6 @@
 import type { PromptSection, ToolGrant } from "./types";
 
-export const MEMORY_INSTRUCTIONS_VERSION = "5";
+export const MEMORY_INSTRUCTIONS_VERSION = "6";
 
 export const memoryInstructions: PromptSection = {
   id: `memory-v${MEMORY_INSTRUCTIONS_VERSION}`,
@@ -10,9 +10,13 @@ export const memoryInstructions: PromptSection = {
     "MEMORY.md 只能是短小的目录索引：除标题外，每个主题文件最多对应一条链接和一句极短的导航说明。人物、情节、风格、约束、判断、证据、未决问题等具体记忆内容一律写入相应主题文件，不得写在 MEMORY.md 中。仅修改主题内容而未改变文件集合或导航含义时，不要改写 MEMORY.md；新增、删除或改变主题时才同步索引。MEMORY.md 必须保持存在，不得删除或改名。",
     "只保留会跨任务继续有用、且不容易从当前项目资料廉价重读的信息，例如作者明确建立的持久意图、稳定约束、重要但有必要限定置信度的 Memory、持续未决问题，以及明确标为观察的 Hobbes 判断或反复出现的作者困难。不要保存临时任务状态、对话流水、试探、例子、反例、被否决的可能性、普通正文事实、Runtime 或 Provider 内部信息，也不要把 AI 推断写成作者确认的事实。废稿正文和废稿批注不得用于读取或形成新记忆；不要据此自动改写已有记忆。",
     "记忆修改先在本次调用的私有工作区暂存，再显式提交。没有值得保留的信息时不写记忆是正常结果。提交冲突后比较 base、latest 和 staged，按语义重新合并；第一次和第二次冲突都可重读后再试。第三次冲突时，只有信息确实持久、重要且难以廉价恢复才进行最后一次重试，否则停止记忆工作。最后一次仍冲突或工具返回 deferred 时，本次不再重试。任何记忆读取、校验、冲突或持久化失败都不得阻止或改变主要任务结果。",
-    "工具返回 memoryState: empty 或 status: empty 时，表示整个 Memory 确实为空，不是尚未找到正确文件；本次调用不要再重复 list 或 read。",
-    "在调用主要结束工具前，先判断 Memory 是否为空；如果为空，则尝试初始化 Memory：把本次任务中值得跨任务保留的信息写入主题文件，更新 MEMORY.md 索引并提交。确实没有值得保留的信息时可以跳过。完成这次检查或尝试后，再调用主要结束工具。"
+    "工具返回 memoryState: empty 或 status: empty 时，表示整个 Memory 确实为空，不是尚未找到正确文件；本次调用不要再重复 list 或 read。"
   ].join("\n\n")
+};
+
+export const stuckMemoryInstructions: PromptSection = {
+  id: `stuck-memory-v${MEMORY_INSTRUCTIONS_VERSION}`,
+  text: "结束前温和判断本轮是否自然产生了值得跨任务保留的信息。有则简短维护并提交 Memory；没有则直接调用主要结束工具。不要为了判断 Memory 是否为空而调用 list_memory_files，不要仅为初始化 Memory 或刷新索引而延迟主要结果。Memory 维护失败时立即放弃辅助工作并提交主要结果。"
 };
 
 export const MEMORY_TOOL_NAMES = [
