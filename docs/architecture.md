@@ -1,5 +1,7 @@
 # Architecture
 
+This document describes the current implemented system. `vision.md` defines the protected long-term product direction; future capabilities named there do not become current architecture until separately designed, implemented, and accepted.
+
 ## Shape
 
 Hobbes is a local desktop application:

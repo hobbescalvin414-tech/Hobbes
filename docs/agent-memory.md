@@ -4,6 +4,8 @@
 - Scope: project-level, Agent-maintained memory for interactive and future cruising modes
 - Non-goal: this document does not define the cruising scheduler or other cruising artifacts
 
+This document describes the implemented first-version Memory design. `vision.md` governs the long-term product relationship: Memory belongs to Hobbes, may contain qualified inference, and should not become routine author-maintained project data.
+
 ## 1. Decision
 
 Hobbes should provide Claude-style project memory as a small virtual directory of Markdown documents maintained by the Agent itself.

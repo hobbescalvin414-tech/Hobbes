@@ -1,5 +1,7 @@
 # Agent Runtime
 
+This document defines the current Runtime contract. `vision.md` governs long-term product direction; the Runtime should grow only when a validated author experience requires it.
+
 ## Role
 
 Hobbes uses one task-neutral Runtime for bounded AI work. Product services decide when a task runs, what project data it may see, how its result is presented, and whether any durable state may change.

@@ -1,5 +1,7 @@
 # Product
 
+This document defines current product behavior and near-term boundaries. The protected long-term direction lives in `vision.md`; deferred vision must not be mistaken for current implementation scope or deleted during consolidation.
+
 ## Definition
 
 Hobbes is a novel-writing environment with continuous understanding of the work and restrained access to the author's attention. It helps serious amateur writers keep writing and finish stories in their own words.
@@ -22,7 +24,7 @@ Useful outcome signals include sustained manuscript edits, return after interrup
 4. Assistance becomes more specific only when requested: observation, gap, question, directions, then optional example prose.
 5. The author owns decisions and words. AI may propose annotations or changes but never silently edits the manuscript.
 6. Durable author intent matters more than a retained chat transcript.
-7. AI understanding is revisable, inspectable, source-aware, and subordinate to current author input and manuscript evidence.
+7. AI understanding is revisable, source-aware, and subordinate to current author input and manuscript evidence. Maintaining Hobbes's internal Memory must not become routine work for the author.
 8. Failure, offline state, or provider errors must not block writing or saving.
 9. A successful interaction returns attention to the manuscript instead of prolonging conversation.
 
@@ -56,6 +58,8 @@ Annotations, Hobbes, and Project Memory share one resizable right sidebar. Closi
 
 Interactive Hobbes Tasks may autonomously read and maintain project memory while pursuing their primary result. Memory is a readable working hypothesis, not an instruction file or canonical truth. The author can inspect or clear it; correction and forgetting happen through later Hobbes interactions rather than direct document editing controls.
 
+The current inspection and clear controls are first-version diagnostic affordances, not a requirement that authors manage Memory item by item. Long term, Hobbes owns its Memory and should revise or remove lower-authority misunderstandings when author input, StoryInfo, annotations, or manuscript evidence contradict them.
+
 Authority is:
 
 ```text
@@ -66,11 +70,11 @@ current explicit author statement
   > AI inference
 ```
 
-When sources conflict, Hobbes should expose the conflict or ask; it must not decide the author's truth or rewrite the manuscript.
+When an older Memory conflicts with a higher-authority source, Hobbes should correct or remove its own Memory. It should ask only when the author-owned workspace is itself ambiguous; it must not decide the author's truth or rewrite the manuscript.
 
 ### Later modes
 
-Return briefs, focused review, optional generated prose, reader-understanding views, AI comments, and quiet background analysis remain product directions, not current capabilities. Sharp criticism is opt-in. One project should have one stable companion persona; reader, editor, teacher, and critic are lenses rather than separate personalities.
+Return briefs, focused review, optional generated prose, reader-understanding views, AI comments, and cruising remain product directions, not current capabilities. Cruising is expected to have off, quiet, and companion states and to default to off. Sharp criticism is an explicit report lens. One project has one stable companion persona; reader, editor, teacher, and critic are lenses rather than separate personalities.
 
 ## Durable objects
 
@@ -78,10 +82,12 @@ Return briefs, focused review, optional generated prose, reader-understanding vi
 - **StoryInfo:** author-owned novel title and overall description; explicit project context for the author and Agent.
 - **Author annotation:** explicit passage-level intent or note anchored to the manuscript.
 - **Project memory:** AI-owned, project-scoped, revisable working understanding.
-- **Inspiration card:** an unplaced image, line, scene, or possibility; desired but not currently implemented.
-- **AI observation/comment:** a future AI-owned artifact with evidence and freshness; not an author annotation.
+- **Hobbes project understanding:** future AI-owned relationship, clue, reader-mind, and report artifacts organized from the author workspace; they are not author facts.
+- **AI observation/comment:** a possible future AI-owned artifact whose lifecycle remains intentionally undecided; it is not an author annotation.
 
 Labels classify artifacts but do not replace their content. AI-generated prose, if introduced, must be optional, attributable, versioned, disableable, and accepted explicitly.
+
+Inspiration cards are not a required product primitive. Reopen that direction only through an explicit later product decision.
 
 ## Validated case: hidden ending
 
@@ -92,7 +98,7 @@ The useful interaction did not rewrite the passage. It:
 1. recognized the companion's courage, the narrator's attachment, and the sensory setting;
 2. identified disclosure timing as the unresolved structural decision;
 3. asked whether the opening should read as an elegy immediately or be reinterpreted at the ending;
-4. captured the author's choice to delay the revelation.
+4. captured the author's choice to delay the revelation in a candidate marginal note.
 
 The resulting intent was:
 
@@ -105,7 +111,7 @@ understand the manuscript
   -> recognize what works
   -> isolate one consequential choice
   -> align with the author
-  -> save the creative intention
+  -> save a useful author note
   -> quietly withdraw
 ```
 

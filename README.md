@@ -65,6 +65,7 @@ npm run build
 
 ## Current documents
 
+- [Long-term vision](docs/vision.md): protected product direction that Hobbes should implement step by step; it is not limited to the current release scope.
 - [Product](docs/product.md): product promise, principles, and interaction boundaries.
 - [Architecture](docs/architecture.md): current data model, desktop boundaries, persistence, and Agent Runtime.
 - [Agent Runtime](docs/agent-runtime.md): current Runtime invariants, boundaries, and extension rules.

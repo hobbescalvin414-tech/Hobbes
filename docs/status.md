@@ -1,12 +1,14 @@
 # Implementation Status
 
-This file records the current candidate state. Product and architecture constraints live in `product.md`, `architecture.md`, and `agent-runtime.md`; historical delivery records live under `archive/`.
+This file records the current candidate state. Protected long-term direction lives in `vision.md`; current product and architecture constraints live in `product.md`, `architecture.md`, and `agent-runtime.md`; historical delivery records live under `archive/`.
 
 ## Status
 
 The current candidate combines Agent Runtime V1, project-scoped Agent Memory, and the writing-experience, StoryInfo, and recoverable wastebasket increments. Automated verification passes with 257 tests and 6 intentionally skipped manual tests; TypeScript, lint, production build, diff checks, and six real DeepSeek smoke cases pass.
 
 Author-run product acceptance and integration are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
+
+The next product step is sustained writing and *The Lake* acceptance, not broader Agent infrastructure. New Runtime capabilities should be driven by failures observed in that work.
 
 ## Implemented
 
@@ -116,7 +118,7 @@ Manual acceptance should cover:
 - Permanent deletion, author-controlled ordering, volume hierarchy, and structural conversion.
 - AI-generated or AI-maintained StoryInfo.
 - Cruising, idle triggers, background jobs, and proactive model calls.
-- AI comments, inboxes, reader-mind views, and broad review modes.
+- AI comments, inboxes, reader-mind views, relationship/clue views, and broad review modes.
 - Automated memory extraction, consolidation, embeddings, and knowledge graphs.
 - Generated manuscript writes or automatic acceptance of generated prose.
 - Cloud sync, collaboration, mobile, voice, MCP, sub-agents, and plugins.

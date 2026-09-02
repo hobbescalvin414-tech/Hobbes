@@ -7,16 +7,14 @@ This directory separates current project rules from historical records so that c
 Read these before changing product behavior or architecture:
 
 1. `../AGENTS.md` — repository-wide working rules.
-2. `product.md` — product intent, authority order, and author-facing boundaries.
-3. `architecture.md` — current implemented system and data boundaries.
-4. `agent-runtime.md` — current Runtime invariants and extension rules.
-5. `status.md` — current verification state, known limits, and pending acceptance.
+2. `vision.md` — protected long-term product direction; it must survive scope cuts and documentation consolidation.
+3. `product.md` — current product intent, authority order, and author-facing boundaries.
+4. `architecture.md` — current implemented system and data boundaries.
+5. `agent-runtime.md` — current Runtime invariants and extension rules.
+6. `status.md` — current verification state, known limits, and pending acceptance.
+7. `agent-memory.md` — implemented Agent Memory design and first-version constraints.
 
 `README.md` at the repository root is an entry-point summary. It does not override the documents above.
-
-## Approved designs pending implementation
-
-- `agent-memory.md` — approved project-level Agent Memory design. It is not current implemented fact until implementation, verification, and canonical-document updates are complete.
 
 ## Research references
 
@@ -27,6 +25,7 @@ Read these before changing product behavior or architecture:
 
 - A current explicit user decision overrides repository documents.
 - `AGENTS.md` governs repository work.
+- `vision.md` preserves long-term product commitments and the distinction between permanent principles, current scope, deferred directions, and abandoned ideas.
 - `product.md` governs product intent and authority.
 - `architecture.md` and `agent-runtime.md` govern current technical boundaries.
 - `status.md` reports what is implemented and verified; it does not define new architecture.
