@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { z } from "zod";
-import { DeepSeekChatAdapter, OpenAICompatibleChatAdapter, deepSeekCapabilities } from "../runtime/deepSeekProvider";
+import { DeepSeekChatAdapter, OpenAICompatibleChatAdapter, deepSeekCapabilities, type ProviderReasoningLog } from "../runtime/deepSeekProvider";
 import type { CanonicalRequest, ProviderAdapter, ProviderCallContext, ProviderCapabilities, ProviderEvent } from "../runtime/types";
 
 const configSchema = z.object({
@@ -93,10 +93,15 @@ class UnavailableProvider implements ProviderAdapter {
   }
 }
 
-export async function createConfiguredRuntimeProvider(source: ModelConfigSource): Promise<ProviderAdapter> {
+export async function createConfiguredRuntimeProvider(
+  source: ModelConfigSource,
+  options: { reasoningLog?: ProviderReasoningLog } = {}
+): Promise<ProviderAdapter> {
   try {
     const config = await source.load();
-    if (config.provider.toLocaleLowerCase() === "deepseek") return new DeepSeekChatAdapter(config);
+    if (config.provider.toLocaleLowerCase() === "deepseek") {
+      return new DeepSeekChatAdapter({ ...config, reasoningLog: options.reasoningLog });
+    }
     if (!config.runtimeCapabilities) {
       return new UnavailableProvider(new ModelConfigurationError(
         "Non-DeepSeek OpenAI-compatible providers require explicit runtimeCapabilities"

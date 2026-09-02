@@ -7,6 +7,7 @@ import type {
   ProviderCapabilities,
   ProviderEvent,
   ProviderFinishReason,
+  ProviderProgress,
   ProviderUsageDelta
 } from "./types";
 
@@ -26,9 +27,28 @@ export type OpenAICompatibleChatConfig = {
   apiKey: string;
   maxRetries?: number;
   retryBaseMs?: number;
+  responseStartTimeoutMs?: number;
+  streamIdleTimeoutMs?: number;
+  reasoningLog?: ProviderReasoningLog;
   capabilities: ProviderCapabilities;
   pricing?: TokenPricing;
 };
+
+export type ProviderReasoningLogEntry = {
+  occurredAt: string;
+  provider: string;
+  model: string;
+  invocationId: string;
+  requestId: string;
+  attempt: number;
+  status: "completed" | "failed" | "cancelled";
+  finishReason?: ProviderFinishReason;
+  errorCode?: string;
+  chunks: number;
+  reasoningContent: string;
+};
+
+export type ProviderReasoningLog = (entry: ProviderReasoningLogEntry) => void | Promise<void>;
 
 export type DeepSeekChatConfig = Omit<OpenAICompatibleChatConfig, "provider" | "capabilities"> & {
   provider?: string;
@@ -77,6 +97,8 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
   readonly model: string;
   private readonly maxRetries: number;
   private readonly retryBaseMs: number;
+  private readonly responseStartTimeoutMs: number;
+  private readonly streamIdleTimeoutMs: number;
 
   constructor(
     protected readonly config: OpenAICompatibleChatConfig,
@@ -86,6 +108,8 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
     this.model = config.model;
     this.maxRetries = clampInteger(config.maxRetries ?? 2, 0, 5);
     this.retryBaseMs = clampInteger(config.retryBaseMs ?? 200, 1, 5_000);
+    this.responseStartTimeoutMs = clampInteger(config.responseStartTimeoutMs ?? 60_000, 1, 600_000);
+    this.streamIdleTimeoutMs = clampInteger(config.streamIdleTimeoutMs ?? 60_000, 1, 600_000);
   }
 
   capabilities(model: string): ProviderCapabilities {
@@ -139,11 +163,13 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
 
   private async performAttempt(request: CanonicalRequest, context: ProviderCallContext): Promise<ProviderEvent[]> {
     const timeout = new AbortController();
-    const remaining = context.deadline - Date.now();
-    if (remaining <= 0) throw new ProviderFailure("deadline", "Provider deadline exceeded", false);
-    const timer = setTimeout(() => timeout.abort(new ProviderFailure("deadline", "Provider deadline exceeded", false)), remaining);
+    const progress = new ProgressReporter(context.onProgress);
+    const timer = setTimeout(() => timeout.abort(
+      new ProviderFailure("response-start", "Model provider response did not start in time", false)
+    ), this.responseStartTimeoutMs);
     const abort = (): void => timeout.abort(context.signal.reason);
     context.signal.addEventListener("abort", abort, { once: true });
+    progress.start();
     try {
       const body = JSON.stringify(this.toBody(request));
       let response: Response;
@@ -160,12 +186,14 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
         });
       } catch (cause) {
         if (context.signal.aborted) throw context.signal.reason ?? cause;
-        if (timeout.signal.aborted) throw timeout.signal.reason ?? new ProviderFailure("deadline", "Provider deadline exceeded", false);
-        throw new ProviderFailure("network", "Could not reach the model provider", true);
+        if (timeout.signal.aborted) throw timeout.signal.reason
+          ?? new ProviderFailure("response-start", "Model provider response did not start in time", false);
+        throw new ProviderFailure("provider-network", "Could not reach the model provider", true);
       }
       if (!response.ok) throw this.httpFailure(response);
-      if (!response.body) throw new ProviderFailure("provider-contract", "Model provider returned no response stream", true);
-      const events = await this.readSse(response.body, context);
+      clearTimeout(timer);
+      if (!response.body) throw new ProviderFailure("provider-contract", "Model provider returned no response stream", false);
+      const events = await this.readSse(response.body, context, progress);
       const usage = events.filter((event): event is Extract<ProviderEvent, { type: "usage" }> => event.type === "usage")
         .reduce<ProviderUsageDelta>((sum, event) => ({
           inputTokens: sum.inputTokens + event.usage.inputTokens,
@@ -180,11 +208,16 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
       return events;
     } finally {
       clearTimeout(timer);
+      progress.stop();
       context.signal.removeEventListener("abort", abort);
     }
   }
 
-  private async readSse(body: ReadableStream<Uint8Array>, context: ProviderCallContext): Promise<ProviderEvent[]> {
+  private async readSse(
+    body: ReadableStream<Uint8Array>,
+    context: ProviderCallContext,
+    progress: ProgressReporter
+  ): Promise<ProviderEvent[]> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -195,19 +228,22 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
     try {
       for (;;) {
         this.assertActive(context);
-        const { done, value } = await readWithControl(reader, context);
+        const { done, value } = await readWithControl(reader, context, this.streamIdleTimeoutMs);
         if (done) break;
+        progress.chunk();
         buffer += decoder.decode(value, { stream: true });
         const frames = splitFrames(buffer);
         buffer = frames.remainder;
         for (const frame of frames.complete) {
+          progress.frame();
           const data = frameData(frame);
           if (data === undefined) continue;
           if (data === "[DONE]") { sawDone = true; continue; }
           let value: unknown;
           try { value = JSON.parse(data); }
-          catch { throw new ProviderFailure("provider-contract", "Model provider returned malformed SSE JSON", true); }
+          catch { throw new ProviderFailure("provider-contract", "Model provider returned malformed SSE JSON", false); }
           const chunk = parseChunk(value);
+          progress.content(chunk);
           responseId ??= chunk.id;
           const reason = normalizeFinishReason(chunk.choices?.[0]?.finish_reason);
           if (reason) finishReason = reason;
@@ -218,28 +254,41 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
       if (buffer.trim()) {
         const data = frameData(buffer);
         if (data === "[DONE]") sawDone = true;
-        else if (data !== undefined) throw new ProviderFailure("provider-contract", "Model provider stream ended with a partial SSE frame", true);
+        else if (data !== undefined) throw new ProviderFailure("provider-contract", "Model provider stream ended with a partial SSE frame", false);
       }
     } catch (cause) {
       this.accountFailedUsage(chunks, context);
-      if (context.signal.aborted) throw context.signal.reason ?? cause;
-      if (cause instanceof ProviderFailure) throw cause;
-      throw new ProviderFailure("network", "Model provider stream was interrupted", true);
+      if (context.signal.aborted) {
+        await this.recordReasoning(context, chunks, "cancelled", undefined, "cancelled");
+        throw context.signal.reason ?? cause;
+      }
+      if (cause instanceof ProviderFailure) {
+        await this.recordReasoning(context, chunks, "failed", undefined, cause.code);
+        throw cause;
+      }
+      await this.recordReasoning(context, chunks, "failed", undefined, "provider-network");
+      throw new ProviderFailure("provider-network", "Model provider stream was interrupted", false);
     } finally {
       reader.releaseLock();
     }
     if (!sawDone || !finishReason) {
       this.accountFailedUsage(chunks, context);
-      throw new ProviderFailure("provider-contract", "Model provider stream ended before a complete response", true);
+      await this.recordReasoning(context, chunks, "failed", finishReason, "provider-contract");
+      throw new ProviderFailure("provider-contract", "Model provider stream ended before a complete response", false);
     }
     if (finishReason === "length") {
       this.accountFailedUsage(chunks, context);
-      throw new ProviderFailure("provider-contract", "Model provider response was truncated by its output limit", true);
+      await this.recordReasoning(context, chunks, "failed", finishReason, "provider-contract");
+      throw new ProviderFailure("provider-contract", "Model provider response was truncated by its output limit", false);
     }
     try {
-      return assembleChunks(chunks, responseId, finishReason);
+      const events = assembleChunks(chunks, responseId, finishReason);
+      await this.recordReasoning(context, chunks, "completed", finishReason);
+      progress.complete();
+      return events;
     } catch (cause) {
       this.accountFailedUsage(chunks, context);
+      await this.recordReasoning(context, chunks, "failed", finishReason, "provider-contract");
       throw cause;
     }
   }
@@ -247,11 +296,24 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
   private toBody(request: CanonicalRequest): JsonObject {
     const capabilities = this.capabilities(request.model);
     if (!capabilities.nativeTools) throw new ProviderFailure("capability", "Provider does not support native tools", false);
-    const toolChoice = typeof request.toolChoice === "object" ? "specific" : request.toolChoice;
-    if (!capabilities.toolChoice.has(toolChoice)) {
-      throw new ProviderFailure("capability", `Provider does not support tool choice: ${toolChoice}`, false);
+    const requestedToolChoice = typeof request.toolChoice === "object" ? "specific" : request.toolChoice;
+    const providerToolChoice = capabilities.toolChoice.has(requestedToolChoice)
+      ? requestedToolChoice
+      : requestedToolChoice === "required" || requestedToolChoice === "specific"
+        ? capabilities.toolChoiceFallback?.[requestedToolChoice]
+        : undefined;
+    if (!providerToolChoice || !capabilities.toolChoice.has(providerToolChoice)) {
+      throw new ProviderFailure("capability", `Provider does not support tool choice: ${requestedToolChoice}`, false);
     }
-    const tools = [...request.tools, request.primaryTerminal].map((tool) => ({
+    const availableTools = [...request.tools, request.primaryTerminal];
+    const specificToolName = typeof request.toolChoice === "object" ? request.toolChoice.specific : undefined;
+    const selectedTools = requestedToolChoice === "specific" && providerToolChoice === "auto" && specificToolName
+      ? availableTools.filter((tool) => tool.name === specificToolName)
+      : availableTools;
+    if (selectedTools.length === 0) {
+      throw new ProviderFailure("capability", "The requested specific tool is not available", false);
+    }
+    const tools = selectedTools.map((tool) => ({
       type: "function",
       function: {
         name: tool.name,
@@ -260,24 +322,21 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
         ...(capabilities.strictJsonSchema === "enforced" ? { strict: true } : {})
       }
     }));
-    const choice = typeof request.toolChoice === "object"
+    const choice = providerToolChoice === "specific" && typeof request.toolChoice === "object"
       ? { type: "function", function: { name: request.toolChoice.specific } }
-      : request.toolChoice;
+      : providerToolChoice;
     return {
       model: request.model,
       messages: request.messages.map((message) => this.toMessage(message, capabilities)) as unknown as JsonValue,
       tools: tools as unknown as JsonValue,
       tool_choice: choice as unknown as JsonValue,
-      ...(usesDeepSeekV4ToolMode(this.config.provider, request.model, toolChoice)
-        ? { thinking: { type: "disabled" } }
-        : {}),
       max_tokens: request.maxOutputTokens,
       stream: true,
       stream_options: { include_usage: true }
     };
   }
 
-  private toMessage(message: CanonicalMessage, capabilities: ProviderCapabilities): JsonObject {
+  protected toMessage(message: CanonicalMessage, capabilities: ProviderCapabilities): JsonObject {
     if (message.role === "tool") {
       return {
         role: "tool",
@@ -314,16 +373,15 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
       return new ProviderFailure("authentication", "Model provider rejected the configured API key", false);
     }
     const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
-    if (response.status === 429) return new ProviderFailure("rate-limit", "Model provider rate limit exceeded", true, retryAfterMs);
+    if (response.status === 429) return new ProviderFailure("rate-limit", "Model provider rate limit exceeded", false, retryAfterMs);
     if (response.status === 408 || response.status === 409 || response.status >= 500) {
-      return new ProviderFailure("provider", `Model provider temporarily failed (${response.status})`, true, retryAfterMs);
+      return new ProviderFailure("provider", `Model provider temporarily failed (${response.status})`, false, retryAfterMs);
     }
     return new ProviderFailure("provider", `Model provider rejected the request (${response.status})`, false);
   }
 
   private async waitBeforeRetry(retry: number, retryAfterMs: number | undefined, context: ProviderCallContext): Promise<void> {
     const delay = retryAfterMs ?? Math.min(5_000, this.retryBaseMs * 2 ** retry);
-    if (Date.now() + delay >= context.deadline) throw new ProviderFailure("deadline", "Provider deadline exceeded", false);
     await new Promise<void>((resolve, reject) => {
       const abort = (): void => { clearTimeout(timer); reject(context.signal.reason ?? new Error("Invocation cancelled")); };
       const timer = setTimeout(() => { context.signal.removeEventListener("abort", abort); resolve(); }, delay);
@@ -334,7 +392,6 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
 
   private assertActive(context: ProviderCallContext): void {
     if (context.signal.aborted) throw context.signal.reason ?? new Error("Invocation cancelled");
-    if (Date.now() >= context.deadline) throw new ProviderFailure("deadline", "Provider deadline exceeded", false);
   }
 
   private addCost(usage: ProviderUsageDelta, context: ProviderCallContext): void {
@@ -355,12 +412,38 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
     context.usage.addUsage(usage);
     this.addCost(usage, context);
   }
-}
 
-function usesDeepSeekV4ToolMode(provider: string, model: string, toolChoice: string): boolean {
-  return provider.toLocaleLowerCase() === "deepseek"
-    && model === "deepseek-v4-pro"
-    && (toolChoice === "required" || toolChoice === "specific");
+  private async recordReasoning(
+    context: ProviderCallContext,
+    chunks: readonly ProviderChunk[],
+    status: ProviderReasoningLogEntry["status"],
+    finishReason?: ProviderFinishReason,
+    errorCode?: string
+  ): Promise<void> {
+    if (!this.config.reasoningLog) return;
+    const reasoningContent = chunks
+      .flatMap((chunk) => chunk.choices ?? [])
+      .map((choice) => choice.delta?.reasoning_content)
+      .filter((value): value is string => typeof value === "string")
+      .join("");
+    try {
+      await this.config.reasoningLog({
+        occurredAt: new Date().toISOString(),
+        provider: this.id,
+        model: this.model,
+        invocationId: context.invocationId,
+        requestId: context.requestId,
+        attempt: context.attempt,
+        status,
+        ...(finishReason ? { finishReason } : {}),
+        ...(errorCode ? { errorCode } : {}),
+        chunks: chunks.length,
+        reasoningContent
+      });
+    } catch {
+      // Development diagnostics must never alter Provider behavior.
+    }
+  }
 }
 
 export class DeepSeekChatAdapter extends OpenAICompatibleChatAdapter {
@@ -368,15 +451,38 @@ export class DeepSeekChatAdapter extends OpenAICompatibleChatAdapter {
     super({
       ...config,
       provider: config.provider ?? "deepseek",
-      capabilities: deepSeekCapabilities(config.contextWindow, config.maxOutputTokens, config.pricing !== undefined)
+      capabilities: deepSeekCapabilities(config.contextWindow, config.maxOutputTokens, config.pricing !== undefined, config.model)
     }, request);
+  }
+
+  protected override toMessage(message: CanonicalMessage, capabilities: ProviderCapabilities): JsonObject {
+    const result = super.toMessage(message, capabilities);
+    if (message.role !== "assistant") return result;
+    const reasoningContent = message.content
+      .filter((block) => block.type === "reasoning")
+      .map((block) => typeof block.value === "string" ? block.value : JSON.stringify(block.value))
+      .join("");
+    return reasoningContent.length > 0
+      ? { ...result, reasoning_content: reasoningContent }
+      : result;
   }
 }
 
-export function deepSeekCapabilities(contextWindow = 64_000, maxOutputTokens = 8_192, hasPricing = false): ProviderCapabilities {
+export function deepSeekCapabilities(
+  contextWindow = 64_000,
+  maxOutputTokens = 8_192,
+  hasPricing = false,
+  model = "deepseek-chat"
+): ProviderCapabilities {
+  const v4ThinkingTools = model === "deepseek-v4-pro";
   return {
     nativeTools: true,
-    toolChoice: new Set(["auto", "required", "specific"]),
+    toolChoice: v4ThinkingTools
+      ? new Set(["auto", "none"])
+      : new Set(["auto", "required", "specific"]),
+    ...(v4ThinkingTools
+      ? { toolChoiceFallback: { required: "auto", specific: "auto" } as const }
+      : {}),
     strictJsonSchema: "best-effort",
     parallelToolCalls: true,
     mixedTextAndToolBlocks: true,
@@ -428,7 +534,7 @@ function assembleChunks(chunks: readonly ProviderChunk[], responseId: string | u
       endScalarBlock();
     }
     for (const call of calls) {
-      if (!Number.isInteger(call.index)) throw new ProviderFailure("provider-contract", "Model provider omitted a tool-call index", true);
+      if (!Number.isInteger(call.index)) throw new ProviderFailure("provider-contract", "Model provider omitted a tool-call index", false);
       const providerIndex = call.index!;
       let toolBlock = toolBlocks.get(providerIndex);
       if (toolBlock === undefined) {
@@ -443,7 +549,7 @@ function assembleChunks(chunks: readonly ProviderChunk[], responseId: string | u
       } else {
         if (call.id !== undefined) {
           if (toolBlock.start.callId !== undefined && toolBlock.start.callId !== call.id) {
-            throw new ProviderFailure("provider-contract", "Model provider changed a tool-call ID", true);
+            throw new ProviderFailure("provider-contract", "Model provider changed a tool-call ID", false);
           }
           toolBlock.start.callId = call.id;
         }
@@ -467,7 +573,7 @@ function assembleChunks(chunks: readonly ProviderChunk[], responseId: string | u
 }
 
 function parseChunk(value: unknown): ProviderChunk {
-  if (!isRecord(value)) throw new ProviderFailure("provider-contract", "Model provider returned an invalid SSE payload", true);
+  if (!isRecord(value)) throw new ProviderFailure("provider-contract", "Model provider returned an invalid SSE payload", false);
   return value as ProviderChunk;
 }
 
@@ -506,7 +612,7 @@ function frameData(frame: string): string | undefined {
 
 function normalizeFailure(cause: unknown): ProviderFailure {
   if (cause instanceof ProviderFailure) return cause;
-  return new ProviderFailure("network", "Could not reach the model provider", true);
+  return new ProviderFailure("provider-network", "Could not reach the model provider", true);
 }
 
 function parseRetryAfter(value: string | null): number | undefined {
@@ -530,10 +636,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 async function readWithControl(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-  context: ProviderCallContext
+  context: ProviderCallContext,
+  idleTimeoutMs: number
 ): Promise<ReadableStreamReadResult<Uint8Array>> {
-  const remaining = context.deadline - Date.now();
-  if (remaining <= 0) throw new ProviderFailure("deadline", "Provider deadline exceeded", false);
   return await new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
     let settled = false;
     const finish = (action: () => void): void => {
@@ -549,8 +654,8 @@ async function readWithControl(
     };
     const timer = setTimeout(() => {
       void reader.cancel().catch(() => undefined);
-      finish(() => reject(new ProviderFailure("deadline", "Provider deadline exceeded", false)));
-    }, remaining);
+      finish(() => reject(new ProviderFailure("stream-idle", "Model provider stream became idle", false)));
+    }, idleTimeoutMs);
     context.signal.addEventListener("abort", abort, { once: true });
     if (context.signal.aborted) { abort(); return; }
     reader.read().then(
@@ -558,4 +663,67 @@ async function readWithControl(
       (cause) => finish(() => reject(cause))
     );
   });
+}
+
+class ProgressReporter {
+  private readonly startedAt = Date.now();
+  private lastReportedAt = this.startedAt;
+  private phase: "waiting" | "reasoning" | "responding" = "waiting";
+  private chunks = 0;
+  private frames = 0;
+
+  constructor(private readonly report?: (progress: ProviderProgress) => void) {}
+
+  start(): void {
+    this.emit();
+  }
+
+  chunk(): void {
+    this.chunks += 1;
+    if (Date.now() - this.lastReportedAt >= 1_000) this.emit();
+  }
+
+  frame(): void {
+    this.frames += 1;
+  }
+
+  content(chunk: ProviderChunk): void {
+    const delta = chunk.choices?.[0]?.delta;
+    const next = (typeof delta?.content === "string" && delta.content.length > 0) || (delta?.tool_calls?.length ?? 0) > 0
+      ? "responding"
+      : typeof delta?.reasoning_content === "string" && delta.reasoning_content.length > 0
+        ? "reasoning"
+        : undefined;
+    if (next && next !== this.phase && !(this.phase === "responding" && next === "reasoning")) {
+      this.phase = next;
+      this.emit();
+    }
+  }
+
+  complete(): void {
+    this.safeReport({
+      phase: "completed",
+      elapsedMs: Date.now() - this.startedAt,
+      chunks: this.chunks,
+      frames: this.frames
+    });
+  }
+
+  stop(): void {
+    // Progress is edge-triggered by actual transport activity; there is no timer to retain.
+  }
+
+  private emit(): void {
+    const now = Date.now();
+    this.lastReportedAt = now;
+    const elapsedMs = now - this.startedAt;
+    this.safeReport(this.phase === "waiting"
+      ? { phase: "waiting", elapsedMs }
+      : { phase: this.phase, elapsedMs, chunks: this.chunks, frames: this.frames });
+  }
+
+  private safeReport(progress: ProviderProgress): void {
+    try { this.report?.(progress); }
+    catch { /* Provider progress is best-effort. */ }
+  }
 }

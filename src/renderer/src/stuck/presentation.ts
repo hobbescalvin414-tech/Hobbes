@@ -11,7 +11,7 @@ export function resolveStuckSessionId(
 export function presentStuckError(cause: unknown, fallback: string): string {
   const message = cause instanceof Error ? cause.message : "";
   if (/cancelled|canceled/i.test(message)) return "任务已取消。";
-  if (/deadline|timed? out|timeout/i.test(message)) return "模型响应超时，请重试。";
+  if (/deadline|timed? out|timeout|did not start in time|stream became idle/i.test(message)) return "模型响应超时，请重试。";
   if (/rate.?limit|too many requests/i.test(message)) return "模型服务繁忙，请稍后重试。";
   if (/api key|authentication|unauthorized|forbidden/i.test(message)) return "模型配置不可用，请检查 API Key。";
   if (/config (?:not found|has invalid fields|permissions are too broad)|could not load the local model configuration/i.test(message)) {

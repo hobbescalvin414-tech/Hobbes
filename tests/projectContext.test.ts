@@ -216,7 +216,8 @@ describe("project context contributors", () => {
         input: defineSchema("1", z.object({ answer: z.string() }).strict())
       },
       providerRequirements: ["native-tools"],
-      activityMappingKey: "context-test"
+      activityMappingKey: "context-test",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     };
     const events: RuntimeActivityEvent[] = [];
     let id = 0;
@@ -305,7 +306,8 @@ describe("project context contributors", () => {
       id: "admission", version: "1", input: defineSchema("1", z.object({ selectedText: z.string(), anchor: z.unknown() }).strict()),
       objective: "fit", instructions: [], context: { contributors: [PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby], availableSources: [] }, tools: [],
       primaryTerminal: { name: "finish_context_test", description: "finish", input: defineSchema("1", z.object({ answer: z.string() }).strict()) },
-      providerRequirements: ["native-tools"], activityMappingKey: "test"
+      providerRequirements: ["native-tools"], activityMappingKey: "test",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     };
     await runtime.start(task, { selectedText: "目标", anchor: { documentId: "chapter-1", revision: 7, from: 5_001 } }, project).result;
 
@@ -522,7 +524,8 @@ describe("project read tools", () => {
         input: defineSchema("1", z.object({ answer: z.string() }).strict())
       },
       providerRequirements: ["native-tools"],
-      activityMappingKey: "read-test"
+      activityMappingKey: "read-test",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     };
     const runtime = new AgentRuntime({
       provider,

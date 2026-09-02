@@ -4,7 +4,7 @@ This file records the current candidate state. Product and architecture constrai
 
 ## Status
 
-The current candidate combines Agent Runtime V1, project-scoped Agent Memory, and the writing-experience, StoryInfo, and recoverable wastebasket increments. Automated verification passes with 228 tests and 6 intentionally skipped manual tests; TypeScript, lint, production build, diff checks, and six real DeepSeek smoke cases pass.
+The current candidate combines Agent Runtime V1, project-scoped Agent Memory, and the writing-experience, StoryInfo, and recoverable wastebasket increments. Automated verification passes with 257 tests and 6 intentionally skipped manual tests; TypeScript, lint, production build, diff checks, and six real DeepSeek smoke cases pass.
 
 Author-run product acceptance and integration are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
 
@@ -51,12 +51,18 @@ Author-run product acceptance and integration are still required, so the candida
 - Renderer DTOs and panels do not expose model, Provider, token, invocation, tool, or loop diagnostics.
 - Provider-aware manuscript admission sends at most 50,000 Unicode code points and records exact fragment ranges.
 - DeepSeek native SSE, retries, cancellation, schema repair, terminal preparation, evidence, journaling, ContentRefs, and content-free audit.
+- DeepSeek V4 Pro keeps Thinking enabled while adapter-declared `required` and terminal-specific semantics use Provider `auto`, Runtime protocol repair, a terminal-only tool surface, and bounded finalization attempts. Multi-round `reasoning_content` is returned only through the DeepSeek continuation boundary and remains outside Renderer activity and durable Audit.
+- Provider liveness uses a 60-second response-start timeout and a separately reset 60-second chunk-idle timeout, so active long-running reasoning is not capped by an absolute response deadline. Transparent retries are limited to transport failures before any response headers arrive; HTTP responses and started streams are never retried transparently, and incomplete attempts cannot commit partial reasoning or tool calls.
+- Stuck Task Profiles allow 16 ordinary tool turns, switch immediately to terminal-only after prose-only output, and bound terminal repair to three attempts. Ordinary tools remain available for relevant manuscript verification, relationship tracing, and Memory reads without a global must-call-tool rule.
+- Content-free waiting, reasoning, and responding progress drives low-attention activity and prevents active streams from being mislabeled as idle. Specific tool activity remains more informative, and progress is excluded from durable Journal and Audit content.
+- Unpackaged development builds retain DeepSeek reasoning in a private local NDJSON log for prompt diagnosis, including failed attempts; packaged builds do not create this log, and it excludes API keys, tool arguments, and raw Provider bodies.
 
 ### Agent Memory
 
 - Project-scoped virtual Markdown directory backed by SQLite rather than the real filesystem.
 - Reserved `MEMORY.md` index plus Agent-created semantic topic documents.
 - Versioned built-in Memory instructions and six narrowly granted Memory tools on both interactive Stuck phases.
+- General Memory invariants are separate from Stuck's opportunity-based reminder: durable information may be maintained before completion, but an empty check, initialization, or index refresh never blocks the primary result.
 - Invocation-private staging, base/latest/staged conflict reads, file revisions, directory generations, atomic multi-file commits, and bounded four-conflict recovery.
 - V9 migration preserves active V3 items in an imported legacy document and retains the old tables for backup and rollback compatibility.
 - Project Memory is visible through read-only topic cards with one whole-project clear action; there are no direct edit, per-item, history, or undo controls.
@@ -72,7 +78,7 @@ Author-run product acceptance and integration are still required, so the candida
 
 ## Verification recorded
 
-- Unit and integration tests: 228 passed, 6 skipped.
+- Unit and integration tests: 257 passed, 6 skipped.
 - Real DeepSeek smoke suite: 6 passed.
 - TypeScript: passed.
 - ESLint: passed.

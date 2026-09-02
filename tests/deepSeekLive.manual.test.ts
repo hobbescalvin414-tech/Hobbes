@@ -10,14 +10,12 @@ import { MemoryStore } from "../src/storage/MemoryStore";
 import {
   AgentRuntime,
   DeepSeekChatAdapter,
-  OpenAICompatibleChatAdapter,
   MemoryExecutionJournal,
   createProjectContextContributors,
   createMemoryTools,
   createProjectReadTools,
   createStoreProjectReader,
   defineSchema,
-  deepSeekCapabilities,
   type ProviderAdapter,
   type ToolDefinition
 } from "../src/runtime";
@@ -67,7 +65,8 @@ live("DeepSeek Runtime live smoke", () => {
       tools: [{ toolName: "inspect_synthetic_text", access: ["manuscript:read"], allowedEffects: ["none"] }],
       primaryTerminal: { name: "finish_smoke", description: "Return the one-sentence synthetic observation", input: terminal },
       providerRequirements: ["native-tools", "streaming-tool-arguments"],
-      activityMappingKey: "smoke"
+      activityMappingKey: "smoke",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     }, {}, { projectId: "synthetic", currentDocumentId: "synthetic-chapter", currentDocumentRevision: 1 }).result;
 
     expect(outcome.value.answer.length).toBeGreaterThan(0);
@@ -117,7 +116,7 @@ live("DeepSeek Runtime live smoke", () => {
     expect(draft.draft.text.length).toBeGreaterThan(0);
     expect(saved.annotation.kind).toBe("author-note");
     expect(store.getDocument(document.id)?.content).toEqual(before);
-  }, 120_000);
+  }, 180_000);
 
   it("cancels a real streamed request without producing a terminal result", async () => {
     const configPath = process.env.HOBBES_MODEL_CONFIG
@@ -136,7 +135,8 @@ live("DeepSeek Runtime live smoke", () => {
       tools: [],
       primaryTerminal: { name: "finish_cancel_smoke", description: "Finish", input: empty },
       providerRequirements: ["native-tools"],
-      activityMappingKey: "smoke"
+      activityMappingKey: "smoke",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     }, {}, { projectId: "synthetic", currentDocumentId: "synthetic", currentDocumentRevision: 1 });
     handle.subscribe((event) => {
       if (event.type === "provider/requested") setTimeout(() => handle.cancel("synthetic cancellation"), 10);
@@ -190,7 +190,8 @@ live("DeepSeek Runtime live smoke", () => {
       tools: [{ toolName: "inspect_after_error", access: ["manuscript:read"], allowedEffects: ["none"] }],
       primaryTerminal: { name: "finish_error_smoke", description: "Finish after the successful retry", input: terminal },
       providerRequirements: ["native-tools", "streaming-tool-arguments"],
-      activityMappingKey: "smoke"
+      activityMappingKey: "smoke",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     }, {}, { projectId: "synthetic", currentDocumentId: "synthetic", currentDocumentRevision: 1 }).result;
 
     expect(outcome.diagnostics.toolTrace).toEqual(expect.arrayContaining([
@@ -204,11 +205,7 @@ live("DeepSeek Runtime live smoke", () => {
     const configPath = process.env.HOBBES_MODEL_CONFIG
       ?? join(homedir(), "Library", "Application Support", "Hobbes", "config.json");
     const config = await new FileModelConfigSource(configPath).load();
-    const capabilities = deepSeekCapabilities();
-    const inner = new OpenAICompatibleChatAdapter({
-      ...config,
-      capabilities: { ...capabilities, toolChoice: new Set([...capabilities.toolChoice, "none" as const]) }
-    });
+    const inner = new DeepSeekChatAdapter(config);
     let calls = 0;
     const provider: ProviderAdapter = {
       id: inner.id,
@@ -217,7 +214,7 @@ live("DeepSeek Runtime live smoke", () => {
       countTokens: (request) => inner.countTokens(request),
       stream(request, context) {
         calls += 1;
-        return inner.stream({ ...request, toolChoice: calls === 1 ? "none" as never : "required" }, context);
+        return inner.stream({ ...request, toolChoice: calls === 1 ? "none" as never : "auto" }, context);
       }
     };
     const journal = new MemoryExecutionJournal();
@@ -234,7 +231,8 @@ live("DeepSeek Runtime live smoke", () => {
       tools: [],
       primaryTerminal: { name: "finish_intermediate_smoke", description: "Finish after the intermediate text", input: terminal },
       providerRequirements: ["native-tools"],
-      activityMappingKey: "smoke"
+      activityMappingKey: "smoke",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     }, {}, { projectId: "synthetic", currentDocumentId: "synthetic", currentDocumentRevision: 1 }).result;
 
     const assistantEvents = (await journal.read(outcome.diagnostics.invocationId)).filter((event) => event.type === "assistant/completed");
@@ -242,7 +240,7 @@ live("DeepSeek Runtime live smoke", () => {
     expect(outcome.diagnostics.usage.providerRequests).toBeGreaterThanOrEqual(2);
   }, 120_000);
 
-  it("retries a real response truncated by a deliberately tiny output limit", async () => {
+  it("does not retry a real response truncated after streaming starts", async () => {
     const configPath = process.env.HOBBES_MODEL_CONFIG
       ?? join(homedir(), "Library", "Application Support", "Hobbes", "config.json");
     const config = await new FileModelConfigSource(configPath).load();
@@ -260,12 +258,13 @@ live("DeepSeek Runtime live smoke", () => {
       tools: [],
       primaryTerminal: { name: "finish_truncation_smoke", description: "Return a deliberately long answer", input: terminal },
       providerRequirements: ["native-tools"],
-      activityMappingKey: "smoke"
+      activityMappingKey: "smoke",
+      turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
     }, {}, { projectId: "synthetic", currentDocumentId: "synthetic", currentDocumentRevision: 1 });
 
     await expect(handle.result).rejects.toMatchObject({
       code: "provider-contract",
-      providerUsage: expect.objectContaining({ providerRequests: 2 })
+      providerUsage: expect.objectContaining({ providerRequests: 1 })
     });
   }, 120_000);
 });

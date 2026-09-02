@@ -29,7 +29,8 @@ function task(): TaskProfile<{ topic: string }, { answer: string }> {
     tools: [{ toolName: "read_context", access: ["manuscript:read"], allowedEffects: ["none"] }],
     primaryTerminal: { name: "finish_test", description: "Finish the test", input: terminalSchema },
     providerRequirements: ["native-tools"],
-    activityMappingKey: "test"
+    activityMappingKey: "test",
+    turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
   };
 }
 
@@ -533,11 +534,61 @@ describe("AgentRuntime", () => {
     const result = await agent.start(task(), { topic: "x" }, project).result;
     expect(result.value.answer).toBe("real result");
     expect(provider.requests).toHaveLength(2);
+    expect(provider.requests[1].tools).toEqual([]);
+    expect(provider.requests[1].toolChoice).toEqual({ specific: "finish_test" });
   });
 
-  it("switches the next turn to the primary terminal after the Runtime exploration threshold", async () => {
+  it("does not globally require an ordinary tool call in every assistant turn", async () => {
+    const provider = new FakeProvider([toolCallEvents("finish", "finish_test", { answer: "done" })]);
+    const { runtime: agent } = runtime(provider);
+
+    await agent.start(task(), { topic: "x" }, project).result;
+
+    const prompt = JSON.stringify(provider.requests[0].messages);
+    expect(prompt).not.toContain("Every assistant turn must call at least one available tool");
+    expect(prompt).toContain("Do not call an unrelated tool merely to satisfy the protocol");
+  });
+
+  it("accepts an explicit auto fallback for canonical required-tool semantics", async () => {
+    const provider = new FakeProvider([toolCallEvents("finish", "finish_test", { answer: "done" })]);
+    const nativeCapabilities = provider.capabilities();
+    provider.capabilities = () => ({
+      ...nativeCapabilities,
+      toolChoice: new Set(["auto"]),
+      toolChoiceFallback: { required: "auto", specific: "auto" }
+    });
+    const requiredTask = { ...task(), providerRequirements: ["native-tools", "required-tool-choice"] };
+    const { runtime: agent } = runtime(provider);
+
+    await expect(agent.start(requiredTask, { topic: "x" }, project).result).resolves.toMatchObject({
+      value: { answer: "done" }
+    });
+    expect(provider.requests[0].toolChoice).toBe("required");
+  });
+
+  it.each([
+    ["response-start", "deadline", "response-start"],
+    ["stream-idle", "deadline", "stream-idle"],
+    ["provider-network", "provider-network", undefined],
+    ["provider-contract", "provider-contract", undefined],
+    ["cancelled", "cancelled", undefined],
+    ["authentication", "authentication", undefined],
+    ["rate-limit", "rate-limit", undefined]
+  ] as const)("maps Provider transport category %s without collapsing it", async (providerCode, runtimeCode, deadlinePhase) => {
+    const provider = new FakeProvider([[
+      { type: "transport-error", error: { code: providerCode, message: "content-free failure", retryable: false } }
+    ]]);
+    const { runtime: agent } = runtime(provider);
+
+    await expect(agent.start(task(), { topic: "x" }, project).result).rejects.toMatchObject({
+      code: runtimeCode,
+      ...(deadlinePhase ? { deadlinePhase } : {})
+    });
+  });
+
+  it("allows more than eight ordinary tool turns and finalizes after the sixteenth", async () => {
     const responses = [
-      ...Array.from({ length: 8 }, (_, index) => toolCallEvents(`read-${index}`, "read_context", { query: `q-${index}` })),
+      ...Array.from({ length: 16 }, (_, index) => toolCallEvents(`read-${index}`, "read_context", { query: `q-${index}` })),
       toolCallEvents("finish", "finish_test", { answer: "bounded result" })
     ];
     const provider = new FakeProvider(responses);
@@ -547,10 +598,38 @@ describe("AgentRuntime", () => {
       value: { answer: "bounded result" }
     });
 
-    expect(provider.requests).toHaveLength(9);
-    expect(provider.requests[8].tools).toEqual([]);
-    expect(provider.requests[8].toolChoice).toEqual({ specific: "finish_test" });
-    expect(JSON.stringify(provider.requests[8].messages)).toContain("exploration threshold has been reached");
+    expect(provider.requests).toHaveLength(17);
+    expect(provider.requests[8].tools).toHaveLength(1);
+    expect(provider.requests[15].tools).toHaveLength(1);
+    expect(provider.requests[16].tools).toEqual([]);
+    expect(provider.requests[16].toolChoice).toEqual({ specific: "finish_test" });
+    expect(JSON.stringify(provider.requests[16].messages)).toContain("Stop exploring");
+  });
+
+  it("fails after three terminal-only responses omit the primary terminal call", async () => {
+    const textOnly = (text: string): ProviderEvent[] => [
+      { type: "response-start" },
+      { type: "block-start", index: 0, block: "text" },
+      { type: "text-delta", index: 0, text },
+      { type: "block-end", index: 0 },
+      { type: "response-end", finishReason: "stop" }
+    ];
+    const provider = new FakeProvider([
+      textOnly("ready but not terminal"),
+      textOnly("first refusal"),
+      textOnly("second refusal"),
+      textOnly("third refusal")
+    ]);
+    const { runtime: agent } = runtime(provider);
+
+    await expect(agent.start(task(), { topic: "x" }, project).result).rejects.toMatchObject({
+      code: "provider-contract",
+      message: "Model did not call the primary terminal action within the bounded repair attempts"
+    });
+
+    expect(provider.requests).toHaveLength(4);
+    expect(provider.requests.slice(1).every((candidate) => candidate.tools.length === 0)).toBe(true);
+    expect(provider.requests.slice(1).every((candidate) => JSON.stringify(candidate.toolChoice) === JSON.stringify({ specific: "finish_test" }))).toBe(true);
   });
 
   it("aggregates usage across every Provider request", async () => {

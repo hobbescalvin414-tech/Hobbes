@@ -18,6 +18,11 @@ Read these before changing product behavior or architecture:
 
 - `agent-memory.md` — approved project-level Agent Memory design. It is not current implemented fact until implementation, verification, and canonical-document updates are complete.
 
+## Research references
+
+- `deepseek-v4-runtime-fix-plan.md` — implemented design record for DeepSeek V4 Thinking streaming liveness, Stuck tool progression, Memory guidance, and content-free activity. Current behavior is summarized in `architecture.md`, `agent-runtime.md`, and `status.md`.
+- `provider-compatibility.md` — evidence and design guidance for future reasoning-model and tool-calling Provider adapters. It does not claim that unimplemented Provider integrations are current capabilities.
+
 ## How to resolve conflicts
 
 - A current explicit user decision overrides repository documents.

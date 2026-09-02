@@ -32,7 +32,7 @@ describe("Stuck activity projection", () => {
     vi.advanceTimersByTime(599);
     expect(updates).toHaveLength(1);
     vi.advanceTimersByTime(1);
-    expect(updates.at(-1)).toEqual({ phase: "question", status: "thinking", label: "Hobbes 正在冥思苦想" });
+    expect(updates.at(-1)).toEqual({ phase: "question", status: "thinking", label: "Hobbes 正在思考" });
 
     projector.finish();
     vi.advanceTimersByTime(599);
@@ -47,6 +47,48 @@ describe("Stuck activity projection", () => {
     projector.accept({ type: "provider/requested", invocationId: "invocation", requestId: "request" });
     vi.advanceTimersByTime(4_120);
     expect(updates.at(-1)).toEqual({ phase: "note", status: "still-working", label: "Hobbes 正在打瞌睡" });
+  });
+
+  it("maps content-free Provider progress and lets heartbeats prevent false quiet activity", () => {
+    const updates: unknown[] = [];
+    const projector = new StuckActivityProjector("question", (activity) => updates.push(activity), {
+      displayDelayMs: 0, debounceMs: 0, minimumVisibleMs: 0, quietAfterMs: 4_000
+    });
+    projector.accept({ type: "provider/progress", invocationId: "invocation", requestId: "request", phase: "waiting", elapsedMs: 0 });
+    vi.advanceTimersByTime(0);
+    expect(updates.at(-1)).toEqual({ phase: "question", status: "thinking", label: "Hobbes 正在思考" });
+
+    for (let second = 1; second <= 5; second += 1) {
+      vi.advanceTimersByTime(1_000);
+      projector.accept({
+        type: "provider/progress", invocationId: "invocation", requestId: "request", phase: "reasoning",
+        elapsedMs: second * 1_000, chunks: second, frames: second
+      });
+      vi.advanceTimersByTime(0);
+    }
+    expect(updates).not.toContainEqual(expect.objectContaining({ label: "Hobbes 正在打瞌睡" }));
+    expect(updates.at(-1)).toEqual({ phase: "question", status: "thinking", label: "Hobbes 正在冥思苦想" });
+
+    projector.accept({
+      type: "provider/progress", invocationId: "invocation", requestId: "request", phase: "responding",
+      elapsedMs: 5_100, chunks: 6, frames: 6
+    });
+    vi.advanceTimersByTime(0);
+    expect(updates.at(-1)).toEqual({ phase: "question", status: "preparing-result", label: "Hobbes 正在整理思路" });
+  });
+
+  it("does not project Provider progress metadata or private content", () => {
+    const projected = projectActivity("question", {
+      type: "provider/progress",
+      invocationId: "private-invocation",
+      requestId: "private-request",
+      phase: "reasoning",
+      elapsedMs: 1_000,
+      chunks: 2,
+      frames: 1
+    });
+    expect(projected).toEqual({ phase: "question", status: "thinking", label: "Hobbes 正在冥思苦想" });
+    expect(JSON.stringify(projected)).not.toContain("private");
   });
 
   it("never projects call IDs, arguments, protocol categories, or provider details", () => {
@@ -101,7 +143,7 @@ describe("Stuck activity projection", () => {
     });
     projector.accept({ type: "provider/requested", invocationId: "invocation", requestId: "first" });
     vi.runOnlyPendingTimers();
-    expect(updates.at(-1)?.label).toBe("Hobbes 正在冥思苦想");
+    expect(updates.at(-1)?.label).toBe("Hobbes 正在思考");
 
     projector.accept({
       type: "tool/requested",
@@ -116,7 +158,7 @@ describe("Stuck activity projection", () => {
     vi.advanceTimersByTime(599);
     expect(updates.at(-1)?.label).toBe("Hobbes 正在梳理故事信息");
     vi.advanceTimersByTime(1);
-    expect(updates.at(-1)?.label).toBe("Hobbes 正在冥思苦想");
+    expect(updates.at(-1)?.label).toBe("Hobbes 正在思考");
   });
 
   it("clears visible activity immediately on failure", () => {
