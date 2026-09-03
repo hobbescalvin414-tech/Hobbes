@@ -1,6 +1,5 @@
 import type { Annotation, AuthorTag, TextAnchor, TrashedAnnotation } from "../domain/annotation";
-import { getDocumentText } from "../domain/document";
-import { normalizeManuscriptWhitespace } from "../domain/manuscript";
+import { manuscriptSelectionMatches } from "../domain/manuscript";
 import type { Store } from "../storage/Store";
 
 export type TagInput = {
@@ -21,7 +20,7 @@ export class TagService {
     if (!document) {
       throw new Error("Document not found");
     }
-    if (!normalizeManuscriptWhitespace(getDocumentText(document.content)).includes(normalizeManuscriptWhitespace(input.selection.quote))) {
+    if (!manuscriptSelectionMatches(document.content, input.selection)) {
       throw new Error("Selection does not match the saved document");
     }
     const anchor: TextAnchor = { documentId: document.id, revision: document.revision, ...input.selection };

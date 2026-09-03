@@ -288,11 +288,12 @@ export class AgentRuntime {
         if (terminalCalls.length > 0) {
           if (calls.length !== 1 || terminalCalls.length !== 1) {
             await this.toolExecutor.reject(calls, "The primary terminal action must be called alone.", messages, toolTrace, append, emit, invocationId);
-            if (toolTurns >= turnPolicy.maxToolTurns && !requireTerminal) {
+            if (!requireTerminal) {
+              terminalPreparationAttempts += 1;
               messages.push(this.terminalPreparation(task.primaryTerminal.name));
               requireTerminal = true;
-              emit({ type: "protocol/repairing", invocationId, category: "terminal-preparation-threshold" });
             }
+            emit({ type: "protocol/repairing", invocationId, category: "mixed-terminal" });
             continue;
           }
           const call = terminalCalls[0];
@@ -301,6 +302,11 @@ export class AgentRuntime {
             messages.push(this.toolExecutor.error(call, invalid));
             await append("tool/rejected", messages.at(-1) as unknown as JsonValue);
             toolTrace.push({ callId: call.callId!, toolName: call.toolName!, outcome: "rejected" });
+            if (!requireTerminal) {
+              terminalPreparationAttempts += 1;
+              messages.push(this.terminalPreparation(task.primaryTerminal.name));
+              requireTerminal = true;
+            }
             emit({ type: "protocol/repairing", invocationId, category: "invalid-terminal" });
             continue;
           }

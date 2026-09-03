@@ -67,6 +67,25 @@ export function proseMirrorPositionToUtf16Offset(content: DocumentContent, posit
   return offset;
 }
 
+export function manuscriptSelectionMatches(
+  content: DocumentContent,
+  selection: { from: number; to: number; quote: string }
+): boolean {
+  if (!selection.quote.trim() || selection.to <= selection.from) return false;
+  try {
+    const projection = projectManuscript(content);
+    const from = projection.proseMirrorToUtf16.get(selection.from);
+    const to = projection.proseMirrorToUtf16.get(selection.to);
+    if (from === undefined || to === undefined) return false;
+    utf16OffsetToCodePointOffset(projection.text, from);
+    utf16OffsetToCodePointOffset(projection.text, to);
+    return normalizeManuscriptWhitespace(projection.text.slice(from, to))
+      === normalizeManuscriptWhitespace(selection.quote);
+  } catch {
+    return false;
+  }
+}
+
 export function utf16OffsetToCodePointOffset(text: string, offset: number): number {
   assertUtf16Boundary(text, offset);
   return [...text.slice(0, offset)].length;

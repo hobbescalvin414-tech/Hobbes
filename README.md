@@ -2,7 +2,7 @@
 
 Hobbes is an author-first desktop writing environment. It keeps the manuscript at the center, supports sustained local writing, and offers one bounded **和 Hobbes 交换一下意见** interaction without taking authorship away from the novelist.
 
-The current candidate build includes Agent Runtime V1 and the first complete writing-experience increment. Automated verification and real DeepSeek smoke checks pass. Author-run product acceptance, cross-platform packaging, and release preparation remain incomplete.
+The current candidate build includes Agent Runtime V1, project-scoped virtual Markdown Memory, the writing-experience and StoryInfo increment, recoverable wastebaskets, and DeepSeek V4 Pro Thinking support. Automated verification, real DeepSeek smoke checks, and a production-shaped long-running interaction pass. Broader author-run product acceptance, cross-platform packaging, and release preparation remain incomplete.
 
 ## Current capabilities
 
@@ -13,7 +13,7 @@ The current candidate build includes Agent Runtime V1 and the first complete wri
 - Device-level font, size, line-height, and manuscript-width presets.
 - Serialized autosave with optimistic revisions and durable conflict-recovery snapshots.
 - Author-owned novel title and overall story description, separate from Project Memory.
-- One resizable right sidebar for annotations, Hobbes, and Project Memory; closing it returns all width to the manuscript.
+- One resizable right sidebar for annotations, Hobbes, and Memory; closing it returns all width to the manuscript.
 - Anchored author notes with paragraph-end bookmark entrances.
 - A two-turn “卡住了？” flow whose draft and running state survive sidebar closing and tab switching.
 - Task-neutral Agent Runtime with DeepSeek SSE, read-only project-source tools, scoped virtual-Memory tools, immutable task snapshots, bounded context, evidence, journaling, and content-free audit.

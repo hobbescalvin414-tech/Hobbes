@@ -49,10 +49,46 @@ describe("TagService", () => {
     const tag = new TagService(store).add({
       documentId: document.id,
       text: "note",
-      selection: { from: 1, to: 9, quote: " 第一段\n第二段 " }
+      selection: { from: 1, to: 11, quote: " 第一段\n第二段 " }
     });
 
     expect(tag.anchor.quote).toBe(" 第一段\n第二段 ");
+  });
+
+  it("rejects a quote that exists at a different position", () => {
+    const store = new MemoryStore();
+    const initial = store.openProject().documents[0];
+    const document = store.saveDocument(initial.id, {
+      schemaVersion: 1,
+      value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "重复，然后重复" }] }] }
+    }, initial.revision);
+
+    expect(() => new TagService(store).add({
+      documentId: document.id,
+      text: "note",
+      selection: { from: 3, to: 5, quote: "重复" }
+    })).toThrow("Selection does not match the saved document");
+  });
+
+  it("accepts a complete non-BMP character and rejects a split boundary", () => {
+    const store = new MemoryStore();
+    const initial = store.openProject().documents[0];
+    const document = store.saveDocument(initial.id, {
+      schemaVersion: 1,
+      value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "A🌊B" }] }] }
+    }, initial.revision);
+    const service = new TagService(store);
+
+    expect(service.add({
+      documentId: document.id,
+      text: "wave",
+      selection: { from: 2, to: 4, quote: "🌊" }
+    }).anchor.quote).toBe("🌊");
+    expect(() => service.add({
+      documentId: document.id,
+      text: "split",
+      selection: { from: 2, to: 3, quote: "🌊" }
+    })).toThrow("Selection does not match the saved document");
   });
 
   it("moves a deleted tag to trash and restores it", () => {

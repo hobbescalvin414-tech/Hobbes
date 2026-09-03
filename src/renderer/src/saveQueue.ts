@@ -93,9 +93,9 @@ export class DocumentSaveQueue {
         const rawResult = await this.save({ id, content, expectedRevision, baseContent: entry.baseContent });
         const result: SaveDocumentResult = "status" in rawResult ? rawResult : { status: "saved", document: rawResult };
         if (result.status === "recovered") {
+          if (entry.dirty) continue;
           entry.revision = result.document.revision;
           entry.baseContent = result.document.content;
-          entry.dirty = false;
           if (!this.disposed) this.onRecovered(result.recovery, result.document);
           if (!this.disposed) this.onState(id, { state: "error", error: "Document divergent conflict; local recovery saved" });
           return;

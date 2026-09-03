@@ -50,7 +50,7 @@ The author selects a passage and opens **卡住了？**:
 
 The visible exchange is deliberately bounded. Hobbes speaks as a practical writing partner, uses concrete and direct language, and avoids abstract literary jargon. The first turn starts from an immutable snapshot containing the selection, bounded nearby manuscript, StoryInfo, annotations, and a base version of Project Memory available through scoped tools; if more manuscript context is necessary, it may make at most one size check, one additional manuscript-content read, and one relevant-annotation read before it must respond. Manuscript search is not available to this flow. The second turn reuses the same product snapshot, performs no additional manuscript exploration, and receives its own Memory workspace over the same base Memory snapshot.
 
-Annotations, Hobbes, and Project Memory share one resizable right sidebar. Closing or switching its tabs does not cancel active model work or discard an unfinished draft. Paragraph-end bookmarks reopen the annotation tab at the relevant note.
+Annotations, Hobbes, and Memory share one resizable right sidebar. Closing or switching its tabs does not cancel active model work or discard an unfinished draft. Paragraph-end bookmarks reopen the annotation tab at the relevant note.
 
 ### Project understanding
 

@@ -4,9 +4,9 @@ This file records the current candidate state. Product and architecture constrai
 
 ## Status
 
-The current candidate combines Agent Runtime V1, project-scoped Agent Memory, and the writing-experience, StoryInfo, and recoverable wastebasket increments. Automated verification passes with 257 tests and 6 intentionally skipped manual tests; TypeScript, lint, production build, diff checks, and six real DeepSeek smoke cases pass.
+The current candidate combines Agent Runtime V1, project-scoped Agent Memory, and the writing-experience, StoryInfo, recoverable wastebasket, and architecture-health increments. Automated verification passes with 268 tests and 6 intentionally skipped manual tests; TypeScript, lint, production build, diff checks, and six real DeepSeek smoke cases pass.
 
-Author-run product acceptance and integration are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
+Agent Memory and the DeepSeek V4 long-running interaction have received author-run behavioral verification. The architecture-health candidate is now the branch intended for completing the novel and sustained dogfood. Broader writing, recovery, privacy, performance, and cross-platform acceptance are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
 
 ## Implemented
 
@@ -27,7 +27,9 @@ Author-run product acceptance and integration are still required, so the candida
 - Sticky writing toolbar and save/count status.
 - Serialized per-Document autosave with project-scoped queue lifecycles.
 - Durable recovery snapshots for genuine content divergence; overwrite requires explicit author choice.
-- One fully collapsible, resizable right sidebar with annotation, Hobbes, and Project Memory tabs.
+- Edits made while a recovery snapshot is being preserved remain queued and are not replaced by the recovered version.
+- Pending chapter-title edits flush before project switching, window close, Stuck start, and structural operations; late title responses cannot roll back manuscript state.
+- One fully collapsible, resizable right sidebar with annotation, Hobbes, and Memory tabs.
 - Paragraph-end bookmark entrances that open and focus the relevant annotation.
 - Recoverable removal and restoration of individual author annotations.
 - Borderless controls and a lightweight display toolbar with hover, selected, destructive, disabled, and keyboard-focus feedback.
@@ -45,6 +47,8 @@ Author-run product acceptance and integration are still required, so the candida
 - Explicit save creates an anchored `author-note`; discard creates nothing.
 - One immutable project snapshot is shared by both turns without blocking ongoing writing.
 - Closing or switching the sidebar preserves the running session and unsaved exchange draft.
+- Annotation and Stuck creation validate exact ProseMirror selection positions and text, including repeated passages and emoji boundaries.
+- A running Stuck invocation uses its immutable snapshot while the author continues writing; saving the resulting annotation still requires the current Document revision.
 - StoryInfo is versioned author-owned Agent context and has a read-only tool.
 - The flow cannot use manuscript search.
 - Both interactive phases may selectively recall and maintain project-scoped virtual Markdown Memory without delaying or invalidating their primary result.
@@ -56,6 +60,7 @@ Author-run product acceptance and integration are still required, so the candida
 - Stuck Task Profiles allow 16 ordinary tool turns, switch immediately to terminal-only after prose-only output, and bound terminal repair to three attempts. Ordinary tools remain available for relevant manuscript verification, relationship tracing, and Memory reads without a global must-call-tool rule.
 - Content-free waiting, reasoning, and responding progress drives low-attention activity and prevents active streams from being mislabeled as idle. Specific tool activity remains more informative, and progress is excluded from durable Journal and Audit content.
 - Unpackaged development builds retain DeepSeek reasoning in a private local NDJSON log for prompt diagnosis, including failed attempts; packaged builds do not create this log, and it excludes API keys, tool arguments, and raw Provider bodies.
+- Invalid or mixed terminal calls consume the same bounded three-attempt repair budget as other terminal-finalization failures.
 
 ### Agent Memory
 
@@ -67,6 +72,7 @@ Author-run product acceptance and integration are still required, so the candida
 - V9 migration preserves active V3 items in an imported legacy document and retains the old tables for backup and rollback compatibility.
 - Project Memory is visible through read-only topic cards with one whole-project clear action; there are no direct edit, per-item, history, or undo controls.
 - Memory failures remain auxiliary and cannot invalidate a valid primary Stuck result or block manuscript editing and saving.
+- Clearing Memory removes both the V9 virtual directory and legacy item rows, preventing old-format Memory from reappearing after a code rollback.
 
 ### Persistence and security
 
@@ -75,16 +81,20 @@ Author-run product acceptance and integration are still required, so the candida
 - Deterministic upgrade from V6 without changing manuscript JSON, IDs, revisions, annotations, or anchors.
 - Strict, sender-validated IPC and a narrow preload API.
 - Missing or invalid model configuration never disables writing or saving.
+- Expired Runtime Journals are cleaned at startup and hourly without affecting primary task or manuscript persistence.
 
 ## Verification recorded
 
-- Unit and integration tests: 257 passed, 6 skipped.
+- Unit and integration tests: 268 passed, 6 skipped.
 - Real DeepSeek smoke suite: 6 passed.
+- Production-shaped DeepSeek V4 interaction: completed successfully in 66.5 seconds across two requests with 3,366 output tokens.
+- Author-run Agent Memory interaction: behavior accepted.
 - TypeScript: passed.
 - ESLint: passed.
 - Production build: passed.
 - `git diff --check`: passed.
 - Two independent review rounds completed; reported correctness, isolation, offset, cursor, conflict, and renderer-race findings were addressed.
+- Architecture-health review completed; recovery races, pending title persistence, exact selection validation, terminal repair accounting, Journal retention cleanup, and legacy Memory clear behavior were addressed without a schema migration.
 
 ## Product acceptance remaining
 
@@ -99,6 +109,8 @@ Manual acceptance should cover:
 7. Display presets and dense/long annotation layouts.
 8. The complete two-turn “和 Hobbes 交换一下意见” flow on *The Lake*, including outbound context inspection and confirmation that saving changes only `author-note`.
 9. Windows packaging and behavior; current development and validation are primarily on macOS.
+
+The immediate product phase is sustained author dogfood on `fix/architecture-health`: complete the novel, record only genuine writing or data-safety blockers, then run the full verification and integration gate before merging.
 
 ## Known limits
 

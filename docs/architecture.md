@@ -25,7 +25,7 @@ The application uses Electron, React, TypeScript, Vite, and Tiptap 3/ProseMirror
 
 Preload exposes only typed Hobbes operations for projects, Documents, StoryInfo, editor preferences, recovery, annotations, memory, and the bounded exchange flow. All payloads are validated with strict schemas before application services receive them.
 
-The writing surface has one resizable right sidebar with explicit annotation, Hobbes, and Project Memory tabs. Its width is device-local UI state. Dragging below the close threshold removes the column entirely; paragraph bookmark overlays and header actions reopen the appropriate tab. Bookmark overlays are derived from annotation anchors and never enter ProseMirror JSON.
+The writing surface has one resizable right sidebar with explicit annotation, Hobbes, and Memory tabs. Its width is device-local UI state. Dragging below the close threshold removes the column entirely; paragraph bookmark overlays and header actions reopen the appropriate tab. Bookmark overlays are derived from annotation anchors and never enter ProseMirror JSON.
 
 ## Projects and manuscript structure
 
@@ -63,9 +63,9 @@ This shared layer prevents chapter statistics, Agent ranges, emoji, and non-BMP 
 
 ## Saving and recovery
 
-Autosave is serialized independently for each Document. Project switching, structural operations, exchange start, and window close flush the relevant queues. Each queue belongs to one opened project, can refresh canonical revisions, and ignores callbacks that arrive after disposal.
+Autosave is serialized independently for each Document. Project switching, structural operations, exchange start, and window close flush manuscript saves and pending chapter-title changes. Each queue belongs to one opened project, can refresh canonical revisions, and ignores callbacks that arrive after disposal. Late title responses merge only structure-owned fields and cannot replace a newer manuscript buffer or content revision.
 
-Expected revisions prevent late saves from overwriting newer content. Compatible conflicts are reconciled automatically or retried once. A genuine divergent manuscript conflict first writes a durable `document_recovery` snapshot. Navigation or close may continue only after that preservation succeeds; overwriting either version requires an explicit author choice. Recovery records are not canonical manuscript content and are never exposed to the Agent.
+Expected revisions prevent late saves from overwriting newer content. Compatible conflicts are reconciled automatically or retried once. A genuine divergent manuscript conflict first writes a durable `document_recovery` snapshot. Edits made while that preservation is in flight remain dirty and continue through the serialized queue rather than being replaced by the recovered snapshot. Navigation or close may continue only after preservation succeeds; overwriting either version requires an explicit author choice. Recovery records are not canonical manuscript content and are never exposed to the Agent.
 
 ## StoryInfo and display preferences
 
@@ -87,7 +87,7 @@ Provider streaming uses separate response-start and chunk-idle timeouts rather t
 
 Project read tools are project-scoped and side-effect free. They cover manuscript statistics, full manuscript, chapter, range, search, annotations, and StoryInfo. Approved Tasks receive separate virtual Memory tools through explicit grants; the bounded exchange still does not receive manuscript search.
 
-Large tool results are externalized to local ContentRefs. Context reduction and compaction occur only at complete tool-round boundaries, retain authority and source versions, and use a circuit breaker. The content-bearing Execution Journal is short-lived and separate from the durable content-free Audit Log.
+Large tool results are externalized to local ContentRefs. Context reduction and compaction occur only at complete tool-round boundaries, retain authority and source versions, and use a circuit breaker. The content-bearing Execution Journal is short-lived and separate from the durable content-free Audit Log. Journals expire after 24 hours; expired rows are removed at application startup and then hourly on a best-effort timer.
 
 ## Immutable product snapshots
 
@@ -118,7 +118,7 @@ selection + author's difficulty
   -> anchored author-note
 ```
 
-The exchange never changes manuscript text. Both invocations bind to the selected Document revision. The first turn may perform limited project reads but cannot search the manuscript; the second turn performs no additional manuscript or annotation reads. Both turns may optionally maintain Memory through a private staged workspace and an atomic commit, and Memory failure cannot invalidate the primary result. Renderer-visible responses exclude provider, model, token, tool, invocation, and conflict diagnostics; those remain behind application boundaries. Closing the sidebar or switching tabs leaves the product session active.
+The exchange never changes manuscript text. Starting an exchange validates the exact ProseMirror selection positions and selected text against the current Document, including repeated text and UTF-16/emoji boundaries. Both invocations bind to the selected Document revision but run over their immutable snapshot while the author remains free to continue editing. Saving the final annotation rechecks the live Document revision. The first turn may perform limited project reads but cannot search the manuscript; the second turn performs no additional manuscript or annotation reads. Both turns may optionally maintain Memory through a private staged workspace and an atomic commit, and Memory failure cannot invalidate the primary result. Renderer-visible responses exclude provider, model, token, tool, invocation, and conflict diagnostics; those remain behind application boundaries. Closing the sidebar or switching tabs leaves the product session active.
 
 ## Authority and privacy
 

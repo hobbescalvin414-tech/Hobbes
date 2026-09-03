@@ -1,6 +1,6 @@
 # Agent Memory
 
-- Status: Implemented candidate; automated checks and six real DeepSeek smoke cases pass, with author-run product acceptance still pending
+- Status: Implemented; automated checks, six real DeepSeek smoke cases, and author-run interactive behavior verification pass. Broader product acceptance remains tracked in `status.md`.
 - Scope: project-level, Agent-maintained memory for interactive and future cruising modes
 - Non-goal: this document does not define the cruising scheduler or other cruising artifacts
 

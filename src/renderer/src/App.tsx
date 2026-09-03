@@ -50,10 +50,14 @@ export function App(): React.JSX.Element {
   const [trashConfirmBusy, setTrashConfirmBusy] = useState(false);
   const openingToken = useRef(0);
   const saves = useRef<DocumentSaveQueue | null>(null);
+  const dataRef = useRef<ProjectData | null>(null);
+  const pendingTitles = useRef(new Map<string, { projectId: string; documentId: string; title: string }>());
+  const titleFlush = useRef<Promise<void> | null>(null);
   const storyDirty = useRef(false);
   const closePending = useRef(false);
   const preferenceRequest = useRef(0);
   const lastSidebarWidth = useRef(sidebarWidth);
+  dataRef.current = data;
 
   const openSidebar = (tab: SidebarTab, annotationId: string | null = null): void => {
     setSidebarTab(tab);
@@ -92,6 +96,8 @@ export function App(): React.JSX.Element {
     const queue = makeQueue();
     project.documents.forEach((document) => queue.track(document));
     saves.current = queue;
+    dataRef.current = project;
+    pendingTitles.current.clear();
     setRecovery(null);
     setSaveStates({});
     setWordCounts(Object.fromEntries(project.documents.map((document) => [
@@ -125,7 +131,7 @@ export function App(): React.JSX.Element {
     setScreen(data ? "switching-project" : "opening-project");
     setError(null);
     try {
-      await saves.current?.flushAll();
+      await Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
       const project = await window.hobbes.openProject({ projectId });
       if (token === openingToken.current) applyProject(project);
     } catch (cause) {
@@ -157,8 +163,8 @@ export function App(): React.JSX.Element {
         setError("请先保存故事信息，或在面板中明确放弃修改。");
         return;
       }
-      const flushing = saves.current?.flushAll() ?? Promise.resolve();
-      void flushing.then(() => window.hobbes.closeReady()).catch((cause) => setError(message(cause, "正文保存失败，窗口仍保持打开。")));
+      const flushing = Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
+      void flushing.then(() => window.hobbes.closeReady()).catch((cause) => setError(message(cause, "内容保存失败，窗口仍保持打开。")));
     });
     return () => { cancelled = true; stop(); saves.current?.dispose(); };
   }, []);
@@ -181,7 +187,7 @@ export function App(): React.JSX.Element {
     selection,
     onStart: async (documentId, currentSelection, difficulty, requestId, sessionId) => {
       if (!saves.current) throw new Error("Save queue unavailable");
-      await saves.current.flush(documentId);
+      await Promise.all([saves.current.flush(documentId), flushPendingTitle()]);
       return window.hobbes.startStuck({ documentId, requestId, sessionId, difficulty, ...currentSelection });
     },
     onMemoryChanged: async () => {
@@ -242,7 +248,7 @@ export function App(): React.JSX.Element {
   const saveDocumentNow = async (documentId: string): Promise<void> => { if (!queue) throw new Error("Save queue unavailable"); await queue.flush(documentId); };
   const saveNow = async (): Promise<void> => saveDocumentNow(active.id);
   const returnToProjects = async (): Promise<void> => {
-    await queue?.flushAll();
+    await Promise.all([queue?.flushAll(), flushPendingTitle()]);
     openingToken.current += 1;
     closeSidebar();
     setProjects(await window.hobbes.listProjects());
@@ -280,7 +286,10 @@ export function App(): React.JSX.Element {
         }).catch(() => undefined);
     }}
     onCreateDocument={() => void saveNow().then(async () => {
-      const result = await window.hobbes.createDocument({ projectId: data.project.id, afterDocumentId: active.id, expectedStructureRevision: data.project.structureRevision });
+      await flushPendingTitle();
+      const current = dataRef.current;
+      if (!current || current.project.id !== data.project.id) return;
+      const result = await window.hobbes.createDocument({ projectId: current.project.id, afterDocumentId: active.id, expectedStructureRevision: current.project.structureRevision });
       const created = result.documents.find((document) => !data.documents.some((old) => old.id === document.id));
       result.documents.forEach((document) => queue?.track(document));
       setWordCounts((current) => Object.fromEntries(result.documents.map((document) => [
@@ -306,19 +315,13 @@ export function App(): React.JSX.Element {
     onContentChange={changeContent}
     onTitleChange={(documentId, title) => {
       setActiveId(documentId);
+      pendingTitles.current.set(documentId, { projectId: data.project.id, documentId, title });
       setData((current) => current ? {
         ...current,
         documents: current.documents.map((item) => item.id === documentId ? { ...item, title } : item)
       } : current);
     }}
-    onTitleBlur={(documentId, title) => void window.hobbes.renameDocument({
-      projectId: data.project.id,
-      documentId,
-      title,
-      expectedStructureRevision: data.project.structureRevision
-    }).then((result) => setData((current) => current ? {
-      ...current, project: result.project, documents: result.documents
-    } : current)).catch((cause) => setError(message(cause, "无法重命名")))}
+    onTitleBlur={() => void flushPendingTitle().catch((cause) => setError(message(cause, "无法重命名")))}
     onSelection={(documentId, nextSelection) => {
       setActiveId(documentId);
       setSelection(nextSelection);
@@ -351,8 +354,8 @@ export function App(): React.JSX.Element {
       setStoryOpen(false);
       if (closePending.current) {
         closePending.current = false;
-        const flushing = saves.current?.flushAll() ?? Promise.resolve();
-        void flushing.then(() => window.hobbes.closeReady()).catch((cause) => setError(message(cause, "正文保存失败，窗口仍保持打开。")));
+        const flushing = Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
+        void flushing.then(() => window.hobbes.closeReady()).catch((cause) => setError(message(cause, "内容保存失败，窗口仍保持打开。")));
       }
     }} onSave={async (title, description) => {
       const storyInfo = await window.hobbes.updateStoryInfo({ projectId: data.project.id, title, description, expectedRevision: data.storyInfo.revision });
@@ -420,12 +423,14 @@ export function App(): React.JSX.Element {
   async function moveDocumentToTrash(document: Document): Promise<void> {
     if (!data || data.project.manuscriptMode !== "chapters" || data.documents.length <= 1) return;
     try {
-      await saves.current?.flushAll();
+      await Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
+      const current = dataRef.current;
+      if (!current || current.project.id !== data.project.id) return;
       const previousIndex = data.documents.findIndex((item) => item.id === document.id);
       const result = await window.hobbes.moveDocumentToTrash({
-        projectId: data.project.id,
+        projectId: current.project.id,
         documentId: document.id,
-        expectedStructureRevision: data.project.structureRevision
+        expectedStructureRevision: current.project.structureRevision
       });
       stuck.discard();
       setData((current) => current ? {
@@ -476,11 +481,13 @@ export function App(): React.JSX.Element {
     if (!data) return;
     setTrashBusyId(document.id);
     try {
-      await saves.current?.flushAll();
+      await Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
+      const current = dataRef.current;
+      if (!current || current.project.id !== data.project.id) return;
       await window.hobbes.restoreDocument({
-        projectId: data.project.id,
+        projectId: current.project.id,
         documentId: document.id,
-        expectedStructureRevision: data.project.structureRevision
+        expectedStructureRevision: current.project.structureRevision
       });
       const refreshed = await window.hobbes.openProject({ projectId: data.project.id });
       const restored = refreshed.documents.find((item) => item.id === document.id);
@@ -512,6 +519,57 @@ export function App(): React.JSX.Element {
     } finally {
       setTrashBusyId(null);
     }
+  }
+
+  async function flushPendingTitle(): Promise<void> {
+    if (titleFlush.current) return titleFlush.current;
+    const run = async (): Promise<void> => {
+      while (pendingTitles.current.size > 0) {
+        const draft = pendingTitles.current.values().next().value;
+        if (!draft) break;
+        pendingTitles.current.delete(draft.documentId);
+        const current = dataRef.current;
+        if (!current || current.project.id !== draft.projectId) continue;
+        try {
+          const result = await window.hobbes.renameDocument({
+            projectId: draft.projectId,
+            documentId: draft.documentId,
+            title: draft.title,
+            expectedStructureRevision: current.project.structureRevision
+          });
+          const latest = dataRef.current;
+          if (!latest || latest.project.id !== draft.projectId) continue;
+          const next = {
+            ...latest,
+            project: result.project,
+            documents: result.documents.map((item) => {
+              const local = latest.documents.find((document) => document.id === item.id);
+              const nextDraft = pendingTitles.current.get(item.id);
+              return {
+                ...(local ?? item),
+                order: item.order,
+                title: item.title,
+                ...(nextDraft?.projectId === draft.projectId && nextDraft.documentId === item.id
+                  ? { title: nextDraft.title }
+                  : {})
+              };
+            })
+          };
+          dataRef.current = next;
+          setData(next);
+        } catch (cause) {
+          if (dataRef.current?.project.id === draft.projectId && !pendingTitles.current.has(draft.documentId)) {
+            pendingTitles.current.set(draft.documentId, draft);
+          }
+          throw cause;
+        }
+      }
+    };
+    const running = run().finally(() => {
+      if (titleFlush.current === running) titleFlush.current = null;
+    });
+    titleFlush.current = running;
+    return running;
   }
 }
 

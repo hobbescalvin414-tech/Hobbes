@@ -194,6 +194,12 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
         this.database.prepare("UPDATE project_memory_directories SET generation = ? WHERE project_id = ?")
           .run(resultGeneration, input.projectId);
       }
+      if (input.kind === "clear") {
+        this.database.prepare("DELETE FROM project_memory_items WHERE project_id = ?").run(input.projectId);
+        this.database.prepare(
+          "UPDATE project_memory_state SET generation = generation + 1 WHERE project_id = ?"
+        ).run(input.projectId);
+      }
       this.database.exec("COMMIT;");
       return { status: "committed", generation: resultGeneration, changedFiles: input.changes.map((change) => change.path) };
     } catch (error) {
