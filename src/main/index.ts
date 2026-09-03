@@ -17,13 +17,17 @@ import { MemoryService } from "../app/memory/MemoryService";
 import { clearIpc, registerIpc } from "./ipc";
 import { createConfiguredRuntimeProvider, FileModelConfigSource } from "./modelConfig";
 import { createDevelopmentReasoningLog } from "./reasoningLog";
+import { cleanExpiredRuntimeJournals, scheduleRuntimeJournalCleanup } from "./runtimeJournalCleanup";
 import { createWindow } from "./window";
 
 let closeStore: (() => void) | null = null;
+let stopRuntimeJournalCleanup: (() => void) | null = null;
 
 app.whenReady().then(async () => {
   const store = new SqliteStore(join(app.getPath("userData"), "hobbes.sqlite"));
   closeStore = () => store.close();
+  await cleanExpiredRuntimeJournals(store);
+  stopRuntimeJournalCleanup = scheduleRuntimeJournalCleanup(store);
   const provider = await createConfiguredRuntimeProvider(
     new FileModelConfigSource(join(app.getPath("userData"), "config.json")),
     app.isPackaged
@@ -74,6 +78,8 @@ app.whenReady().then(async () => {
 
 app.on("will-quit", () => {
   clearIpc();
+  stopRuntimeJournalCleanup?.();
+  stopRuntimeJournalCleanup = null;
   closeStore?.();
   closeStore = null;
 });

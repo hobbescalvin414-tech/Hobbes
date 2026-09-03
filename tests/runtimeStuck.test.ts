@@ -362,6 +362,35 @@ describe("RuntimeStuckService", () => {
     await expect(service.reply(discarded.sessionId, "回答")).rejects.toThrow("not found");
   });
 
+  it("keeps a snapshot-based exchange usable while the author continues writing", async () => {
+    const { store, service } = setup([
+      toolCallEvents("question-terminal", "present_stuck_question", {
+        recognition: "这里已经形成了停顿。",
+        question: "下一步最需要改变什么？"
+      }),
+      toolCallEvents("note-terminal", "propose_marginal_note", {
+        note: "保留原选区的停顿意图。"
+      })
+    ]);
+    const document = store.openProject().documents[0];
+    const question = await service.start({
+      documentId: document.id,
+      from: 1,
+      to: 6,
+      quote: "从这里开始",
+      difficulty: "节奏不稳"
+    });
+    store.saveDocument(document.id, {
+      schemaVersion: 1,
+      value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "从这里开始。作者继续写了一句。" }] }] }
+    }, document.revision);
+
+    const draft = await service.reply(question.sessionId, "先保留停顿");
+
+    expect(draft.draft.text).toBe("保留原选区的停顿意图。");
+    expect(() => service.save(question.sessionId, draft.draftId)).toThrow("Document changed");
+  });
+
   it("propagates cancellation into the Runtime before a result can become session state", async () => {
     const { store, service } = setup([
       toolCallEvents("never", "present_stuck_question", {
@@ -491,10 +520,28 @@ describe("RuntimeStuckService", () => {
     await expect(service.start({
       documentId: document.id,
       from: 1,
-      to: 8,
+      to: 9,
       quote: "第一段 第二段",
       difficulty: "两段衔接太单薄"
     })).resolves.toMatchObject({ question: "你希望下一段补充哪一个具体变化？" });
+  });
+
+  it("rejects a quote that does not match its selected position", async () => {
+    const { store, provider, service } = setup([]);
+    const original = store.openProject().documents[0];
+    const document = store.saveDocument(original.id, {
+      schemaVersion: 1,
+      value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "重复，然后重复" }] }] }
+    }, original.revision);
+
+    await expect(service.start({
+      documentId: document.id,
+      from: 3,
+      to: 5,
+      quote: "重复",
+      difficulty: "这里不对"
+    })).rejects.toThrow("Selection does not match the saved document");
+    expect(provider.requests).toHaveLength(0);
   });
 
   it("reuses the first-turn StoryInfo snapshot after live author edits", async () => {

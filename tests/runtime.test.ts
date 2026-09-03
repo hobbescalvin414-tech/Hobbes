@@ -632,6 +632,53 @@ describe("AgentRuntime", () => {
     expect(provider.requests.slice(1).every((candidate) => JSON.stringify(candidate.toolChoice) === JSON.stringify({ specific: "finish_test" }))).toBe(true);
   });
 
+  it("counts an invalid primary terminal call toward the terminal repair budget", async () => {
+    const provider = new FakeProvider(Array.from(
+      { length: 3 },
+      (_, index) => toolCallEvents(`invalid-terminal-${index}`, "finish_test", { answer: "" })
+    ));
+    const { runtime: agent } = runtime(provider);
+
+    await expect(agent.start(task(), { topic: "x" }, project).result).rejects.toMatchObject({
+      code: "provider-contract",
+      message: "Model did not call the primary terminal action within the bounded repair attempts"
+    });
+
+    expect(provider.requests).toHaveLength(3);
+    expect(provider.requests.slice(1).every((candidate) => candidate.tools.length === 0)).toBe(true);
+    expect(provider.requests.slice(1).every(
+      (candidate) => JSON.stringify(candidate.toolChoice) === JSON.stringify({ specific: "finish_test" })
+    )).toBe(true);
+  });
+
+  it("counts a mixed primary terminal call toward the terminal repair budget", async () => {
+    const mixed = (suffix: number): ProviderEvent[] => [
+      { type: "response-start" },
+      { type: "block-start", index: 0, block: "tool-call" },
+      { type: "tool-call-start", index: 0, callId: `read-${suffix}`, toolName: "read_context" },
+      { type: "tool-arguments-delta", index: 0, raw: '{"query":"x"}' },
+      { type: "block-end", index: 0 },
+      { type: "block-start", index: 1, block: "tool-call" },
+      { type: "tool-call-start", index: 1, callId: `terminal-${suffix}`, toolName: "finish_test" },
+      { type: "tool-arguments-delta", index: 1, raw: '{"answer":"mixed"}' },
+      { type: "block-end", index: 1 },
+      { type: "response-end", finishReason: "tool_calls" }
+    ];
+    const provider = new FakeProvider([mixed(1), mixed(2), mixed(3)]);
+    const { runtime: agent } = runtime(provider);
+
+    await expect(agent.start(task(), { topic: "x" }, project).result).rejects.toMatchObject({
+      code: "provider-contract",
+      message: "Model did not call the primary terminal action within the bounded repair attempts"
+    });
+
+    expect(provider.requests).toHaveLength(3);
+    expect(provider.requests.slice(1).every((candidate) => candidate.tools.length === 0)).toBe(true);
+    expect(provider.requests.slice(1).every(
+      (candidate) => JSON.stringify(candidate.toolChoice) === JSON.stringify({ specific: "finish_test" })
+    )).toBe(true);
+  });
+
   it("aggregates usage across every Provider request", async () => {
     const provider = new FakeProvider([
       toolCallEvents("read", "read_context", { query: "x" }),

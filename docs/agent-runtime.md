@@ -40,7 +40,7 @@ Separate Invocations do not inherit hidden reasoning, Provider state, tool histo
 - The declared primary terminal action must be called alone and is the only successful completion path.
 - Provider-specific types and partial streaming state remain inside the Provider adapter.
 
-Provider capabilities distinguish tool choices accepted natively by the wire API from explicit adapter fallbacks. A Provider that accepts only `auto` may declare bounded Runtime enforcement for canonical `required` or `specific` semantics; the Runtime still rejects prose-only completion, and terminal preparation exposes only the primary terminal action. Terminal-only repair is bounded to three Provider attempts.
+Provider capabilities distinguish tool choices accepted natively by the wire API from explicit adapter fallbacks. A Provider that accepts only `auto` may declare bounded Runtime enforcement for canonical `required` or `specific` semantics; the Runtime still rejects prose-only completion, and terminal preparation exposes only the primary terminal action. Prose-only, invalid-terminal, and mixed-terminal repair share the same bound of three terminal attempts.
 
 Provider reasoning is private continuation state. Canonical assistant envelopes may retain it when a Provider requires it for later tool rounds, and the owning adapter may return it to that same Provider. It must not be projected into Renderer results, activity, durable Audit, or user-visible output.
 
@@ -84,7 +84,7 @@ EvidenceRecords are issued by the Runtime only for content actually visible to t
 
 ## Journal, Audit, and activity
 
-- The Execution Journal is local, content-bearing, short-lived recovery state.
+- The Execution Journal is local, content-bearing, short-lived recovery state. It expires after 24 hours and is cleaned at application startup and hourly while the application remains open.
 - ContentRefs follow their owning Journal's retention and are not product artifacts.
 - The durable Audit Log is content-free and may contain identifiers, versions, hashes, sizes, timing, usage, tool names, status, and error codes.
 - Audit and trace failures are best-effort and cannot change task results or commit authority.

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { TagDraft, TextAnchor } from "../domain/annotation";
-import { getDocumentText } from "../domain/document";
-import { normalizeManuscriptWhitespace } from "../domain/manuscript";
+import { manuscriptSelectionMatches } from "../domain/manuscript";
 import {
   stuckNoteTask,
   stuckQuestionTask,
@@ -59,7 +58,7 @@ export class RuntimeStuckService {
         quote: input.quote
       };
       if (!difficulty) throw new Error("Difficulty is required");
-      if (!anchor.quote.trim() || !normalizeManuscriptWhitespace(getDocumentText(document.content)).includes(normalizeManuscriptWhitespace(anchor.quote))) {
+      if (!manuscriptSelectionMatches(document.content, anchor)) {
         throw new Error("Selection does not match the saved document");
       }
       const snapshot = this.store.getProject(document.projectId);
@@ -84,10 +83,6 @@ export class RuntimeStuckService {
       });
       this.active.set(sessionId, handle);
       const outcome = await waitFor(handle, signal, onActivity).finally(() => this.memory?.close(handle.invocationId));
-      const currentDocument = this.store.getDocument(document.id);
-      if (!currentDocument || currentDocument.revision !== anchor.revision) {
-        throw new Error("Document changed while Stuck? was open");
-      }
       this.sessions.set(sessionId, {
         projectId: document.projectId,
         anchor,
@@ -115,9 +110,8 @@ export class RuntimeStuckService {
     if (session.state !== "question-ready") {
       throw new Error(session.state === "replying" ? "A Stuck reply is already being processed" : "Stuck session already has a draft");
     }
-    const document = this.store.getDocument(session.anchor.documentId);
-    if (!document) throw new Error("Document not found");
-    if (document.revision !== session.anchor.revision) throw new Error("Document changed while Stuck? was open");
+    const document = session.snapshot.documents.find((item) => item.id === session.anchor.documentId);
+    if (!document) throw new Error("Document not found in Stuck snapshot");
     const authorAnswer = answer.trim();
     if (!authorAnswer) throw new Error("Author answer is required");
     session.state = "replying";
@@ -148,11 +142,6 @@ export class RuntimeStuckService {
       const outcome = await waitFor(handle, signal, onActivity).finally(() => this.memory?.close(handle.invocationId));
       if (this.sessions.get(sessionId) !== session || session.state !== "replying") {
         throw new Error("Stuck session was closed");
-      }
-      const currentDocument = this.store.getDocument(document.id);
-      if (!currentDocument || currentDocument.revision !== session.anchor.revision) {
-        this.sessions.delete(sessionId);
-        throw new Error("Document changed while Stuck? was open");
       }
       const draftId = randomUUID();
       const draft: TagDraft = { text: outcome.value.note, anchor: session.anchor };

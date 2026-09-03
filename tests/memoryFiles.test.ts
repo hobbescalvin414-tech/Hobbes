@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { ProjectMemoryService } from "../src/app/projectMemory";
 import type { Store } from "../src/storage/Store";
 import { MemoryStore } from "../src/storage/MemoryStore";
 import { SqliteStore } from "../src/storage/SqliteStore";
@@ -368,6 +369,55 @@ describe("V9 Memory migration", () => {
     expect(backup.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
     expect(backup.prepare("SELECT COUNT(*) AS count FROM project_memory_items").get()).toEqual({ count: 2 });
     backup.close();
+  });
+
+  it("removes rollback-readable legacy Memory when the author clears Memory", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-memory-clear-legacy-"));
+    folders.push(folder);
+    const path = join(folder, "project.sqlite");
+    const database = new DatabaseSync(path);
+    for (const migration of migrations.filter((item) => item.version <= 8)) {
+      database.exec("BEGIN IMMEDIATE;");
+      database.exec(migration.sql);
+      database.prepare("INSERT INTO migrations (version, applied_at) VALUES (?, 'now')").run(migration.version);
+      database.exec(`PRAGMA user_version = ${migration.version}`);
+      database.exec("COMMIT;");
+    }
+    database.prepare(
+      `INSERT INTO projects (id, title, manuscript_mode, structure_revision, created_at, updated_at)
+       VALUES ('project', 'P', 'chapters', 1, '2026-01-01', '2026-01-02')`
+    ).run();
+    database.prepare(
+      "INSERT INTO project_story_info (project_id, title, description, revision, updated_at) VALUES ('project', '', '', 1, '2026-01-02')"
+    ).run();
+    database.prepare("INSERT INTO project_memory_state (project_id, generation) VALUES ('project', 2)").run();
+    database.prepare(
+      `INSERT INTO project_memory_items (
+         id, project_id, topic_key, kind, statement, certainty, source, source_quote,
+         status, generation, created_at, updated_at
+       ) VALUES ('legacy', 'project', 'ending', 'intent', 'Reveal it at the end.',
+         'confirmed', 'stuck-author', 'Only at the end', 'active', 2, '2026-01-01', '2026-01-02')`
+    ).run();
+    database.close();
+
+    const store = new SqliteStore(path);
+    const before = store.getMemoryDirectory("project");
+    const service = new ProjectMemoryService(store);
+    service.clear(
+      "project",
+      before.generation,
+      before.files.map(({ path: filePath, revision }) => ({ path: filePath, revision }))
+    );
+    store.close();
+
+    const cleared = new DatabaseSync(path, { readOnly: true });
+    expect(cleared.prepare("SELECT COUNT(*) AS count FROM project_memory_items WHERE project_id = 'project'").get())
+      .toEqual({ count: 0 });
+    expect(cleared.prepare("SELECT COUNT(*) AS count FROM project_memory_legacy_imports WHERE project_id = 'project'").get())
+      .toEqual({ count: 0 });
+    expect(cleared.prepare("SELECT generation FROM project_memory_state WHERE project_id = 'project'").get())
+      .toEqual({ generation: 3 });
+    cleared.close();
   });
 
   it("splits larger legacy item collections into bounded topic files", () => {

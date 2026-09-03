@@ -16,9 +16,13 @@ Read these before changing product behavior or architecture:
 
 `README.md` at the repository root is an entry-point summary. It does not override the documents above.
 
+## Implemented design records
+
+- `agent-memory.md` — implemented project-level Agent Memory design and verification contract. Current behavior is summarized in `architecture.md`, `agent-runtime.md`, and `status.md`.
+- `deepseek-v4-runtime-fix-plan.md` — implemented design record for DeepSeek V4 Thinking streaming liveness, Stuck tool progression, Memory guidance, and content-free activity. Current behavior is summarized in the canonical documents.
+
 ## Research references
 
-- `deepseek-v4-runtime-fix-plan.md` — implemented design record for DeepSeek V4 Thinking streaming liveness, Stuck tool progression, Memory guidance, and content-free activity. Current behavior is summarized in `architecture.md`, `agent-runtime.md`, and `status.md`.
 - `provider-compatibility.md` — evidence and design guidance for future reasoning-model and tool-calling Provider adapters. It does not claim that unimplemented Provider integrations are current capabilities.
 
 ## How to resolve conflicts

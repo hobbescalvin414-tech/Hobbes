@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Document, DocumentContent } from "../src/domain/document";
+import type { Document, DocumentContent, SaveDocumentResult } from "../src/domain/document";
 import { DocumentSaveQueue } from "../src/renderer/src/saveQueue";
 
 function content(text: string): DocumentContent {
@@ -145,5 +145,50 @@ describe("DocumentSaveQueue", () => {
 
     await expect(queue.flushAll()).resolves.toBeUndefined();
     expect(state).toHaveBeenLastCalledWith("chapter-1", expect.objectContaining({ state: "error", error: expect.stringContaining("recovery") }));
+  });
+
+  it("updates recovery with edits made while the conflicting save is in flight", async () => {
+    let releaseFirst: ((value: {
+      status: "recovered";
+      document: Document;
+      recovery: { documentId: string; baseRevision: number; content: DocumentContent; updatedAt: string };
+    }) => void) | undefined;
+    const recovered: DocumentContent[] = [];
+    const save = vi.fn(({ content: local }: { content: DocumentContent }): Promise<SaveDocumentResult> => {
+      if (save.mock.calls.length === 1) {
+        return new Promise((resolve) => { releaseFirst = resolve; });
+      }
+      return Promise.resolve({
+        status: "recovered" as const,
+        document: { ...document(), revision: 2, content: content("remote") },
+        recovery: { documentId: "chapter-1", baseRevision: 1, content: local, updatedAt: "later" }
+      });
+    });
+    const queue = new DocumentSaveQueue(
+      save,
+      () => undefined,
+      () => undefined,
+      60_000,
+      (value) => recovered.push(value.content)
+    );
+    queue.track(document());
+    queue.change("chapter-1", content("first"));
+    const flushing = queue.flushAll();
+    queue.change("chapter-1", content("latest"));
+
+    releaseFirst?.({
+      status: "recovered",
+      document: { ...document(), revision: 2, content: content("remote") },
+      recovery: { documentId: "chapter-1", baseRevision: 1, content: content("first"), updatedAt: "now" }
+    });
+    await flushing;
+
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1]?.[0]).toMatchObject({
+      content: content("latest"),
+      expectedRevision: 1,
+      baseContent: content("initial")
+    });
+    expect(recovered).toEqual([content("latest")]);
   });
 });
