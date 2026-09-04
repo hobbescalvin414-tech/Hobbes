@@ -34,7 +34,7 @@ describe("Stuck task profiles", () => {
   });
 
   it("composes the versioned Memory rules with authority, safety, maintenance, and bounded conflict recovery", () => {
-    expect(MEMORY_INSTRUCTIONS_VERSION).toBe("6");
+    expect(MEMORY_INSTRUCTIONS_VERSION).toBe("8");
     for (const task of [stuckQuestionTask, stuckNoteTask]) {
       const memory = task.instructions.find((section) => section.id === `memory-v${MEMORY_INSTRUCTIONS_VERSION}`);
       const stuckMemory = task.instructions.find((section) => section.id === `stuck-memory-v${MEMORY_INSTRUCTIONS_VERSION}`);
@@ -48,6 +48,11 @@ describe("Stuck task profiles", () => {
       expect(memory?.text).not.toContain("在调用主要结束工具前，先判断 Memory 是否为空");
       expect(memory?.text).toContain("表示整个 Memory 确实为空");
       expect(memory?.text).toContain("普通正文事实");
+      expect(memory?.text).toContain("待确认");
+      expect(memory?.text).toContain("任务 TODO");
+      expect(memory?.text).toContain("不得用“未决”“待定”“待确认”等标题或分类");
+      expect(memory?.text).not.toContain("未决问题等具体记忆内容");
+      expect(memory?.text).toContain("宁可不写");
       expect(memory?.text).toContain("废稿正文和废稿批注不得用于读取或形成新记忆");
       expect(memory?.text).toContain("第一次和第二次冲突都可重读后再试");
       expect(memory?.text).toContain("第三次冲突");
@@ -58,7 +63,7 @@ describe("Stuck task profiles", () => {
       expect(stuckMemory?.text).toContain("不要仅为初始化 Memory 或刷新索引而延迟主要结果");
       expect(task.instructions.find((section) => section.id === "completion")?.text)
         .toContain("一旦能够形成合格结果，立即调用主要结束工具");
-      expect(task.turns).toEqual({ maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" });
+      expect(task.turns).toEqual({ maxToolTurns: 32, maxTerminalAttempts: 8, proseResponse: "finalize" });
     }
   });
 });

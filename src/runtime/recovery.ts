@@ -58,8 +58,8 @@ type ExternalizedPayload = {
 };
 
 const DEFAULT_EXTERNALIZE_TOKENS = 2_000;
-const DEFAULT_PREVIEW_CHARACTERS = 800;
-const DEFAULT_COMPACTION_FAILURES = 2;
+const DEFAULT_PREVIEW_CHARACTERS = 2_000;
+const DEFAULT_COMPACTION_FAILURES = 5;
 
 export function createRuntimeLedger(): RuntimeLedger {
   return {

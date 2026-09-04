@@ -37,7 +37,7 @@ export function createProjectContextContributors(reader: ProjectContextReader): 
       const anchor = selectionAnchor(input, document, text, selectedText);
       if (supplied) return [manuscriptContribution("nearby-manuscript", supplied, document)];
       if (anchor === undefined) return [];
-      const window = manuscriptWindow(data, document, anchor, 50_000);
+      const window = manuscriptWindow(data, document, anchor, 200_000);
       return [{
         kind: "nearby-manuscript",
         content: window,

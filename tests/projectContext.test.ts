@@ -251,7 +251,7 @@ describe("project context contributors", () => {
     expect(events.filter((event) => event.type === "context/preparing")).toHaveLength(3);
   });
 
-  it("allocates the 50k chapter window as 40k/5k/5k for a long active chapter", async () => {
+  it("uses the expanded chapter window without truncating short adjacent chapters", async () => {
     const data = fixture();
     data.documents = [
       document("previous", "Previous", 0, "前".repeat(20_000), 1),
@@ -262,7 +262,7 @@ describe("project context contributors", () => {
     const result = await nearby.contribute({ selectedText: "目标", anchor: { documentId: "chapter-1", revision: 7, from: 30_001, to: 30_003, quote: "目标" } }, project);
     const fragments = (result[0].content as { fragments: Array<{ text: string }> }).fragments;
 
-    expect(fragments.map((fragment) => [...fragment.text].length)).toEqual([5_000, 40_000, 5_000]);
+    expect(fragments.map((fragment) => [...fragment.text].length)).toEqual([20_000, 60_002, 20_000]);
   });
 
   it("redistributes unused active capacity evenly to adjacent chapters", async () => {
@@ -276,7 +276,7 @@ describe("project context contributors", () => {
     const result = await nearby.contribute({ selectedText: "目标", anchor: { documentId: "chapter-1", revision: 7, from: 5_000, to: 5_002, quote: "目标" } }, project);
     const fragments = (result[0].content as { fragments: Array<{ text: string }> }).fragments;
 
-    expect(fragments.map((fragment) => [...fragment.text].length)).toEqual([20_000, 10_000, 20_000]);
+    expect(fragments.map((fragment) => [...fragment.text].length)).toEqual([30_000, 10_000, 30_000]);
   });
 
   it("redistributes to one neighbor and reports code-point ranges for non-BMP text", async () => {
@@ -289,9 +289,9 @@ describe("project context contributors", () => {
     const result = await nearby.contribute({ selectedText: "目标", anchor: { documentId: "chapter-1", revision: 7, from: 10_000, to: 10_002, quote: "目标" } }, project);
     const fragments = (result[0].content as { fragments: Array<{ text: string; includedStart: number; includedEnd: number; complete: boolean }> }).fragments;
 
-    expect(fragments.map((fragment) => [...fragment.text].length)).toEqual([10_000, 40_000]);
+    expect(fragments.map((fragment) => [...fragment.text].length)).toEqual([10_000, 50_000]);
     expect(fragments[0]).toMatchObject({ includedStart: 0, includedEnd: 10_000, complete: true });
-    expect(fragments[1]).toMatchObject({ includedStart: 0, includedEnd: 40_000, complete: false });
+    expect(fragments[1]).toMatchObject({ includedStart: 0, includedEnd: 50_000, complete: true });
   });
 
   it("uses the Provider tokenizer to reduce the first manuscript request before sending", async () => {
@@ -328,7 +328,7 @@ describe("project context contributors", () => {
 
   it("centers the bounded nearby window on the validated selection position", async () => {
     const data = fixture();
-    const text = `开头目标${"甲".repeat(60_000)}后段目标${"乙".repeat(60_000)}`;
+    const text = `开头目标${"甲".repeat(300_000)}后段目标${"乙".repeat(300_000)}`;
     data.documents[1].content = content(text);
     const contributors = createProjectContextContributors(new MutableReader(data));
     const secondOccurrence = text.lastIndexOf("目标");
@@ -344,12 +344,12 @@ describe("project context contributors", () => {
       .find((fragment) => fragment.documentId === "chapter-1")!.text;
     expect(nearbyText).toContain("后段目标");
     expect(nearbyText).not.toContain("开头目标");
-    expect([...nearbyText].length).toBe(45_000);
+    expect([...nearbyText].length).toBe(195_000);
   });
 
   it("maps a ProseMirror anchor to the matching repeated selection", async () => {
     const data = fixture();
-    const text = `开头目标${"甲".repeat(60_000)}后段目标${"乙".repeat(60_000)}`;
+    const text = `开头目标${"甲".repeat(300_000)}后段目标${"乙".repeat(300_000)}`;
     data.documents[1].content = content(text);
     const contributors = createProjectContextContributors(new MutableReader(data));
     const secondOccurrence = text.lastIndexOf("目标");

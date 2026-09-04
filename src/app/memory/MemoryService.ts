@@ -4,6 +4,7 @@ import type { MemoryFileStore } from "../../storage/MemoryFileStore";
 import { MemoryWorkspaces, type MemoryView } from "./MemoryWorkspace";
 
 export class MemoryService {
+  private readonly completed = new Map<string, { status: "committed" | "no-changes" | "deferred" | "failed" }>();
   constructor(
     private readonly store: MemoryFileStore,
     private readonly workspaces = new MemoryWorkspaces()
@@ -17,6 +18,12 @@ export class MemoryService {
 
   close(invocationId: string): void {
     this.workspaces.close(invocationId);
+  }
+
+  takeCompletion(invocationId: string) {
+    const result = this.completed.get(invocationId);
+    this.completed.delete(invocationId);
+    return result;
   }
 
   list(invocationId: string, projectId: string) {
@@ -66,29 +73,36 @@ export class MemoryService {
     if (!input) {
       const generation = workspace.generation();
       this.workspaces.close(invocationId);
-      return { status: "no-changes" as const, generation, changedFiles: [] as string[] };
+      const result = { status: "no-changes" as const, generation, changedFiles: [] as string[] };
+      if (workspace.mode === "cruising") this.completed.set(invocationId, result);
+      return result;
     }
     let result;
     try {
       result = this.store.commitMemoryChanges(input);
     } catch {
-      return workspace.failCommit();
+      const failed = workspace.failCommit();
+      if (workspace.mode === "cruising") this.completed.set(invocationId, failed);
+      return failed;
     }
     if (result.status === "committed") {
       // One successful durable commit ends Memory work for this invocation.
       // This also prevents a post-commit read from crossing the invocation's
       // immutable Memory snapshot boundary.
       this.workspaces.close(invocationId);
+      if (workspace.mode === "cruising") this.completed.set(invocationId, result);
       return result;
     }
     let latest;
     try {
       latest = this.store.getMemoryDirectory(projectId);
     } catch {
-      return workspace.failCommit();
+      const failed = workspace.failCommit();
+      if (workspace.mode === "cruising") this.completed.set(invocationId, failed);
+      return failed;
     }
     const decision = workspace.rejectCommit(result, latest);
-    return decision.status === "deferred"
+    const resolved = decision.status === "deferred"
       ? decision
       : {
           ...result,
@@ -97,5 +111,7 @@ export class MemoryService {
           files: result.files,
           requiredNextAction: "resolve-memory-conflict" as const
         };
+    if (resolved.status === "deferred" && workspace.mode === "cruising") this.completed.set(invocationId, resolved);
+    return resolved;
   }
 }

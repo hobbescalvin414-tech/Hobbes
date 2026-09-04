@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionJournal } from "./types";
 
-export const RUNTIME_JOURNAL_RETENTION_MS = 24 * 60 * 60 * 1_000;
+export const RUNTIME_JOURNAL_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 
 export type ContentRef = {
   id: string;

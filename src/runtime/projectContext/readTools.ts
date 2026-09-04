@@ -27,9 +27,9 @@ import {
   type ProjectContextReader
 } from "./data";
 
-const DEFAULT_TARGET_CHARS = 12_000;
-const MAX_TARGET_CHARS = 1_000_000;
-const DEFAULT_PAGE_SIZE = 25;
+const DEFAULT_TARGET_CHARS = 50_000;
+const MAX_TARGET_CHARS = 5_000_000;
+const DEFAULT_PAGE_SIZE = 100;
 const CHARS_PER_TOKEN = 3;
 
 const emptyInput = defineSchema("1", z.object({}).strict());
@@ -50,18 +50,18 @@ const rangeInput = defineSchema("1", z.object({
   targetChars: z.number().int().positive().max(MAX_TARGET_CHARS).optional()
 }).strict());
 const searchInput = defineSchema("1", z.object({
-  query: z.string().min(1).max(500),
-  documentIds: z.array(z.string().min(1)).max(100).optional(),
+  query: z.string().min(1).max(5_000),
+  documentIds: z.array(z.string().min(1)).max(1_000).optional(),
   cursor: z.string().min(1).optional(),
-  limit: z.number().int().positive().max(100).optional(),
-  contextBeforeChars: z.number().int().nonnegative().max(5_000).optional(),
-  contextAfterChars: z.number().int().nonnegative().max(5_000).optional()
+  limit: z.number().int().positive().max(1_000).optional(),
+  contextBeforeChars: z.number().int().nonnegative().max(20_000).optional(),
+  contextAfterChars: z.number().int().nonnegative().max(20_000).optional()
 }).strict());
 const annotationsInput = defineSchema("1", z.object({
   documentId: z.string().min(1).optional(),
   kinds: z.array(z.enum(["author-note", "author-intent"])).max(2).optional(),
   cursor: z.string().min(1).optional(),
-  limit: z.number().int().positive().max(100).optional()
+  limit: z.number().int().positive().max(1_000).optional()
 }).strict());
 const pageOutput = defineSchema("1", z.object({
   items: z.array(z.unknown()),

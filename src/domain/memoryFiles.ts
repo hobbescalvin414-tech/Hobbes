@@ -3,10 +3,10 @@ import type { LegacyProjectMemoryItem } from "./legacyMemory";
 export const MEMORY_INDEX_PATH = "MEMORY.md";
 export const EMPTY_MEMORY_INDEX = "# Project Memory\n";
 export const MEMORY_LIMITS = {
-  indexBytes: 8 * 1024,
-  topicBytes: 32 * 1024,
-  directoryBytes: 256 * 1024,
-  files: 64
+  indexBytes: 32 * 1024,
+  topicBytes: 128 * 1024,
+  directoryBytes: 2 * 1024 * 1024,
+  files: 256
 } as const;
 
 export type MemoryMode = "interactive" | "cruising" | "author" | "migration";
@@ -73,7 +73,7 @@ export type MemoryCommitResult =
     };
 
 export function validateMemoryPath(path: string): void {
-  if (path.length > 120) throw new Error("Memory path is too long");
+  if (path.length > 240) throw new Error("Memory path is too long");
   if (path === MEMORY_INDEX_PATH) return;
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(path)) {
     throw new Error("Memory path must be MEMORY.md or a lower-kebab-case Markdown filename");

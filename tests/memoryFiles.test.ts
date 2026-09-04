@@ -241,7 +241,7 @@ describe.each(stores)("$name Memory files", ({ create }) => {
       expectedGeneration: before.generation,
       changes: [
         { operation: "update", path: "MEMORY.md", expectedRevision: root.revision, content: "# Project Memory\n\n- oversized\n" },
-        { operation: "create", path: "oversized.md", content: "x".repeat(32 * 1024 + 1) }
+        { operation: "create", path: "oversized.md", content: "x".repeat(128 * 1024 + 1) }
       ]
     })).toThrow("size limit");
     expect(store.getMemoryDirectory(projectId)).toEqual(before);
@@ -357,7 +357,7 @@ describe("V9 Memory migration", () => {
     store.close();
 
     const migrated = new DatabaseSync(path, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     expect(migrated.prepare("SELECT id, status FROM project_memory_items ORDER BY id").all()).toEqual([
       { id: "active", status: "active" },
       { id: "old", status: "superseded" }

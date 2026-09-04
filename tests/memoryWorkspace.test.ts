@@ -70,7 +70,7 @@ describe("MemoryWorkspace", () => {
     const workspace = new MemoryWorkspace({ invocationId: "invocation", projectId: "project", mode: "interactive", base: directory() });
     workspace.read("MEMORY.md");
 
-    expect(() => workspace.write("MEMORY.md", "x".repeat(8 * 1024 + 1))).toThrow("size limit");
+    expect(() => workspace.write("MEMORY.md", "x".repeat(32 * 1024 + 1))).toThrow("size limit");
     expect(workspace.read("MEMORY.md", "staged")?.content).toBe(EMPTY_MEMORY_INDEX);
   });
 

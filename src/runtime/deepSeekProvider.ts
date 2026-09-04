@@ -106,10 +106,10 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
   ) {
     this.id = config.provider;
     this.model = config.model;
-    this.maxRetries = clampInteger(config.maxRetries ?? 2, 0, 5);
+    this.maxRetries = clampInteger(config.maxRetries ?? 3, 0, 5);
     this.retryBaseMs = clampInteger(config.retryBaseMs ?? 200, 1, 5_000);
-    this.responseStartTimeoutMs = clampInteger(config.responseStartTimeoutMs ?? 60_000, 1, 600_000);
-    this.streamIdleTimeoutMs = clampInteger(config.streamIdleTimeoutMs ?? 60_000, 1, 600_000);
+    this.responseStartTimeoutMs = clampInteger(config.responseStartTimeoutMs ?? 120_000, 1, 1_800_000);
+    this.streamIdleTimeoutMs = clampInteger(config.streamIdleTimeoutMs ?? 300_000, 1, 1_800_000);
   }
 
   capabilities(model: string): ProviderCapabilities {
@@ -276,10 +276,10 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
       await this.recordReasoning(context, chunks, "failed", finishReason, "provider-contract");
       throw new ProviderFailure("provider-contract", "Model provider stream ended before a complete response", false);
     }
-    if (finishReason === "length") {
+    if (finishReason === "length" && chunks.some((chunk) => (chunk.choices?.[0]?.delta?.tool_calls?.length ?? 0) > 0)) {
       this.accountFailedUsage(chunks, context);
       await this.recordReasoning(context, chunks, "failed", finishReason, "provider-contract");
-      throw new ProviderFailure("provider-contract", "Model provider response was truncated by its output limit", false);
+      throw new ProviderFailure("provider-contract", "Model provider truncated a tool call at its output limit", false);
     }
     try {
       const events = assembleChunks(chunks, responseId, finishReason);
@@ -469,8 +469,8 @@ export class DeepSeekChatAdapter extends OpenAICompatibleChatAdapter {
 }
 
 export function deepSeekCapabilities(
-  contextWindow = 64_000,
-  maxOutputTokens = 8_192,
+  contextWindow = 128_000,
+  maxOutputTokens = 64_000,
   hasPricing = false,
   model = "deepseek-chat"
 ): ProviderCapabilities {

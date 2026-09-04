@@ -8,7 +8,9 @@ const configSchema = z.object({
   baseURL: z.url(),
   model: z.string().trim().min(1),
   apiKey: z.string().trim().min(1),
-  maxRetries: z.number().int().min(0).max(2).optional(),
+  maxRetries: z.number().int().min(0).max(5).optional(),
+  contextWindow: z.number().int().positive().optional(),
+  maxOutputTokens: z.number().int().positive().optional(),
   runtimeCapabilities: z.object({
     nativeTools: z.boolean(),
     toolChoice: z.array(z.enum(["auto", "required", "specific", "none"])).min(1),
@@ -35,6 +37,8 @@ export type RuntimeModelConfig = {
   model: string;
   apiKey: string;
   maxRetries?: number;
+  contextWindow?: number;
+  maxOutputTokens?: number;
   runtimeCapabilities?: z.infer<typeof configSchema>["runtimeCapabilities"];
 };
 

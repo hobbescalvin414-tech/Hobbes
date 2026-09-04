@@ -631,9 +631,6 @@ export class AgentRuntime {
     }
     if (!responseStarted) throw new RuntimeError("provider-contract", "Provider stream ended before response-start");
     if (!responseEnded || !finishReason) throw new RuntimeError("provider-contract", "Provider stream ended before response-end");
-    if (finishReason === "length") {
-      throw new RuntimeError("provider-contract", "Provider response was truncated by its output limit");
-    }
     if (finishReason === "cancelled") {
       throw new RuntimeError("cancelled", "Provider response was cancelled");
     }
@@ -655,6 +652,9 @@ export class AgentRuntime {
       return { type: "tool_call", providerIndex: block.providerIndex, callId: block.callId, toolName: block.toolName, rawInput: block.text, parsedInput, parseError, completeness: "complete" };
     });
     const calls = content.filter((block): block is ToolCallBlock => block.type === "tool_call");
+    if (finishReason === "length" && calls.length > 0) {
+      throw new RuntimeError("provider-contract", "Provider truncated a tool call at its output limit");
+    }
     const callIds = new Set<string>();
     for (const call of calls) {
       if (!call.callId || !call.toolName) {

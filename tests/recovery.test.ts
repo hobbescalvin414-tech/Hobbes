@@ -162,8 +162,9 @@ describe("ContextRecovery", () => {
     const { recovery } = fixture(async () => ({ inputTokens: 4_000 }));
     const oversized = request([system, ...round("one", "x".repeat(1_000)), ...round("two", "y".repeat(1_000))]);
 
-    await expect(recovery.prepare(oversized, true)).rejects.toMatchObject({ code: "context-exhausted" });
-    await expect(recovery.prepare(oversized, true)).rejects.toMatchObject({ code: "context-exhausted" });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await expect(recovery.prepare(oversized, true)).rejects.toMatchObject({ code: "context-exhausted" });
+    }
     await expect(recovery.prepare(oversized, true)).rejects.toMatchObject({ code: "compaction-circuit-open" });
   });
 

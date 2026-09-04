@@ -13,7 +13,7 @@ const anchorSchema = z.object({
 }).strict();
 
 const questionInputSchema = defineSchema("1", z.object({
-  difficulty: z.string().min(1).max(4_000),
+  difficulty: z.string().min(1).max(20_000),
   selectedText: z.string().min(1).max(1_000_000),
   nearbyText: z.string().max(1_000_000),
   anchor: anchorSchema
@@ -23,19 +23,19 @@ const noteInputSchema = defineSchema("1", z.object({
   difficulty: z.string().min(1).max(4_000),
   selectedText: z.string().min(1).max(1_000_000),
   nearbyText: z.string().max(1_000_000),
-  recognition: z.string().min(1).max(1_200),
-  question: z.string().min(1).max(1_200),
-  authorAnswer: z.string().min(1).max(4_000),
+  recognition: z.string().min(1).max(10_000),
+  question: z.string().min(1).max(10_000),
+  authorAnswer: z.string().min(1).max(20_000),
   anchor: anchorSchema
 }).strict());
 
 const questionResultSchema = defineSchema("1", z.object({
-  recognition: z.string().trim().min(1).max(1_200),
-  question: z.string().trim().min(1).max(1_200)
+  recognition: z.string().trim().min(1).max(10_000),
+  question: z.string().trim().min(1).max(10_000)
 }).strict());
 
 const noteResultSchema = defineSchema("1", z.object({
-  note: z.string().trim().min(1).max(1_200)
+  note: z.string().trim().min(1).max(10_000)
 }).strict());
 
 export type StuckQuestionTaskInput = {
@@ -117,7 +117,7 @@ export const stuckQuestionTask: TaskProfile<StuckQuestionTaskInput, StuckQuestio
   },
   providerRequirements: ["native-tools", "required-tool-choice"],
   activityMappingKey: "stuck-question",
-  turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
+  turns: { maxToolTurns: 32, maxTerminalAttempts: 8, proseResponse: "finalize" }
 };
 
 export const stuckNoteTask: TaskProfile<StuckNoteTaskInput, StuckNoteResult> = {
@@ -145,7 +145,7 @@ export const stuckNoteTask: TaskProfile<StuckNoteTaskInput, StuckNoteResult> = {
   },
   providerRequirements: ["native-tools", "required-tool-choice"],
   activityMappingKey: "stuck-note",
-  turns: { maxToolTurns: 16, maxTerminalAttempts: 3, proseResponse: "finalize" }
+  turns: { maxToolTurns: 32, maxTerminalAttempts: 8, proseResponse: "finalize" }
 };
 
 function grant(toolName: string, access: ToolGrant["access"][number]): ToolGrant {

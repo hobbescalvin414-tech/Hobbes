@@ -92,7 +92,7 @@ describe("runtime persistence", () => {
       occurredAt: "2026-08-30T00:00:02.000Z"
     });
 
-    expect(await store.deleteExpiredJournals(new Date("2026-09-01T00:00:00.000Z"))).toBe(1);
+    expect(await store.deleteExpiredJournals(new Date("2026-09-07T00:00:02.000Z"))).toBe(1);
     expect(await store.readContent(ref)).toBeNull();
     expect(await store.readAudit("invocation-1")).toHaveLength(1);
     store.close();
@@ -174,7 +174,7 @@ describe("runtime persistence", () => {
     store.close();
 
     const reopened = new DatabaseSync(path);
-    expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     expect(reopened.prepare("SELECT title, revision FROM documents WHERE id = 'document'").get())
       .toEqual({ title: "D", revision: 7 });
     reopened.close();
@@ -206,7 +206,7 @@ describe("runtime persistence", () => {
       store.close();
 
       const reopened = new DatabaseSync(path);
-      expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+      expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
       expect(reopened.prepare("SELECT content_json, revision FROM documents WHERE id = 'legacy-document'").get())
         .toEqual({
           content_json: JSON.stringify({ schemaVersion: 1, value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "preserved" }] }] } }),

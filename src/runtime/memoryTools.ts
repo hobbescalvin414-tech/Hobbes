@@ -6,19 +6,19 @@ import type { ToolContext, ToolDefinition } from "./types";
 
 const emptyInput = defineSchema("1", z.object({}).strict());
 const pathInput = defineSchema("1", z.object({
-  path: z.string().min(1).max(120),
+  path: z.string().min(1).max(240),
   view: z.enum(["base", "latest", "staged"]).optional()
 }).strict());
-const writeInput = defineSchema("1", z.object({ path: z.string().min(1).max(120), content: z.string() }).strict());
+const writeInput = defineSchema("1", z.object({ path: z.string().min(1).max(240), content: z.string() }).strict());
 const editInput = defineSchema("1", z.object({
-  path: z.string().min(1).max(120),
+  path: z.string().min(1).max(240),
   edits: z.array(z.object({
     oldText: z.string().min(1),
     newText: z.string(),
     replaceAll: z.boolean().optional()
-  }).strict()).min(1).max(100)
+  }).strict()).min(1).max(1_000)
 }).strict());
-const deleteInput = defineSchema("1", z.object({ path: z.string().min(1).max(120) }).strict());
+const deleteInput = defineSchema("1", z.object({ path: z.string().min(1).max(240) }).strict());
 
 const sourceVersion = z.object({ source: z.string(), id: z.string(), revision: z.number().int().nonnegative() }).strict();
 const listOutput = defineSchema("2", z.object({

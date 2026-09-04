@@ -13,7 +13,7 @@ import type {
   ToolResultMessage
 } from "./types";
 
-const TOOL_DEADLINE_MS = 60_000;
+const TOOL_DEADLINE_MS = 5 * 60_000;
 
 type AppendEvent = (type: string, payload: JsonValue) => Promise<void>;
 type EmitActivity = (event: RuntimeActivityEvent) => void;
