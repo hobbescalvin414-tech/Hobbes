@@ -78,6 +78,8 @@ Each project defaults to cruising off. After the author explicitly enables quiet
 
 Starting Stuck preempts current cruising work and waits for its private workspace to be cleaned before the interactive snapshot is created. A fully committed Memory change set remains; an uncommitted workspace is discarded. Continuing to write and save does not cancel an already running cruise Invocation.
 
+Long-running Invocations may compress older completed tool rounds when their model context approaches the configured Provider limit. This maintenance is invisible to the author, preserves the current author input and source identities, and treats the generated summary only as low-authority working continuity. When exact or current source detail matters, Hobbes must reread the author-owned source rather than treat the summary as manuscript fact.
+
 ### Later modes
 
 Return briefs, focused review, optional generated prose, reader-understanding views, AI comments, and companion cruising remain product directions, not current capabilities. Sharp criticism is an explicit report lens. One project has one stable companion persona; reader, editor, teacher, and critic are lenses rather than separate personalities.

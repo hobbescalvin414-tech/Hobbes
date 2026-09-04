@@ -4,7 +4,7 @@ This file records the current candidate state. Protected long-term direction liv
 
 ## Status
 
-The current candidate combines Agent Runtime V1, project-scoped Agent Memory, the writing-experience, StoryInfo, recoverable wastebasket, architecture-health increments, and the quiet-cruising foundation. Automated verification currently passes 278 tests with 6 intentionally skipped manual tests; TypeScript, lint, production build, and diff checks pass. The previously recorded six real DeepSeek smoke cases remain the latest Provider validation; quiet cruising still needs real-manuscript acceptance.
+The current candidate combines Agent Runtime V1, project-scoped Agent Memory, the writing-experience, StoryInfo, recoverable wastebasket, architecture-health increments, the quiet-cruising foundation, Chinese model-facing prompts, and threshold-based semantic context compression. Automated verification currently passes 299 tests with 6 intentionally skipped manual tests; TypeScript, lint, production build, and diff checks pass. The previously recorded six real DeepSeek smoke cases remain the latest Provider validation; quiet cruising and semantic compaction still need real-manuscript and real-Provider acceptance.
 
 Agent Memory and the DeepSeek V4 long-running interaction have received author-run behavioral verification. The quiet-cruising foundation is automated-test complete but has not yet received real-manuscript or real-Provider acceptance. Broader writing, recovery, privacy, performance, and cross-platform acceptance are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
 
@@ -55,14 +55,16 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 - The flow cannot use manuscript search.
 - Both interactive phases may selectively recall and maintain project-scoped virtual Markdown Memory without delaying or invalidating their primary result.
 - Packaged Renderer DTOs and author-facing panels do not expose model, Provider, token, invocation, tool, or loop diagnostics. Unpackaged builds provide an explicit local developer panel for current-session Runtime, scheduling, and reasoning diagnostics.
-- Provider-aware manuscript admission sends at most 50,000 Unicode code points and records exact fragment ranges.
+- Provider-aware manuscript admission sends at most 200,000 Unicode code points and records exact fragment ranges.
 - DeepSeek native SSE, retries, cancellation, schema repair, terminal preparation, evidence, journaling, ContentRefs, and content-free audit.
 - DeepSeek V4 Pro keeps Thinking enabled while adapter-declared `required` and terminal-specific semantics use Provider `auto`, Runtime protocol repair, a terminal-only tool surface, and bounded finalization attempts. Multi-round `reasoning_content` is returned only through the DeepSeek continuation boundary and remains outside Renderer activity and durable Audit.
 - Provider liveness uses a 60-second response-start timeout and a separately reset 60-second chunk-idle timeout, so active long-running reasoning is not capped by an absolute response deadline. Transparent retries are limited to transport failures before any response headers arrive; HTTP responses and started streams are never retried transparently, and incomplete attempts cannot commit partial reasoning or tool calls.
-- Stuck Task Profiles allow 16 ordinary tool turns, switch immediately to terminal-only after prose-only output, and bound terminal repair to three attempts. Ordinary tools remain available for relevant manuscript verification, relationship tracing, and Memory reads without a global must-call-tool rule.
+- Stuck Task Profiles allow 32 ordinary tool turns, switch immediately to terminal-only after prose-only output, and bound terminal repair to eight attempts. Ordinary tools remain available for relevant manuscript verification, relationship tracing, and Memory reads without a global must-call-tool rule.
 - Content-free waiting, reasoning, and responding progress drives low-attention activity and prevents active streams from being mislabeled as idle. Specific tool activity remains more informative, and progress is excluded from durable Journal and Audit content.
 - Unpackaged development builds retain DeepSeek reasoning in a private local NDJSON log for prompt diagnosis, including failed attempts, and surface it with structured Runtime and scheduling events in a development-only panel; packaged builds do not provide either path, and API keys, tool arguments, and raw Provider bodies remain excluded.
-- Invalid or mixed terminal calls consume the same bounded three-attempt repair budget as other terminal-finalization failures.
+- Invalid or mixed terminal calls consume the same bounded eight-attempt repair budget as other terminal-finalization failures.
+- Production model-facing objectives, instructions, tool descriptions, repair/finalization text, Memory guidance, tool-result guidance, and compaction prompts are Chinese; protocol identifiers and schema fields remain stable. A regression test covers the production prompt and tool-description surface.
+- Context pressure is measured against the configured or Provider-profile window with output capacity reserved. Successful Provider usage anchors subsequent measurements; at 90% of effective input capacity, the Runtime externalizes large tool results and may run one dedicated semantic compaction request over older complete tool rounds. A deterministic manifest preserves source versions, authority, tool-call/result identity, hashes, ContentRefs, Evidence IDs, remaining work, and terminal requirements. The summary is low-authority user context and explicitly requires rereading exact or current sources.
 
 ### Agent Memory
 
@@ -88,16 +90,16 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 
 ### Persistence and security
 
-- SQLite V7 for projects, structure versions, StoryInfo, device preferences, recovery, and unique chapter ordering; V8 recoverable Document/annotation state; V9 virtual Memory files, revisions, generations, tombstones, and atomic change sets; and V10 cruise settings, state, and task checkpoints.
+- SQLite V7 for projects, structure versions, StoryInfo, device preferences, recovery, and unique chapter ordering; V8 recoverable Document/annotation state; V9 virtual Memory files, revisions, generations, tombstones, and atomic change sets; V10 cruise settings, state, and task checkpoints; and V11 configurable cruise intervals.
 - Pre-migration SQLite-aware backup and integrity validation.
 - Deterministic upgrade from V6 without changing manuscript JSON, IDs, revisions, annotations, or anchors.
 - Strict, sender-validated IPC and a narrow preload API.
 - Missing or invalid model configuration never disables writing or saving.
-- Expired Runtime Journals are cleaned at startup and hourly without affecting primary task or manuscript persistence.
+- Runtime Journals expire after seven days and are cleaned at startup and hourly without affecting primary task or manuscript persistence.
 
 ## Verification recorded
 
-- Unit and integration tests: 278 passed, 6 skipped.
+- Unit and integration tests: 299 passed, 6 skipped.
 - Real DeepSeek smoke suite: 6 passed.
 - Production-shaped DeepSeek V4 interaction: completed successfully in 66.5 seconds across two requests with 3,366 output tokens.
 - Author-run Agent Memory interaction: behavior accepted.
@@ -107,6 +109,7 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 - `git diff --check`: passed.
 - Two independent review rounds completed; reported correctness, isolation, offset, cursor, conflict, and renderer-race findings were addressed.
 - Architecture-health review completed; recovery races, pending title persistence, exact selection validation, terminal repair accounting, Journal retention cleanup, and legacy Memory clear behavior were addressed without a schema migration.
+- Context-runtime review completed; semantic compression keeps canonical replacement atomic, preserves complete tool rounds and deterministic identities, propagates cancellation, and cannot commit staged Memory or block manuscript saving.
 
 ## Product acceptance remaining
 
@@ -121,6 +124,7 @@ Manual acceptance should cover:
 7. Display presets and dense/long annotation layouts.
 8. The complete two-turn “和 Hobbes 交换一下意见” flow on *The Lake*, including outbound context inspection and confirmation that saving changes only `author-note`.
 9. Windows packaging and behavior; current development and validation are primarily on macOS.
+10. Real-Provider long-context runs that cross the 90% threshold, including compression success, proactive compression failure, and physical-limit failure without affecting manuscript saving.
 
 The immediate product phase is sustained author dogfood on *The Lake*, including quiet Memory cruising and Stuck preemption, then the full verification and integration gate before merging.
 

@@ -3,5 +3,7 @@
   "baseURL": "https://api.deepseek.com",
   "model": "deepseek-v4-pro",
   "apiKey": "replace-with-your-api-key",
-  "maxRetries": 2
+  "maxRetries": 2,
+  "contextWindow": 128000,
+  "maxOutputTokens": 64000
 }

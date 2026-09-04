@@ -40,7 +40,7 @@ Separate Invocations do not inherit hidden reasoning, Provider state, tool histo
 - The declared primary terminal action must be called alone and is the only successful completion path.
 - Provider-specific types and partial streaming state remain inside the Provider adapter.
 
-Provider capabilities distinguish tool choices accepted natively by the wire API from explicit adapter fallbacks. A Provider that accepts only `auto` may declare bounded Runtime enforcement for canonical `required` or `specific` semantics; the Runtime still rejects prose-only completion, and terminal preparation exposes only the primary terminal action. Prose-only, invalid-terminal, and mixed-terminal repair share the same bound of three terminal attempts.
+Provider capabilities distinguish tool choices accepted natively by the wire API from explicit adapter fallbacks. A Provider that accepts only `auto` may declare bounded Runtime enforcement for canonical `required` or `specific` semantics; the Runtime still rejects prose-only completion, and terminal preparation exposes only the primary terminal action. Prose-only, invalid-terminal, and mixed-terminal repair share the same bound of eight terminal attempts for the current Stuck profiles.
 
 Provider reasoning is private continuation state. Canonical assistant envelopes may retain it when a Provider requires it for later tool rounds, and the owning adapter may return it to that same Provider. It must not be projected into Renderer results, activity, durable Audit, or user-visible output.
 
@@ -52,7 +52,7 @@ Provider attempts are committed atomically. Response-start timeout, stream-idle 
 
 Task Profiles declare objective, prompt sections, Context Contributors, available sources, tool grants, Provider requirements, activity mapping, and one terminal schema. They do not implement a custom loop or infrastructure policy.
 
-Task Profiles also declare a bounded turn policy. Stuck permits 16 assistant turns containing ordinary tools. A prose-only assistant response moves the next request directly to terminal-only mode, as does reaching the ordinary-tool limit. Terminal-only mode exposes only the primary terminal action and allows at most three attempts; the terminal action must still be called alone. Ordinary tools are optional and should be used only to gather relevant context, verify manuscript understanding, trace characters or narrative relationships, or read relevant Memory.
+Task Profiles also declare a bounded turn policy. Stuck permits 32 assistant turns containing ordinary tools. A prose-only assistant response moves the next request directly to terminal-only mode, as does reaching the ordinary-tool limit. Terminal-only mode exposes only the primary terminal action and allows at most eight attempts; the terminal action must still be called alone. Ordinary tools are optional and should be used only to gather relevant context, verify manuscript understanding, trace characters or narrative relationships, or read relevant Memory.
 
 Model-facing actions must be bounded, coherent, and locally validatable. Programs generate IDs, revisions, authority, evidence, provenance, persistence state, deduplication, and final object assembly.
 
@@ -78,13 +78,15 @@ Trashed Documents and annotations are outside active project snapshots and must 
 
 ## Context pressure and evidence
 
-The Runtime accounts for Provider tokens, reserves output capacity, externalizes large results through local ContentRefs, reduces old tool results, and compacts only at complete tool-round boundaries. Compaction preserves objective, authority, source versions, tool-call/result pairs, evidence identity, and remaining work.
+The Runtime uses explicit Provider window limits, reserves output capacity, and measures the complete outbound request. Reported Provider input usage is the exact anchor after a successful request; when no count API or usage anchor is available, the adapter marks and uses a conservative estimate. Large tool results are externalized through local ContentRefs before semantic compaction is considered.
+
+At 90% of effective input capacity, older complete tool rounds may be summarized by one dedicated model request with no ordinary tools. The Runtime, not the model, constructs the identity manifest containing tool-call/result pairing, status, result hashes, authority, source versions, Evidence IDs, ContentRefs, prior-summary identities, remaining work, and the primary terminal requirement. The resulting summary is low-authority continuation context, not a system instruction or source fact, and requires rereading current or exact sources when needed. Canonical history is replaced only after a non-empty schema-valid summary fits the physical limit. Proactive compaction failure leaves history unchanged; physical overflow fails only that Invocation. Cancellation propagates, Memory staging is not committed by compaction, and complete tool-call/result units are never split.
 
 EvidenceRecords are issued by the Runtime only for content actually visible to the model. Models do not generate evidence IDs, revisions, authority, usage, or provenance.
 
 ## Journal, Audit, and activity
 
-- The Execution Journal is local, content-bearing, short-lived recovery state. It expires after 24 hours and is cleaned at application startup and hourly while the application remains open.
+- The Execution Journal is local, content-bearing, short-lived recovery state. It expires after seven days and is cleaned at application startup and hourly while the application remains open.
 - ContentRefs follow their owning Journal's retention and are not product artifacts.
 - The durable Audit Log is content-free and may contain identifiers, versions, hashes, sizes, timing, usage, tool names, status, and error codes.
 - Audit and trace failures are best-effort and cannot change task results or commit authority.

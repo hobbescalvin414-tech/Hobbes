@@ -315,6 +315,7 @@ A deferred result states explicitly that nothing was committed. Interactive Task
 - Memory read failure may reduce context quality but does not disable writing or saving.
 - Memory write, validation, conflict, or persistence failure cannot invalidate a valid primary Task result.
 - Provider cancellation or Task failure discards the private Memory workspace.
+- Semantic context compression receives no Memory tools and cannot commit staged Memory; its summary remains low-authority Invocation context rather than durable Memory.
 - No failed commit may leave a partial document update.
 - Audit and UI notification failure do not change Memory commit authority.
 - Main manuscript, StoryInfo, and author annotation persistence never depend on a Memory transaction succeeding.
@@ -383,7 +384,7 @@ Existing active Memory items must be migrated without loss into a legacy or gene
 ## 15. First-version non-goals
 
 - companion cruising, derived-view cruising, or broader cruising artifacts;
-- turn-end extraction or a separate Memory-maintenance model call;
+- turn-end extraction or an automatic post-task Memory model call; quiet cruising uses its own explicitly scheduled bounded Task Profile;
 - user-level or cross-project memory;
 - embeddings, vector search, or a knowledge graph;
 - a general Skill/plugin framework;
@@ -425,7 +426,7 @@ Tests must cover:
 - directory creation/deletion conflicts use generation checks;
 - base/latest/staged views support one semantic retry;
 - a fourth conflict defers Memory work and still completes the primary Task;
-- interactive and cruising work may overlap without cancelling each other;
+- interactive work preempts cruising, waits for workspace cleanup, and preserves only a fully committed atomic change set;
 - provider or persistence failure does not affect manuscript editing, saving, or the primary result;
 - trashed content and other projects cannot enter Memory reads or writes;
 - clearing Memory leaves manuscript, StoryInfo, and annotations unchanged;
@@ -456,7 +457,7 @@ The approved design leaves these details to implementation planning:
 
 Implementation decisions:
 
-1. `MEMORY.md` is limited to 8 KiB, one topic file to 32 KiB, the directory to 256 KiB, and active files to 64.
+1. `MEMORY.md` is limited to 32 KiB, one topic file to 128 KiB, the directory to 2 MiB, and active files to 256.
 2. Rename is represented as create-plus-delete inside one atomic change set.
 3. Both existing Stuck Task Profiles receive Memory read and write grants.
 4. The first version exposes no history or undo UI.
