@@ -189,7 +189,7 @@ describe("RuntimeStuckService", () => {
     });
     const firstInvocationId = provider.requests[0].invocationId;
 
-    expect(() => memory.list(firstInvocationId, document.projectId)).toThrow("workspace is unavailable");
+    expect(() => memory.list(firstInvocationId, document.projectId)).toThrow("没有可用的 Memory workspace");
     expect(store.getMemoryDirectory(document.projectId).files).toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "MEMORY.md", content: expect.stringContaining("phase-one-observation.md") }),
       expect.objectContaining({ path: "phase-one-observation.md", content: expect.stringContaining("repeatedly pauses") })
@@ -200,9 +200,9 @@ describe("RuntimeStuckService", () => {
     const secondReadResult = provider.requests[5].messages.find((message) =>
       message.role === "tool" && message.callId === "read-original-index"
     );
-    expect(JSON.stringify(secondReadResult)).toContain("# Project Memory");
+    expect(JSON.stringify(secondReadResult)).toContain("# 项目 Memory");
     expect(JSON.stringify(secondReadResult)).not.toContain("phase-one-observation.md");
-    expect(() => memory.list(provider.requests[4].invocationId, document.projectId)).toThrow("workspace is unavailable");
+    expect(() => memory.list(provider.requests[4].invocationId, document.projectId)).toThrow("没有可用的 Memory workspace");
   });
 
   it("keeps untrusted Memory text out of system instructions and cannot expand tool grants", async () => {

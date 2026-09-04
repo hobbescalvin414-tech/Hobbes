@@ -112,7 +112,7 @@ export const stuckQuestionTask: TaskProfile<StuckQuestionTaskInput, StuckQuestio
   tools: [...questionReadGrants, ...memoryToolGrants()],
   primaryTerminal: {
     name: "present_stuck_question",
-    description: "Present one grounded recognition and one consequential question to the author.",
+    description: "向作者提交一条有正文依据的具体识别，以及一个真正影响方向的问题。",
     input: questionResultSchema
   },
   providerRequirements: ["native-tools", "required-tool-choice"],
@@ -140,7 +140,7 @@ export const stuckNoteTask: TaskProfile<StuckNoteTaskInput, StuckNoteResult> = {
   tools: memoryToolGrants(),
   primaryTerminal: {
     name: "propose_marginal_note",
-    description: "Propose one concise marginal note for the author to explicitly save or discard.",
+    description: "提交一条简洁的候选文边标注，供作者明确保存或放弃。",
     input: noteResultSchema
   },
   providerRequirements: ["native-tools", "required-tool-choice"],

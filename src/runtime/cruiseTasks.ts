@@ -38,7 +38,7 @@ export const memoryMaintenanceTask: TaskProfile<Record<string, never>, MemoryMai
   tools: [...readGrants, ...memoryToolGrants()],
   primaryTerminal: {
     name: "finish_memory_maintenance",
-    description: "Finish this bounded Memory maintenance invocation after the Memory commit decision is known.",
+    description: "在 Memory 提交结果明确后结束这次有界维护调用。",
     input: resultSchema
   },
   providerRequirements: ["native-tools", "required-tool-choice"],

@@ -33,7 +33,7 @@ export function createStoreProjectReader(store: Store): ProjectContextReader {
 
 export function readProject(reader: ProjectContextReader, project: ProjectContext): ProjectData {
   const data = project.snapshot ? structuredClone(project.snapshot) : reader.read(project.projectId);
-  if (data.project.id !== project.projectId) throw new Error("Project snapshot belongs to a different project");
+  if (data.project.id !== project.projectId) throw new Error("项目快照属于另一个项目");
   currentDocument(data, project);
   return data;
 }
@@ -43,21 +43,21 @@ export function safeRead(reader: ProjectContextReader, project: ProjectContext) 
   catch (cause) {
     return {
       ok: false as const,
-      error: invalid("stale-project-context", cause instanceof Error ? cause.message : "Project context is invalid")
+      error: invalid("stale-project-context", cause instanceof Error ? cause.message : "项目上下文无效")
     };
   }
 }
 
 export function currentDocument(data: ProjectData, project: ProjectContext): Document {
   const document = data.documents.find((item) => item.id === project.currentDocumentId && item.projectId === project.projectId);
-  if (!document) throw new Error("Current document is not in the current project");
-  if (document.revision !== project.currentDocumentRevision) throw new Error("Current document revision is stale");
+  if (!document) throw new Error("当前文档不属于当前项目");
+  if (document.revision !== project.currentDocumentRevision) throw new Error("当前文档版本已过期");
   return document;
 }
 
 export function projectDocument(data: ProjectData, documentId: string): Document {
   const document = data.documents.find((item) => item.id === documentId && item.projectId === data.project.id);
-  if (!document) throw new Error("Document is not in the current project");
+  if (!document) throw new Error("文档不属于当前项目");
   return document;
 }
 
@@ -117,8 +117,8 @@ export function selectionAnchor(input: unknown, document: Document, text: string
   const nested = value.anchor && typeof value.anchor === "object" ? value.anchor as Record<string, unknown> : undefined;
   const documentId = stringValue(nested?.documentId) || stringValue(value.documentId);
   const revision = numberValue(nested?.revision) ?? numberValue(value.documentRevision);
-  if (documentId && documentId !== document.id) throw new Error("Selection anchor belongs to a different document");
-  if (revision !== undefined && revision !== document.revision) throw new Error("Selection anchor revision is stale");
+  if (documentId && documentId !== document.id) throw new Error("选区锚点属于另一个文档");
+  if (revision !== undefined && revision !== document.revision) throw new Error("选区锚点版本已过期");
   const explicitPosition = numberValue(value.selectionStart);
   const proseMirrorPosition = numberValue(nested?.from) ?? numberValue(value.from);
   const position = explicitPosition ?? (proseMirrorPosition === undefined
@@ -141,7 +141,7 @@ export function selectionAnchor(input: unknown, document: Document, text: string
       }
     }
   }
-  if (occurrences.length === 0) throw new Error("Selection does not match the current document");
+  if (occurrences.length === 0) throw new Error("选区与当前文档不匹配");
   return occurrences.reduce((nearest, candidate) =>
     Math.abs(candidate - position) < Math.abs(nearest - position) ? candidate : nearest
   );
@@ -219,7 +219,7 @@ export function blockIndex(value: string | undefined, fallback: number, length: 
   if (!value) return fallback;
   const match = /^block-(\d+)$/.exec(value);
   const index = match ? Number(match[1]) : -1;
-  if (!Number.isInteger(index) || index < 0 || index >= length) throw new Error(`Unknown block ID: ${value}`);
+  if (!Number.isInteger(index) || index < 0 || index >= length) throw new Error(`未知段落 ID：${value}`);
   return index;
 }
 
@@ -274,14 +274,14 @@ export function parseCursor(value: string | undefined, tool: string, projectId: 
   if (!value) return undefined;
   let encoded: EncodedCursor;
   try { encoded = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as EncodedCursor; }
-  catch { throw new Error("Cursor is invalid"); }
+  catch { throw new Error("游标无效"); }
   const { digest, ...cursor } = encoded;
   const expected = cursorDigest(cursor);
-  if (typeof digest !== "string" || !safeDigestEqual(digest, expected)) throw new Error("Cursor integrity check failed");
+  if (typeof digest !== "string" || !safeDigestEqual(digest, expected)) throw new Error("游标完整性校验失败");
   if (cursor.version !== 1 || cursor.tool !== tool || cursor.projectId !== projectId || cursor.fingerprint !== fingerprint) {
-    throw new Error("Cursor is stale or belongs to a different query");
+    throw new Error("游标已过期或属于另一个查询");
   }
-  if (!Number.isInteger(cursor.offset) || cursor.offset < 0) throw new Error("Cursor offset is invalid");
+  if (!Number.isInteger(cursor.offset) || cursor.offset < 0) throw new Error("游标偏移量无效");
   return cursor;
 }
 

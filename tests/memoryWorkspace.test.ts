@@ -33,7 +33,7 @@ describe("MemoryWorkspace", () => {
       base: directory([{ path: "plot.md", content: "old" }])
     });
 
-    expect(() => workspace.write("plot.md", "new")).toThrow("Read plot.md before changing it");
+    expect(() => workspace.write("plot.md", "new")).toThrow("修改前请先读取 plot.md");
     expect(workspace.read("plot.md")?.content).toBe("old");
     expect(workspace.write("plot.md", "new")).toBe("replace");
     expect(workspace.read("plot.md", "base")?.content).toBe("old");
@@ -44,7 +44,7 @@ describe("MemoryWorkspace", () => {
     const workspace = new MemoryWorkspace({ invocationId: "invocation", projectId: "project", mode: "interactive", base: directory() });
     workspace.list();
     workspace.write("characters.md", "# Characters\n");
-    expect(() => workspace.commitInput()).toThrow("must update MEMORY.md");
+    expect(() => workspace.commitInput()).toThrow("必须在同一次提交中更新 MEMORY.md");
 
     workspace.read("MEMORY.md");
     workspace.write("MEMORY.md", "# Project Memory\n\n- [Characters](characters.md)\n");
@@ -62,7 +62,7 @@ describe("MemoryWorkspace", () => {
       base: directory([{ path: "plot.md", content: "bell bell" }])
     });
     workspace.read("plot.md");
-    expect(() => workspace.edit("plot.md", [{ oldText: "bell", newText: "lake" }])).toThrow("not unique");
+    expect(() => workspace.edit("plot.md", [{ oldText: "bell", newText: "lake" }])).toThrow("不唯一");
     expect(workspace.edit("plot.md", [{ oldText: "bell", newText: "lake", replaceAll: true }])).toBe("lake lake");
   });
 
@@ -70,7 +70,7 @@ describe("MemoryWorkspace", () => {
     const workspace = new MemoryWorkspace({ invocationId: "invocation", projectId: "project", mode: "interactive", base: directory() });
     workspace.read("MEMORY.md");
 
-    expect(() => workspace.write("MEMORY.md", "x".repeat(32 * 1024 + 1))).toThrow("size limit");
+    expect(() => workspace.write("MEMORY.md", "x".repeat(32 * 1024 + 1))).toThrow("大小限制");
     expect(workspace.read("MEMORY.md", "staged")?.content).toBe(EMPTY_MEMORY_INDEX);
   });
 
@@ -115,7 +115,7 @@ describe("MemoryWorkspace", () => {
     expect(result).toMatchObject({ status: "conflict", conflictCount: 1, retryAllowed: true });
     expect(workspace.read("plot.md", "base")?.content).toBe("base");
     expect(workspace.read("plot.md", "latest")?.content).toBe("latest");
-    expect(() => workspace.read("MEMORY.md", "latest")).toThrow("limited to files reported");
+    expect(() => workspace.read("MEMORY.md", "latest")).toThrow("只能读取上一次冲突报告的文件");
     expect(workspace.read("plot.md", "staged")?.content).toBe("staged");
     expect(workspace.commitInput()?.changes).toContainEqual({ operation: "update", path: "plot.md", expectedRevision: 5, content: "staged" });
   });
@@ -136,7 +136,7 @@ describe("MemoryWorkspace", () => {
     expect(workspace.rejectCommit(conflict, latest)).toMatchObject({ conflictCount: 2, retryAllowed: true });
     expect(workspace.rejectCommit(conflict, latest)).toMatchObject({ conflictCount: 3, retryAllowed: "important-only" });
     expect(workspace.rejectCommit(conflict, latest)).toMatchObject({ status: "deferred", conflictCount: 4, retryAllowed: false });
-    expect(() => workspace.write("plot.md", "again")).toThrow("disabled");
+    expect(() => workspace.write("plot.md", "again")).toThrow("已禁用 Memory 写入");
     expect(workspace.read("plot.md", "staged")?.content).toBe("staged");
   });
 
@@ -236,9 +236,9 @@ describe("MemoryService", () => {
       code: "memory-persistence-failed",
       retryAllowed: false,
       committed: false,
-      message: expect.stringContaining("primary task result")
+      message: expect.stringContaining("主要任务结果")
     });
-    expect(() => service.write("agent", "project", "plot.md", "retry")).toThrow("disabled");
+    expect(() => service.write("agent", "project", "plot.md", "retry")).toThrow("已禁用 Memory 写入");
   });
 });
 
@@ -261,7 +261,7 @@ describe("Memory tools", () => {
     expect(listed).toMatchObject({
       status: "ok",
       memoryState: "empty",
-      message: expect.stringContaining("Project Memory is empty"),
+      message: expect.stringContaining("项目 Memory 为空"),
       files: [expect.objectContaining({ path: "MEMORY.md", revision: 1 })]
     });
     expect(JSON.stringify(listed)).not.toContain(EMPTY_MEMORY_INDEX);
@@ -270,7 +270,7 @@ describe("Memory tools", () => {
     expect(read).toMatchObject({
       status: "empty",
       memoryState: "empty",
-      message: expect.stringContaining("not merely unread"),
+      message: expect.stringContaining("确实为空"),
       authority: "project-memory"
     });
     expect((read as { content?: string }).content).toBe(EMPTY_MEMORY_INDEX);

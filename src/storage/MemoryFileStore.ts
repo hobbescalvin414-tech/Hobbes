@@ -30,7 +30,7 @@ export class InMemoryMemoryFileStore implements MemoryFileStore {
     if (this.directories.has(projectId)) return;
     if ("files" in source) {
       validateMemoryDirectory(source.files);
-      if (!source.files.some((file) => file.path === MEMORY_INDEX_PATH)) throw new Error("Project Memory is missing MEMORY.md");
+      if (!source.files.some((file) => file.path === MEMORY_INDEX_PATH)) throw new Error("项目 Memory 缺少 MEMORY.md");
       this.directories.set(projectId, {
         generation: source.generation,
         files: new Map(source.files.map((file) => [file.path, { ...structuredClone(file), status: "active" as const }]))
@@ -136,7 +136,7 @@ export class InMemoryMemoryFileStore implements MemoryFileStore {
 
   private directory(projectId: string): { generation: number; files: Map<string, StoredMemoryFile> } {
     const directory = this.directories.get(projectId);
-    if (!directory) throw new Error("Project not found");
+    if (!directory) throw new Error("未找到项目");
     return directory;
   }
 }
@@ -145,18 +145,18 @@ export function validateChanges(input: CommitMemoryChangesInput): void {
   const paths = new Set<string>();
   for (const change of input.changes) {
     validateMemoryPath(change.path);
-    if (paths.has(change.path)) throw new Error("A Memory change set may contain each path only once");
+    if (paths.has(change.path)) throw new Error("一个 Memory 变更集中的每个路径只能出现一次");
     paths.add(change.path);
-    if (change.operation === "delete" && change.path === MEMORY_INDEX_PATH) throw new Error("MEMORY.md cannot be deleted");
+    if (change.operation === "delete" && change.path === MEMORY_INDEX_PATH) throw new Error("不得删除 MEMORY.md");
     if (change.operation !== "create" && (!Number.isInteger(change.expectedRevision) || change.expectedRevision < 1)) {
-      throw new Error("Memory file revision must be a positive integer");
+      throw new Error("Memory 文件版本必须是正整数");
     }
   }
   if (
     input.changes.some((change) => change.operation !== "update") &&
     !input.changes.some((change) => change.path === MEMORY_INDEX_PATH && change.operation === "update")
   ) {
-    throw new Error("Creating or deleting a topic file must update MEMORY.md in the same change set");
+    throw new Error("创建或删除主题文件时，必须在同一个变更集中更新 MEMORY.md");
   }
 }
 

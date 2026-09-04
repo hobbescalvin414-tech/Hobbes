@@ -287,7 +287,7 @@ export class AgentRuntime {
         const terminalCalls = calls.filter((call) => call.toolName === task.primaryTerminal.name);
         if (terminalCalls.length > 0) {
           if (calls.length !== 1 || terminalCalls.length !== 1) {
-            await this.toolExecutor.reject(calls, "The primary terminal action must be called alone.", messages, toolTrace, append, emit, invocationId);
+            await this.toolExecutor.reject(calls, "主要结束工具必须单独调用。", messages, toolTrace, append, emit, invocationId);
             if (!requireTerminal) {
               terminalPreparationAttempts += 1;
               messages.push(this.terminalPreparation(task.primaryTerminal.name));
@@ -533,8 +533,8 @@ export class AgentRuntime {
     return [
       task.objective,
       ...task.instructions.map((section) => section.text),
-      "Use ordinary tools only when they help gather context, verify understanding, trace characters or narrative relationships, or read relevant Memory. Do not call an unrelated tool merely to satisfy the protocol.",
-      `Finish only by calling ${task.primaryTerminal.name}, and call that primary terminal action alone. When the result is ready, call it directly instead of returning a separate prose answer.`
+      "仅在有助于收集上下文、核验理解、追踪人物或叙事关系、或读取相关 Memory 时使用普通工具。不要仅为满足协议而调用无关工具。",
+      `只能通过调用 ${task.primaryTerminal.name} 完成任务，并且必须单独调用这个主要结束工具。结果准备好后直接调用它，不要另行返回文字回答。`
     ].join("\n\n");
   }
 
@@ -648,7 +648,7 @@ export class AgentRuntime {
       let parsedInput: JsonValue | undefined;
       let parseError: { code: string; message: string } | undefined;
       try { parsedInput = JSON.parse(block.text) as JsonValue; }
-      catch { parseError = { code: "invalid-json", message: "Tool arguments are not valid JSON" }; }
+      catch { parseError = { code: "invalid-json", message: "工具参数不是有效的 JSON" }; }
       return { type: "tool_call", providerIndex: block.providerIndex, callId: block.callId, toolName: block.toolName, rawInput: block.text, parsedInput, parseError, completeness: "complete" };
     });
     const calls = content.filter((block): block is ToolCallBlock => block.type === "tool_call");
@@ -748,7 +748,7 @@ export class AgentRuntime {
 
   private terminalPreparation(terminalName: string): CanonicalMessage {
     return this.repair(
-      `Stop exploring. Do not read, search, or reply with prose. On the next turn, use the information already available and call ${terminalName} alone. This tool call is required to complete the task.`
+      `停止探索。不要继续读取、搜索或返回文字回答。下一轮只使用已有信息，并单独调用 ${terminalName}。必须调用这个工具才能完成任务。`
     );
   }
 }

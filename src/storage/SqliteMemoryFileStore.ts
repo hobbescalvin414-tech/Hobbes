@@ -254,14 +254,14 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
     const row = this.database.prepare(
       "SELECT generation FROM project_memory_directories WHERE project_id = ?"
     ).get(projectId) as { generation: number } | undefined;
-    if (!row) throw new Error("Project not found");
+    if (!row) throw new Error("未找到项目");
     return row.generation;
   }
 
   private importRollbackItems(projectId: string, items: readonly LegacyProjectMemoryItem[]): void {
     const directory = this.getMemoryDirectory(projectId);
     const root = directory.files.find((file) => file.path === MEMORY_INDEX_PATH);
-    if (!root) throw new Error("Project Memory is missing MEMORY.md");
+    if (!root) throw new Error("项目 Memory 缺少 MEMORY.md");
     const additions = items.map((item) => ({
       item,
       path: `legacy-memory-${createHash("sha256").update(item.id).digest("hex").slice(0, 24)}.md`,
@@ -269,7 +269,7 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
     }));
     const links = additions
       .filter(({ path }) => !root.content.includes(`](${path})`))
-      .map(({ path }) => `- [Recovered Memory](${path})`);
+      .map(({ path }) => `- [恢复的 Memory](${path})`);
     const rootContent = links.length > 0
       ? `${root.content.trimEnd()}\n\n${links.join("\n")}\n`
       : root.content;
@@ -293,7 +293,7 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
         expectedGeneration: directory.generation,
         changes
       });
-      if (result.status === "conflict") throw new Error("Project Memory changed during rollback reconciliation");
+      if (result.status === "conflict") throw new Error("回滚数据协调期间，项目 Memory 发生变化");
     }
     const now = new Date().toISOString();
     this.database.exec("BEGIN IMMEDIATE;");
@@ -309,7 +309,7 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
   private removeRollbackItems(projectId: string, entries: readonly { itemId: string; path: string }[]): void {
     const directory = this.getMemoryDirectory(projectId);
     const root = directory.files.find((file) => file.path === MEMORY_INDEX_PATH);
-    if (!root) throw new Error("Project Memory is missing MEMORY.md");
+    if (!root) throw new Error("项目 Memory 缺少 MEMORY.md");
     const paths = new Set(entries.map((entry) => entry.path));
     const rootContent = `${root.content
       .split("\n")
@@ -333,7 +333,7 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
         expectedGeneration: directory.generation,
         changes
       });
-      if (result.status === "conflict") throw new Error("Project Memory changed during rollback reconciliation");
+      if (result.status === "conflict") throw new Error("回滚数据协调期间，项目 Memory 发生变化");
     }
     this.database.exec("BEGIN IMMEDIATE;");
     try {

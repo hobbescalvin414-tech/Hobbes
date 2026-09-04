@@ -85,7 +85,7 @@ export function createProjectReadTools(reader: ProjectContextReader): ToolDefini
 }
 
 function manuscriptStatsTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("get_manuscript_stats", "Get project and chapter size plus author-annotation counts.", emptyInput, async (_input, context) => {
+  return readTool("get_manuscript_stats", "读取项目与各章节的篇幅，以及作者批注数量。", emptyInput, async (_input, context) => {
     const data = readProject(reader, context.project);
     const documents = orderedDocuments(data);
     const annotations = data.annotations.filter((item) => item.projectId === context.project.projectId);
@@ -130,7 +130,7 @@ function countAnnotations(annotations: readonly ProjectData["annotations"][numbe
 }
 
 function fullManuscriptTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("read_full_manuscript", "Read the current project's manuscript in chapter order.", targetInput, async (raw, context) => {
+  return readTool("read_full_manuscript", "按章节顺序读取当前项目的正文。", targetInput, async (raw, context) => {
     const input = targetInput.parse(raw);
     const data = readProject(reader, context.project);
     const documents = orderedDocuments(data);
@@ -162,7 +162,7 @@ function fullManuscriptTool(reader: ProjectContextReader): ToolDefinition<unknow
 }
 
 function chapterTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("read_chapter", "Read a chapter or continue a large chapter read.", chapterInput, async (raw, context) => {
+  return readTool("read_chapter", "读取一个章节，或继续读取较长章节。", chapterInput, async (raw, context) => {
     const input = chapterInput.parse(raw);
     const data = readProject(reader, context.project);
     const document = projectDocument(data, input.documentId);
@@ -179,14 +179,14 @@ function chapterTool(reader: ProjectContextReader): ToolDefinition<unknown, unkn
 }
 
 function rangeTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("read_manuscript_range", "Read a block-bounded range from a project chapter.", rangeInput, async (raw, context) => {
+  return readTool("read_manuscript_range", "读取项目章节中由段落边界限定的正文范围。", rangeInput, async (raw, context) => {
     const input = rangeInput.parse(raw);
     const data = readProject(reader, context.project);
     const document = projectDocument(data, input.documentId);
     const blocks = documentBlocks(document);
     const start = blockIndex(input.startBlockId, 0, blocks.length);
     const end = blockIndex(input.endBlockId, Math.max(0, blocks.length - 1), blocks.length);
-    if (start > end) throw new Error("Invalid manuscript range");
+    if (start > end) throw new Error("正文范围无效");
     const manuscriptText = getDocumentText(document.content);
     const rangeStart = blocks[start]?.startChar ?? 0;
     const rangeEnd = blocks[end]?.endChar ?? rangeStart;
@@ -208,23 +208,23 @@ function rangeTool(reader: ProjectContextReader): ToolDefinition<unknown, unknow
     const data = safeRead(reader, context.project);
     if (!data.ok) return data.error;
     const document = data.value.documents.find((item) => item.id === input.documentId && item.projectId === context.project.projectId);
-    if (!document) return invalid("document-not-in-project", "Document is not in the current project");
+    if (!document) return invalid("document-not-in-project", "文档不属于当前项目");
     const blocks = documentBlocks(document);
     let start: number;
     let end: number;
     try {
       start = blockIndex(input.startBlockId, 0, blocks.length);
       end = blockIndex(input.endBlockId, Math.max(0, blocks.length - 1), blocks.length);
-    } catch (cause) { return invalid("invalid-range", cause instanceof Error ? cause.message : "Range is invalid"); }
-    if (start > end) return invalid("invalid-range", "Range start must not follow range end");
+    } catch (cause) { return invalid("invalid-range", cause instanceof Error ? cause.message : "正文范围无效"); }
+    if (start > end) return invalid("invalid-range", "范围起点不能位于终点之后");
     try { parseCursor(input.cursor, "read_manuscript_range", context.project.projectId, `${data.value.project.structureRevision}:${document.id}:${document.revision}:${document.title}:${document.order}:${start}:${end}`); }
-    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "Cursor is invalid"); }
+    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "游标无效"); }
     return { ok: true };
   });
 }
 
 function searchTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("search_manuscript", "Search manuscript text with bounded surrounding context.", searchInput, async (raw, context) => {
+  return readTool("search_manuscript", "搜索正文，并返回有界的前后文。", searchInput, async (raw, context) => {
     const input = searchInput.parse(raw);
     const data = readProject(reader, context.project);
     const selected = selectDocuments(data, input.documentIds);
@@ -247,16 +247,16 @@ function searchTool(reader: ProjectContextReader): ToolDefinition<unknown, unkno
     if (!data.ok) return data.error;
     let selected: Document[];
     try { selected = selectDocuments(data.value, input.documentIds); }
-    catch { return invalid("document-not-in-project", "A requested document is not in the current project"); }
+    catch { return invalid("document-not-in-project", "请求的文档中有不属于当前项目的文档"); }
     const fingerprint = `${structureFingerprint(data.value, selected)}:${JSON.stringify({ query: input.query.trim(), ids: input.documentIds ?? [] })}`;
     try { parseCursor(input.cursor, "search_manuscript", context.project.projectId, fingerprint); }
-    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "Cursor is invalid"); }
+    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "游标无效"); }
     return { ok: true };
   });
 }
 
 function annotationsTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("read_annotations", "Read author notes and confirmed author intents.", annotationsInput, async (raw, context) => {
+  return readTool("read_annotations", "读取作者笔记和已确认的作者意图。", annotationsInput, async (raw, context) => {
     const input = annotationsInput.parse(raw);
     const data = readProject(reader, context.project);
     if (input.documentId) projectDocument(data, input.documentId);
@@ -281,18 +281,18 @@ function annotationsTool(reader: ProjectContextReader): ToolDefinition<unknown, 
     if (!data.ok) return data.error;
     let documents: Document[];
     try { documents = input.documentId ? [projectDocument(data.value, input.documentId)] : orderedDocuments(data.value); }
-    catch { return invalid("document-not-in-project", "Document is not in the current project"); }
+    catch { return invalid("document-not-in-project", "文档不属于当前项目"); }
     const annotationSignature = annotationSnapshotSignature(
       data.value.annotations.filter((item) => item.projectId === context.project.projectId)
     );
     try { parseCursor(input.cursor, "read_annotations", context.project.projectId, `${structureFingerprint(data.value, documents)}:${annotationSignature}:${JSON.stringify(input.kinds ?? [])}`); }
-    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "Cursor is invalid"); }
+    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "游标无效"); }
     return { ok: true };
   });
 }
 
 function storyInfoTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("read_story_info", "Read the author-owned novel title and overall story description.", emptyInput, async (_raw, context) => {
+  return readTool("read_story_info", "读取作者拥有的小说标题和整体故事说明。", emptyInput, async (_raw, context) => {
     const storyInfo = readProject(reader, context.project).storyInfo;
     return page(
       [{ title: storyInfo.title, description: storyInfo.description }],
@@ -363,7 +363,7 @@ function cursorValidator(
     if (!data.ok) return data.error;
     const cursor = raw && typeof raw === "object" && "cursor" in raw ? (raw as { cursor?: unknown }).cursor : undefined;
     try { parseCursor(typeof cursor === "string" ? cursor : undefined, tool, context.project.projectId, fingerprint(data.value, raw)); }
-    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "Cursor is invalid"); }
+    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "游标无效"); }
     return { ok: true };
   };
 }
@@ -385,9 +385,9 @@ function documentCursorValidator(
     const data = safeRead(reader, context.project);
     if (!data.ok) return data.error;
     const document = data.value.documents.find((item) => item.id === input.documentId && item.projectId === context.project.projectId);
-    if (!document) return invalid("document-not-in-project", "Document is not in the current project");
+    if (!document) return invalid("document-not-in-project", "文档不属于当前项目");
     try { parseCursor(input.cursor, tool, context.project.projectId, `${data.value.project.structureRevision}:${document.id}:${document.revision}:${document.title}:${document.order}`); }
-    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "Cursor is invalid"); }
+    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "游标无效"); }
     return { ok: true };
   };
 }

@@ -245,7 +245,7 @@ describe("cruising foundation", () => {
     });
     const { createMemoryMaintenanceCruiseTask } = await import("../src/app/cruise");
     await expect(createMemoryMaintenanceCruiseTask(runtime, memory).run(project, new AbortController().signal, () => undefined)).resolves.toBe("failed");
-    expect(() => memory.hasAnyStaged("missing", project.project.id)).toThrow("unavailable");
+    expect(() => memory.hasAnyStaged("missing", project.project.id)).toThrow("没有可用的 Memory workspace");
     expect(store.getMemoryDirectory(project.project.id).files).toEqual(project.memory.files);
   });
 });

@@ -381,7 +381,7 @@ export const migrations: Migration[] = [
       BEFORE DELETE ON project_memory_files
       WHEN OLD.path = 'MEMORY.md'
       BEGIN
-        SELECT RAISE(ABORT, 'MEMORY.md cannot be deleted');
+        SELECT RAISE(ABORT, '不得删除 MEMORY.md');
       END;
 
       CREATE TRIGGER project_memory_root_no_rename_or_trash
@@ -435,8 +435,8 @@ export const migrations: Migration[] = [
       SELECT
         projects.id,
         'MEMORY.md',
-        '# Project Memory\n',
-        length(CAST('# Project Memory\n' AS BLOB)),
+        '# 项目 Memory\n',
+        length(CAST('# 项目 Memory\n' AS BLOB)),
         1,
         'active',
         projects.updated_at,
@@ -454,7 +454,7 @@ export const migrations: Migration[] = [
           created_at,
           updated_at,
           '## ' || topic_key || '\n\n' || statement ||
-          '\n\n<details><summary>Imported metadata</summary>\n\n' ||
+          '\n\n<details><summary>导入的元数据</summary>\n\n' ||
           '\`\`\`json\n' || json_object(
             'id', id,
             'topicKey', topic_key,
@@ -476,7 +476,7 @@ export const migrations: Migration[] = [
         SELECT
           project_id,
           CAST((ordinal - 1) / 20 AS INTEGER) + 1 AS chunk,
-          '# Imported Project Memory\n\nThese active observations were imported from Hobbes'' earlier item-based Memory.\n\n' ||
+          '# 导入的项目 Memory\n\n以下有效观察从 Hobbes 早期基于条目的 Memory 中导入。\n\n' ||
             group_concat(content, '\n\n') AS content,
           min(created_at) AS created_at,
           max(updated_at) AS updated_at
@@ -496,20 +496,20 @@ export const migrations: Migration[] = [
       FROM grouped;
 
       UPDATE project_memory_files
-      SET content = '# Project Memory\n\n' || COALESCE((
+      SET content = '# 项目 Memory\n\n' || COALESCE((
         SELECT group_concat(link, '\n') || '\n'
         FROM (
-          SELECT '- [Imported Memory](' || imported.path || ')' AS link
+          SELECT '- [导入的 Memory](' || imported.path || ')' AS link
           FROM project_memory_files AS imported
           WHERE imported.project_id = project_memory_files.project_id
             AND imported.path LIKE 'legacy-memory-%.md'
           ORDER BY imported.path
         )
       ), ''),
-      byte_length = length(CAST('# Project Memory\n\n' || COALESCE((
+      byte_length = length(CAST('# 项目 Memory\n\n' || COALESCE((
         SELECT group_concat(link, '\n') || '\n'
         FROM (
-          SELECT '- [Imported Memory](' || imported.path || ')' AS link
+          SELECT '- [导入的 Memory](' || imported.path || ')' AS link
           FROM project_memory_files AS imported
           WHERE imported.project_id = project_memory_files.project_id
             AND imported.path LIKE 'legacy-memory-%.md'

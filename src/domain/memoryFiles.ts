@@ -1,7 +1,8 @@
 import type { LegacyProjectMemoryItem } from "./legacyMemory";
 
 export const MEMORY_INDEX_PATH = "MEMORY.md";
-export const EMPTY_MEMORY_INDEX = "# Project Memory\n";
+export const EMPTY_MEMORY_INDEX = "# 项目 Memory\n";
+const LEGACY_EMPTY_MEMORY_INDEX = "# Project Memory\n";
 export const MEMORY_LIMITS = {
   indexBytes: 32 * 1024,
   topicBytes: 128 * 1024,
@@ -73,10 +74,10 @@ export type MemoryCommitResult =
     };
 
 export function validateMemoryPath(path: string): void {
-  if (path.length > 240) throw new Error("Memory path is too long");
+  if (path.length > 240) throw new Error("Memory 路径过长");
   if (path === MEMORY_INDEX_PATH) return;
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(path)) {
-    throw new Error("Memory path must be MEMORY.md or a lower-kebab-case Markdown filename");
+    throw new Error("Memory 路径必须是 MEMORY.md，或使用小写 kebab-case 的 Markdown 文件名");
   }
 }
 
@@ -87,22 +88,22 @@ export function memoryByteLength(content: string): number {
 export function isMemoryDirectoryEmpty(directory: Pick<MemoryDirectorySnapshot, "files">): boolean {
   return directory.files.length === 1
     && directory.files[0]?.path === MEMORY_INDEX_PATH
-    && directory.files[0].content.trim() === EMPTY_MEMORY_INDEX.trim();
+    && [EMPTY_MEMORY_INDEX.trim(), LEGACY_EMPTY_MEMORY_INDEX.trim()].includes(directory.files[0].content.trim());
 }
 
 export function validateMemoryDirectory(files: readonly Pick<MemoryFile, "path" | "content">[]): void {
   if (files.filter((file) => file.path === MEMORY_INDEX_PATH).length !== 1) {
-    throw new Error("Project Memory must contain exactly one MEMORY.md");
+    throw new Error("项目 Memory 必须且只能包含一个 MEMORY.md");
   }
-  if (files.length > MEMORY_LIMITS.files) throw new Error("Project Memory has too many files");
+  if (files.length > MEMORY_LIMITS.files) throw new Error("项目 Memory 文件过多");
   let total = 0;
   for (const file of files) {
     const bytes = memoryByteLength(file.content);
     const limit = file.path === MEMORY_INDEX_PATH ? MEMORY_LIMITS.indexBytes : MEMORY_LIMITS.topicBytes;
-    if (bytes > limit) throw new Error(`${file.path} exceeds the Memory file size limit`);
+    if (bytes > limit) throw new Error(`${file.path} 超过 Memory 文件大小限制`);
     total += bytes;
   }
-  if (total > MEMORY_LIMITS.directoryBytes) throw new Error("Project Memory exceeds the directory size limit");
+  if (total > MEMORY_LIMITS.directoryBytes) throw new Error("项目 Memory 超过目录大小限制");
 }
 
 export function memoryMetadata(content: string): Pick<MemoryFile, "name" | "description" | "type"> {
@@ -154,9 +155,9 @@ export function legacyMemoryDocument(items: readonly LegacyProjectMemoryItem[]):
       createdAt: item.createdAt,
       updatedAt: item.updatedAt
     }, null, 2);
-    return `## ${item.topicKey}\n\n${item.statement}\n\n<details><summary>Imported metadata</summary>\n\n\`\`\`json\n${metadata}\n\`\`\`\n\n</details>`;
+    return `## ${item.topicKey}\n\n${item.statement}\n\n<details><summary>导入的元数据</summary>\n\n\`\`\`json\n${metadata}\n\`\`\`\n\n</details>`;
   });
-  return `# Imported Project Memory\n\nThese active observations were imported from Hobbes' earlier item-based Memory.\n\n${sections.join("\n\n")}\n`;
+  return `# 导入的项目 Memory\n\n以下有效观察从 Hobbes 早期基于条目的 Memory 中导入。\n\n${sections.join("\n\n")}\n`;
 }
 
 export function legacyMemoryFiles(items: readonly LegacyProjectMemoryItem[]): Array<{ path: string; content: string }> {
@@ -176,5 +177,5 @@ export function legacyMemoryFiles(items: readonly LegacyProjectMemoryItem[]): Ar
 export function legacyMemoryIndex(files: readonly { path: string }[]): string {
   return files.length === 0
     ? EMPTY_MEMORY_INDEX
-    : `# Project Memory\n\n${files.map((file) => `- [Imported Memory](${file.path})`).join("\n")}\n`;
+    : `# 项目 Memory\n\n${files.map((file) => `- [导入的 Memory](${file.path})`).join("\n")}\n`;
 }

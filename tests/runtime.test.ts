@@ -413,7 +413,7 @@ describe("AgentRuntime", () => {
       role: "tool",
       callId: "malformed",
       status: "rejected",
-      content: [{ type: "json", value: { error: { code: "invalid-tool-call", message: "Tool arguments are not valid JSON", retryableByModel: true } } }]
+      content: [{ type: "json", value: { error: { code: "invalid-tool-call", message: "工具参数不是有效的 JSON", retryableByModel: true } } }]
     }));
   });
 
@@ -546,7 +546,7 @@ describe("AgentRuntime", () => {
 
     const prompt = JSON.stringify(provider.requests[0].messages);
     expect(prompt).not.toContain("Every assistant turn must call at least one available tool");
-    expect(prompt).toContain("Do not call an unrelated tool merely to satisfy the protocol");
+    expect(prompt).toContain("不要仅为满足协议而调用无关工具");
   });
 
   it("accepts an explicit auto fallback for canonical required-tool semantics", async () => {
@@ -603,7 +603,7 @@ describe("AgentRuntime", () => {
     expect(provider.requests[15].tools).toHaveLength(1);
     expect(provider.requests[16].tools).toEqual([]);
     expect(provider.requests[16].toolChoice).toEqual({ specific: "finish_test" });
-    expect(JSON.stringify(provider.requests[16].messages)).toContain("Stop exploring");
+    expect(JSON.stringify(provider.requests[16].messages)).toContain("停止探索");
   });
 
   it("fails after three terminal-only responses omit the primary terminal call", async () => {

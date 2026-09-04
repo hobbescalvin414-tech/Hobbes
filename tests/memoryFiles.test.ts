@@ -39,7 +39,7 @@ describe.each(stores)("$name Memory files", ({ create }) => {
     const { store, projectId } = create();
     expect(store.getMemoryDirectory(projectId)).toMatchObject({
       generation: 1,
-      files: [{ path: "MEMORY.md", content: "# Project Memory\n", revision: 1 }]
+      files: [{ path: "MEMORY.md", content: "# 项目 Memory\n", revision: 1 }]
     });
     store.close();
   });
@@ -190,19 +190,19 @@ describe.each(stores)("$name Memory files", ({ create }) => {
       mode: "interactive",
       expectedGeneration: 1,
       changes: [{ operation: "delete", path: "MEMORY.md", expectedRevision: 1 }]
-    })).toThrow("cannot be deleted");
+    })).toThrow("不得删除 MEMORY.md");
     expect(() => store.commitMemoryChanges({
       projectId,
       mode: "interactive",
       expectedGeneration: 1,
       changes: [{ operation: "create", path: "../MEMORY.md", content: "escape" }]
-    })).toThrow("Memory path");
+    })).toThrow("Memory 路径");
     expect(() => store.commitMemoryChanges({
       projectId,
       mode: "interactive",
       expectedGeneration: 1,
       changes: [{ operation: "create", path: "plot.md", content: "unindexed" }]
-    })).toThrow("must update MEMORY.md");
+    })).toThrow("必须在同一个变更集中更新 MEMORY.md");
     store.close();
   });
 
@@ -243,7 +243,7 @@ describe.each(stores)("$name Memory files", ({ create }) => {
         { operation: "update", path: "MEMORY.md", expectedRevision: root.revision, content: "# Project Memory\n\n- oversized\n" },
         { operation: "create", path: "oversized.md", content: "x".repeat(128 * 1024 + 1) }
       ]
-    })).toThrow("size limit");
+    })).toThrow("大小限制");
     expect(store.getMemoryDirectory(projectId)).toEqual(before);
     store.close();
   });
@@ -264,7 +264,7 @@ describe("V9 Memory migration", () => {
     ).run(projectId)).toThrow("cannot be renamed");
     expect(() => database.prepare(
       "DELETE FROM project_memory_files WHERE project_id = ? AND path = 'MEMORY.md'"
-    ).run(projectId)).toThrow("cannot be deleted");
+    ).run(projectId)).toThrow("不得删除 MEMORY.md");
     database.close();
   });
 

@@ -59,7 +59,7 @@ export class MemoryWorkspace {
     this.invocationId = input.invocationId;
     this.mode = input.mode;
     this.base = cloneDirectory(input.base);
-    if (!fileMap(this.base).has(MEMORY_INDEX_PATH)) throw new Error("Project Memory is missing MEMORY.md");
+    if (!fileMap(this.base).has(MEMORY_INDEX_PATH)) throw new Error("项目 Memory 缺少 MEMORY.md");
   }
 
   list(): MemoryDirectorySnapshot {
@@ -69,7 +69,7 @@ export class MemoryWorkspace {
 
   generation(view: MemoryView = "staged"): number {
     if (view === "latest") {
-      if (!this.latest) throw new Error("The latest view is available only after a commit conflict");
+      if (!this.latest) throw new Error("latest 视图仅在提交冲突后可用");
       return this.latest.generation;
     }
     return this.base.generation;
@@ -86,7 +86,7 @@ export class MemoryWorkspace {
   isEmpty(view: MemoryView = "staged"): boolean {
     if (view === "base") return isMemoryDirectoryEmpty(this.base);
     if (view === "latest") {
-      if (!this.latest) throw new Error("The latest view is available only after a commit conflict");
+      if (!this.latest) throw new Error("latest 视图仅在提交冲突后可用");
       return isMemoryDirectoryEmpty(this.latest);
     }
     return isMemoryDirectoryEmpty(this.stagedDirectory());
@@ -95,8 +95,8 @@ export class MemoryWorkspace {
   read(path: string, view: MemoryView = "staged"): MemoryFile | null {
     validateMemoryPath(path);
     if (view === "latest") {
-      if (!this.latest) throw new Error("The latest view is available only after a commit conflict");
-      if (!this.conflictedPaths.has(path)) throw new Error("The latest view is limited to files reported by the last conflict");
+      if (!this.latest) throw new Error("latest 视图仅在提交冲突后可用");
+      if (!this.conflictedPaths.has(path)) throw new Error("latest 视图只能读取上一次冲突报告的文件");
       this.latestReadPaths.add(path);
       if (path === MEMORY_INDEX_PATH) this.latestDirectoryRead = true;
       return cloneFile(fileMap(this.latest).get(path));
@@ -131,14 +131,14 @@ export class MemoryWorkspace {
     this.assertWritable();
     validateMemoryPath(path);
     const current = this.currentFile(path);
-    if (!current) throw new Error("Memory file does not exist");
+    if (!current) throw new Error("Memory 文件不存在");
     this.assertReadBeforeWrite(path, true);
     let content = current.content;
     for (const edit of edits) {
-      if (!edit.oldText) throw new Error("Memory edit oldText must not be empty");
+      if (!edit.oldText) throw new Error("Memory 编辑的 oldText 不能为空");
       const occurrences = countOccurrences(content, edit.oldText);
-      if (occurrences === 0) throw new Error("Memory edit text was not found");
-      if (!edit.replaceAll && occurrences !== 1) throw new Error("Memory edit text is not unique; use replaceAll or a larger exact match");
+      if (occurrences === 0) throw new Error("未找到 Memory 编辑文本");
+      if (!edit.replaceAll && occurrences !== 1) throw new Error("Memory 编辑文本不唯一；请使用 replaceAll 或更大的精确匹配范围");
       content = edit.replaceAll ? content.split(edit.oldText).join(edit.newText) : content.replace(edit.oldText, edit.newText);
     }
     this.assertContentSize(path, content);
@@ -157,9 +157,9 @@ export class MemoryWorkspace {
   delete(path: string): void {
     this.assertWritable();
     validateMemoryPath(path);
-    if (path === MEMORY_INDEX_PATH) throw new Error("MEMORY.md cannot be deleted");
+    if (path === MEMORY_INDEX_PATH) throw new Error("不得删除 MEMORY.md");
     const current = this.currentFile(path);
-    if (!current) throw new Error("Memory file does not exist");
+    if (!current) throw new Error("Memory 文件不存在");
     this.assertReadBeforeWrite(path, true);
     this.staged.set(path, { operation: "delete" });
   }
@@ -170,7 +170,7 @@ export class MemoryWorkspace {
     const changes = this.changes();
     if (changes.length === 0) return null;
     if (changes.some((change) => change.operation !== "update") && !changes.some((change) => change.path === MEMORY_INDEX_PATH)) {
-      throw new Error("Creating or deleting a topic file must update MEMORY.md in the same commit");
+      throw new Error("创建或删除主题文件时，必须在同一次提交中更新 MEMORY.md");
     }
     return {
       projectId: this.projectId,
@@ -182,7 +182,7 @@ export class MemoryWorkspace {
   }
 
   rejectCommit(result: Extract<MemoryCommitResult, { status: "conflict" }>, latest: MemoryDirectorySnapshot): MemoryConflictDecision {
-    if (this.writesDisabled) throw new Error("Memory writes are disabled for this invocation");
+    if (this.writesDisabled) throw new Error("本次调用已禁用 Memory 写入");
     this.latest = cloneDirectory(latest);
     this.latestReadPaths.clear();
     this.conflictedPaths.clear();
@@ -196,7 +196,7 @@ export class MemoryWorkspace {
         conflictCount: 4,
         retryAllowed: false,
         committed: false,
-        message: "Memory changed again. Your staged changes were not committed. Stop Memory work for this invocation and complete the primary task."
+        message: "Memory 再次发生变化。暂存的变更均未提交。停止本次调用中的 Memory 工作，并完成主要任务。"
       };
     }
     if (this.conflicts === 3) {
@@ -204,14 +204,14 @@ export class MemoryWorkspace {
         status: "conflict",
         conflictCount: 3,
         retryAllowed: "important-only",
-        message: conflictMessage(result, "Retry once more only if this is durable, consequential knowledge that is difficult to recover. Otherwise stop Memory work and complete the primary task.")
+        message: conflictMessage(result, "只有当这些信息持久、重要且难以恢复时才再重试一次；否则停止 Memory 工作并完成主要任务。")
       };
     }
     return {
       status: "conflict",
       conflictCount: this.conflicts as 1 | 2,
       retryAllowed: true,
-      message: conflictMessage(result, "Read the base, latest, and staged versions, resolve them semantically, and retry.")
+      message: conflictMessage(result, "读取 base、latest 和 staged 版本，按语义解决冲突后重试。")
     };
   }
 
@@ -222,7 +222,7 @@ export class MemoryWorkspace {
       code: "memory-persistence-failed",
       retryAllowed: false,
       committed: false,
-      message: "Memory could not be saved. Keep the primary task result and do not retry Memory in this invocation."
+      message: "Memory 无法保存。保留主要任务结果，本次调用中不要重试 Memory。"
     };
   }
 
@@ -234,7 +234,7 @@ export class MemoryWorkspace {
       const expected = this.latestReadPaths.has(path) ? latest?.get(path) : original;
       if (staged.operation === "delete") {
         if (!expected && (!original || this.latestReadPaths.has(path))) return [];
-        if (!expected) throw new Error(`Read the latest ${path} before retrying the delete`);
+        if (!expected) throw new Error(`重新尝试删除前，请先读取 latest 视图中的 ${path}`);
         return [{ operation: "delete", path, expectedRevision: expected.revision }];
       }
       const metadata = memoryMetadata(staged.content);
@@ -262,16 +262,16 @@ export class MemoryWorkspace {
 
   private assertReadBeforeWrite(path: string, exists: boolean): void {
     if (exists && !this.readPaths.has(path) && !this.latestReadPaths.has(path)) {
-      throw new Error(`Read ${path} before changing it`);
+      throw new Error(`修改前请先读取 ${path}`);
     }
     if (!exists && !this.directoryRead && !this.latestDirectoryRead && !this.readPaths.has(path) && !this.latestReadPaths.has(path)) {
-      throw new Error("List Memory files or read the missing path before creating it");
+      throw new Error("创建文件前，请先列出 Memory 文件或读取这个尚不存在的路径");
     }
   }
 
   private assertContentSize(path: string, content: string): void {
     const limit = path === MEMORY_INDEX_PATH ? MEMORY_LIMITS.indexBytes : MEMORY_LIMITS.topicBytes;
-    if (memoryByteLength(content) > limit) throw new Error(`${path} exceeds the Memory file size limit`);
+    if (memoryByteLength(content) > limit) throw new Error(`${path} 超过 Memory 文件大小限制`);
   }
 
   private assertDirectoryLimits(): void {
@@ -279,7 +279,7 @@ export class MemoryWorkspace {
   }
 
   private assertWritable(): void {
-    if (this.writesDisabled) throw new Error("Memory writes are disabled for this invocation after repeated conflicts");
+    if (this.writesDisabled) throw new Error("多次冲突后，本次调用已禁用 Memory 写入");
   }
 }
 
@@ -287,7 +287,7 @@ export class MemoryWorkspaces {
   private readonly entries = new Map<string, MemoryWorkspace>();
 
   open(input: ConstructorParameters<typeof MemoryWorkspace>[0]): MemoryWorkspace {
-    if (this.entries.has(input.invocationId)) throw new Error("Memory workspace already exists for this invocation");
+    if (this.entries.has(input.invocationId)) throw new Error("本次调用的 Memory workspace 已存在");
     const workspace = new MemoryWorkspace(input);
     this.entries.set(input.invocationId, workspace);
     return workspace;
@@ -295,7 +295,7 @@ export class MemoryWorkspaces {
 
   get(invocationId: string, projectId: string): MemoryWorkspace {
     const workspace = this.entries.get(invocationId);
-    if (!workspace || workspace.projectId !== projectId) throw new Error("Memory workspace is unavailable for this invocation and project");
+    if (!workspace || workspace.projectId !== projectId) throw new Error("本次调用和项目没有可用的 Memory workspace");
     return workspace;
   }
 
@@ -341,5 +341,5 @@ function countOccurrences(content: string, search: string): number {
 
 function conflictMessage(result: Extract<MemoryCommitResult, { status: "conflict" }>, instruction: string): string {
   const paths = [...new Set(result.files.map((file) => file.path))].join(", ");
-  return `Memory changed after you read it (${paths}). None of your staged changes were committed. ${instruction}`;
+  return `读取后 Memory 已发生变化（${paths}）。暂存的变更均未提交。${instruction}`;
 }

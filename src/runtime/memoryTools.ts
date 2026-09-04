@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { MemoryService } from "../app/memory/MemoryService";
-import { MEMORY_INDEX_PATH, memoryByteLength } from "../domain/memoryFiles";
+import { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH, memoryByteLength } from "../domain/memoryFiles";
 import { defineSchema } from "./schema";
 import type { ToolContext, ToolDefinition } from "./types";
 
@@ -92,7 +92,7 @@ const commitOutput = defineSchema("1", z.union([
 
 export function createMemoryTools(service: MemoryService): ToolDefinition<unknown, unknown>[] {
   return [
-    tool("list_memory_files", "List bounded metadata for the current project's virtual Memory files and explicitly report when the entire Memory is empty.", emptyInput, listOutput, "read", async (_input, context) => {
+    tool("list_memory_files", "列出当前项目虚拟 Memory 文件的有界元数据，并在整个 Memory 为空时明确说明。", emptyInput, listOutput, "read", async (_input, context) => {
       const directory = service.list(context.invocationId, context.project.projectId);
       const staged = service.hasAnyStaged(context.invocationId, context.project.projectId);
       const memoryState = service.isEmpty(context.invocationId, context.project.projectId) ? "empty" : "available";
@@ -100,8 +100,8 @@ export function createMemoryTools(service: MemoryService): ToolDefinition<unknow
         status: "ok",
         memoryState,
         message: memoryState === "empty"
-          ? "Project Memory is empty. There are no topic memories to read. Do not repeat Memory list or read calls in this invocation."
-          : "Project Memory contains entries. Read only the topic files relevant to the current task.",
+          ? "项目 Memory 为空，没有可读取的主题记忆。本次调用不要重复列出或读取 Memory。"
+          : "项目 Memory 包含内容。只读取与当前任务相关的主题文件。",
         generation: directory.generation,
         files: directory.files.map((file) => ({
           path: file.path,
@@ -123,7 +123,7 @@ export function createMemoryTools(service: MemoryService): ToolDefinition<unknow
         ]
       });
     }),
-    tool("read_memory_file", "Read one Memory file from the base, latest conflict, or staged view. An empty status means the entire Memory is empty, not that another file should be tried.", pathInput, readOutput, "read", async (raw, context) => {
+    tool("read_memory_file", "从 base、latest 冲突视图或 staged 视图读取一个 Memory 文件。empty 状态表示整个 Memory 为空，不应继续尝试其他文件。", pathInput, readOutput, "read", async (raw, context) => {
       const input = pathInput.parse(raw);
       const view = input.view ?? "staged";
       const file = service.read(context.invocationId, context.project.projectId, input.path, view);
@@ -136,11 +136,11 @@ export function createMemoryTools(service: MemoryService): ToolDefinition<unknow
         status,
         memoryState,
         message: memoryState === "empty"
-          ? "Project Memory is empty, not merely unread. There are no topic memories to find; do not repeat Memory reads in this invocation."
-          : file ? "Memory file found." : "This Memory file does not exist.",
+          ? "项目 Memory 确实为空，并非尚未读到内容。没有可寻找的主题记忆；本次调用不要重复读取 Memory。"
+          : file ? "已找到 Memory 文件。" : "这个 Memory 文件不存在。",
         path: input.path,
         view,
-        content: file?.content,
+        content: memoryState === "empty" && input.path === MEMORY_INDEX_PATH ? EMPTY_MEMORY_INDEX : file?.content,
         revision: file && file.revision > 0 ? file.revision : undefined,
         generation: service.generation(context.invocationId, context.project.projectId, view),
         authority: staged ? "ai-inference" : "project-memory",
@@ -151,22 +151,22 @@ export function createMemoryTools(service: MemoryService): ToolDefinition<unknow
             : [{ source: "project-memory-directory", id: context.project.projectId, revision: service.generation(context.invocationId, context.project.projectId, view) }]
       });
     }),
-    tool("write_memory_file", "Stage creation or replacement of one virtual Memory Markdown file. MEMORY.md is only a concise linked index; put substantive memories in topic files.", writeInput, stageOutput, "stage", async (raw, context) => {
+    tool("write_memory_file", "暂存一个虚拟 Memory Markdown 文件的创建或替换。MEMORY.md 只能是简洁的链接索引；实质记忆应写入主题文件。", writeInput, stageOutput, "stage", async (raw, context) => {
       const input = writeInput.parse(raw);
       const operation = service.write(context.invocationId, context.project.projectId, input.path, input.content);
       return stageOutput.parse({ status: "staged", path: input.path, operation, bytes: memoryByteLength(input.content) });
     }),
-    tool("edit_memory_file", "Stage exact text edits to one previously read Memory file. Do not place substantive memory content in the MEMORY.md index.", editInput, stageOutput, "stage", async (raw, context) => {
+    tool("edit_memory_file", "对一个已读取的 Memory 文件暂存精确文本编辑。不要把实质记忆内容写入 MEMORY.md 索引。", editInput, stageOutput, "stage", async (raw, context) => {
       const input = editInput.parse(raw);
       const content = service.edit(context.invocationId, context.project.projectId, input.path, input.edits);
       return stageOutput.parse({ status: "staged", path: input.path, operation: "edit", bytes: memoryByteLength(content) });
     }),
-    tool("delete_memory_file", "Stage deletion of one topic Memory file. MEMORY.md cannot be deleted.", deleteInput, stageOutput, "stage", async (raw, context) => {
+    tool("delete_memory_file", "暂存删除一个 Memory 主题文件。不得删除 MEMORY.md。", deleteInput, stageOutput, "stage", async (raw, context) => {
       const input = deleteInput.parse(raw);
       service.delete(context.invocationId, context.project.projectId, input.path);
       return stageOutput.parse({ status: "staged", path: input.path, operation: "delete" });
     }),
-    tool("commit_memory_changes", "Atomically commit all staged Memory changes, or return a bounded conflict-recovery result.", emptyInput, commitOutput, "commit", async (_input, context) => {
+    tool("commit_memory_changes", "原子提交全部已暂存的 Memory 变更，或返回有界的冲突恢复结果。", emptyInput, commitOutput, "commit", async (_input, context) => {
       return service.commit(context.invocationId, context.project.projectId);
     })
   ] as ToolDefinition<unknown, unknown>[];
