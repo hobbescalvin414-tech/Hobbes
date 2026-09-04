@@ -99,7 +99,7 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
   private readonly retryBaseMs: number;
   private readonly responseStartTimeoutMs: number;
   private readonly streamIdleTimeoutMs: number;
-  private readonly tokenAnchors = new Map<string, { requestSize: number; inputTokens: number }>();
+  private readonly tokenAnchors = new Map<string, { serializedRequest: string; inputTokens: number }>();
 
   constructor(
     protected readonly config: OpenAICompatibleChatConfig,
@@ -159,11 +159,12 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
   }
 
   async countTokens(request: CanonicalRequest): Promise<{ inputTokens: number; source: "provider-usage-plus-delta" | "estimate" }> {
-    const requestSize = JSON.stringify(this.toBody(request)).length;
+    const serializedRequest = JSON.stringify(this.toBody(request));
     const anchor = this.tokenAnchors.get(request.invocationId);
-    if (!anchor) return { inputTokens: Math.ceil(requestSize / 4), source: "estimate" };
+    if (!anchor) return { inputTokens: estimateOpenAICompatibleTokens(serializedRequest), source: "estimate" };
+    const added = changedAddition(anchor.serializedRequest, serializedRequest);
     return {
-      inputTokens: Math.max(1, anchor.inputTokens + Math.ceil((requestSize - anchor.requestSize) / 4)),
+      inputTokens: Math.max(anchor.inputTokens, anchor.inputTokens + estimateOpenAICompatibleTokens(added)),
       source: "provider-usage-plus-delta"
     };
   }
@@ -227,7 +228,7 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
 
   private rememberTokenAnchor(request: CanonicalRequest, inputTokens: number): void {
     this.tokenAnchors.set(request.invocationId, {
-      requestSize: JSON.stringify(this.toBody(request)).length,
+      serializedRequest: JSON.stringify(this.toBody(request)),
       inputTokens
     });
     if (this.tokenAnchors.size <= 128) return;
@@ -466,6 +467,21 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
       // Development diagnostics must never alter Provider behavior.
     }
   }
+}
+
+export function estimateOpenAICompatibleTokens(serializedRequest: string): number {
+  return Math.max(1, Buffer.byteLength(serializedRequest, "utf8"));
+}
+
+function changedAddition(previous: string, current: string): string {
+  let prefix = 0;
+  const prefixLimit = Math.min(previous.length, current.length);
+  while (prefix < prefixLimit && previous[prefix] === current[prefix]) prefix += 1;
+  let suffix = 0;
+  const suffixLimit = Math.min(previous.length - prefix, current.length - prefix);
+  while (suffix < suffixLimit
+    && previous[previous.length - 1 - suffix] === current[current.length - 1 - suffix]) suffix += 1;
+  return current.slice(prefix, current.length - suffix);
 }
 
 export class DeepSeekChatAdapter extends OpenAICompatibleChatAdapter {

@@ -4,7 +4,6 @@ import {
   applySemanticCompaction,
   buildContextCompactionCandidate,
   CONTEXT_COMPACTION_PROMPT,
-  type ContextCompactionManifest,
   type SemanticCompactor
 } from "./contextCompaction";
 import type { ContentRef, ContentReferenceStore } from "./persistence";
@@ -62,6 +61,7 @@ type ContextRecoveryOptions = {
   maxCompactionFailures?: number;
   compactionThresholdRatio?: number;
   compactContext?: SemanticCompactor;
+  beforeSemanticCompaction?(messages: readonly CanonicalMessage[]): Promise<void>;
   shouldAbortCompactionFailure?(cause: unknown): boolean;
   evidenceIds?(message: CanonicalMessage): readonly string[];
   toolResultAuthority?(message: ToolResultMessage): AuthorityClass | "invocation-local";
@@ -143,8 +143,12 @@ export class ContextRecovery {
       if (tokens <= capacity) return { request: { ...request, messages }, events, tokens, compacted: false };
       throw new ContextRecoveryError("compaction-circuit-open", "Context compaction circuit breaker is open");
     }
+    if (!semanticCompaction) {
+      if (tokens <= capacity) return { request: { ...request, messages }, events, tokens, compacted: false };
+      throw new ContextRecoveryError("context-exhausted", "Semantic context compaction is unavailable");
+    }
 
-    const candidate = buildContextCompactionCandidate({
+    let candidate = buildContextCompactionCandidate({
       messages,
       primaryTerminal: request.primaryTerminal.name,
       includeNewestRound: tokens > capacity,
@@ -158,15 +162,21 @@ export class ContextRecovery {
     }
 
     try {
+      await this.options.beforeSemanticCompaction?.(candidate.removedMessages);
+      candidate = buildContextCompactionCandidate({
+        messages,
+        primaryTerminal: request.primaryTerminal.name,
+        includeNewestRound: tokens > capacity,
+        toolResultAuthority: this.options.toolResultAuthority,
+        evidenceIds: this.options.evidenceIds
+      }) ?? candidate;
       const summaryId = this.options.nextId();
-      const summary = semanticCompaction
-        ? await semanticCompaction({
-            invocationId: request.invocationId,
-            prompt: CONTEXT_COMPACTION_PROMPT,
-            messages: candidate.removedMessages,
-            manifest: candidate.manifest
-          })
-        : { summary: legacySummary(candidate.manifest) };
+      const summary = await semanticCompaction({
+        invocationId: request.invocationId,
+        prompt: CONTEXT_COMPACTION_PROMPT,
+        messages: candidate.removedMessages,
+        manifest: candidate.manifest
+      });
       const compactedMessages = applySemanticCompaction(messages, candidate, summaryId, summary.summary);
       const compactedMeasurement = await this.options.countTokens({ ...request, messages: compactedMessages });
       const compactedTokens = compactedMeasurement.inputTokens;
@@ -286,12 +296,4 @@ function authorityFor(versions: readonly SourceVersion[]): AuthorityClass | "inv
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function legacySummary(manifest: ContextCompactionManifest): string {
-  return JSON.stringify({
-    completedToolRounds: manifest.rounds,
-    sourceVersions: manifest.sourceVersions,
-    remainingWork: `继续既定任务，并且只能通过单独调用 ${manifest.primaryTerminal} 完成。`
-  });
 }

@@ -237,6 +237,16 @@ export class AgentRuntime {
             throw cause;
           }
         },
+        beforeSemanticCompaction: async (candidateMessages) => {
+          await this.issueRequestEvidence(
+            candidateMessages,
+            invocationId,
+            internalEvidence,
+            evidencedMessages,
+            evidenceIdsByMessage,
+            append
+          );
+        },
         shouldAbortCompactionFailure: (cause) => cause instanceof RuntimeError && cause.code === "cancelled",
         evidenceIds: (message) => evidenceIdsByMessage.get(message.id) ?? [],
         toolResultAuthority: (message) => this.toolResultAuthority(message)

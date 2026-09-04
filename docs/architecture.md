@@ -101,7 +101,7 @@ StoryInfo carries `author-story-info` authority and an independent source revisi
 
 ## Manuscript context admission
 
-The first provider request reserves space for non-manuscript context and uses the Provider adapter's complete-request measurement to binary-search the largest manuscript payload that fits, up to 200,000 Unicode code points. After a successful request, reported Provider input usage becomes the token anchor for measuring subsequent additions; adapters without a count API use a conservative full-request estimate until such usage is available. Context-window provenance is explicit configuration or a maintained Provider model profile.
+The first provider request reserves space for non-manuscript context and uses the Provider adapter's complete-request measurement to binary-search the largest manuscript payload that fits, up to 200,000 Unicode code points. After a successful request, reported Provider input usage becomes the exact token anchor for measuring subsequent additions. When no count API or usage anchor is available, the adapter uses UTF-8 byte length as a deliberately conservative upper bound so it cannot undercount multilingual or unusual text. Context-window provenance is explicit configuration or a maintained Provider model profile.
 
 In chapter mode, the active chapter has priority and the immediately adjacent chapters share remaining capacity. The allocator supports one-sided adjacency, short or long active chapters, selections near either edge, and non-BMP characters. Every fragment includes its source range and a `complete` flag; partial chapters are never represented as complete.
 

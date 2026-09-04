@@ -15,6 +15,18 @@ import type {
 
 const TOOL_DEADLINE_MS = 5 * 60_000;
 
+export const MODEL_TOOL_MESSAGES = {
+  missingCallId: "Provider 未提供工具调用 ID。",
+  missingToolName: "Provider 未提供工具名。",
+  invalidSchema: "工具参数未通过本地 schema 校验。",
+  notGranted: "当前任务未授予这个工具。",
+  forbiddenEffect: "工具授权不允许此次访问或副作用。",
+  unavailable: "工具不可用。",
+  cancelled: "工具调用已取消",
+  skipped: "工具调用因取消而跳过",
+  executionFailed: "工具执行失败；本次调用没有产生可用结果。"
+} as const;
+
 type AppendEvent = (type: string, payload: JsonValue) => Promise<void>;
 type EmitActivity = (event: RuntimeActivityEvent) => void;
 
@@ -22,10 +34,10 @@ export function validateToolCall(
   call: ToolCallBlock,
   schema: { safeParse(value: unknown): { success: boolean } }
 ): string | undefined {
-  if (!call.callId) return "Provider 未提供工具调用 ID。";
-  if (!call.toolName) return "Provider 未提供工具名。";
+  if (!call.callId) return MODEL_TOOL_MESSAGES.missingCallId;
+  if (!call.toolName) return MODEL_TOOL_MESSAGES.missingToolName;
   if (call.parseError) return call.parseError.message;
-  if (!schema.safeParse(call.parsedInput).success) return "工具参数未通过本地 schema 校验。";
+  if (!schema.safeParse(call.parsedInput).success) return MODEL_TOOL_MESSAGES.invalidSchema;
   return undefined;
 }
 
@@ -52,21 +64,21 @@ export class RuntimeToolExecutor {
       const tool = this.components.tools.find((candidate) => candidate.name === call.toolName);
       let rejection: { message: string; retryableByModel: boolean } | undefined;
       if (!grant || !tool) {
-        rejection = { message: "当前任务未授予这个工具。", retryableByModel: true };
+        rejection = { message: MODEL_TOOL_MESSAGES.notGranted, retryableByModel: true };
       } else {
         const invalid = validateToolCall(call, tool.input);
         if (invalid) rejection = { message: invalid, retryableByModel: true };
       }
       if (!rejection && tool && grant) {
         if (!grant.allowedEffects.includes(tool.effect) || tool.access.some((scope) => !grant.access.includes(scope))) {
-          rejection = { message: "工具授权不允许此次访问或副作用。", retryableByModel: false };
+          rejection = { message: MODEL_TOOL_MESSAGES.forbiddenEffect, retryableByModel: false };
         }
         const approval = tool.approval === "explicit-author-confirmation"
           ? tool.approval
           : (grant.approvalOverride ?? tool.approval);
         if (!rejection && (approval === "per-call" || approval === "explicit-author-confirmation")) {
           rejection = {
-            message: `工具需要 ${approval} 审批，但本次调用无法获得该审批。`,
+            message: `工具需要${approval === "per-call" ? "逐次确认" : "作者明确确认"}，但本次调用无法获得该确认。`,
             retryableByModel: false
           };
         }
@@ -74,7 +86,7 @@ export class RuntimeToolExecutor {
       if (rejection || !tool) {
         const result = this.error(
           call,
-          rejection?.message ?? "工具不可用。",
+          rejection?.message ?? MODEL_TOOL_MESSAGES.unavailable,
           "invalid-tool-call",
           rejection?.retryableByModel ?? false
         );
@@ -132,7 +144,7 @@ export class RuntimeToolExecutor {
           }
           const result: ToolResultMessage = {
             id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "cancelled",
-            content: [{ type: "json", value: { error: { code: "cancelled", message: "工具调用已取消" } } }]
+            content: [{ type: "json", value: { error: { code: "cancelled", message: MODEL_TOOL_MESSAGES.cancelled } } }]
           };
           messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "cancelled" });
           await append("tool/completed", result as unknown as JsonValue);
@@ -140,11 +152,11 @@ export class RuntimeToolExecutor {
           await this.settleCancelled(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
           throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
         }
-        const message = cause instanceof Error ? cause.message : "工具执行失败";
-        errors.push({ code: "tool", message });
+        const diagnosticMessage = cause instanceof Error ? cause.message : MODEL_TOOL_MESSAGES.executionFailed;
+        errors.push({ code: "tool", message: diagnosticMessage });
         const result: ToolResultMessage = {
           id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "error",
-          content: [{ type: "json", value: { error: { code: "tool-error", message } } }]
+          content: [{ type: "json", value: { error: { code: "tool-error", message: MODEL_TOOL_MESSAGES.executionFailed } } }]
         };
         messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "error" });
         await append("tool/completed", result as unknown as JsonValue);
@@ -182,7 +194,7 @@ export class RuntimeToolExecutor {
       if (!call.callId || !call.toolName) throw new RuntimeError("provider-contract", "Provider omitted call identity");
       const result: ToolResultMessage = {
         id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status,
-        content: [{ type: "json", value: { error: { code: status, message: status === "cancelled" ? "工具调用已取消" : "工具调用因取消而跳过" } } }]
+        content: [{ type: "json", value: { error: { code: status, message: status === "cancelled" ? MODEL_TOOL_MESSAGES.cancelled : MODEL_TOOL_MESSAGES.skipped } } }]
       };
       messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: status });
       await append("tool/completed", result as unknown as JsonValue);

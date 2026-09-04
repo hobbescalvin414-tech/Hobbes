@@ -4,7 +4,7 @@ This file records the current candidate state. Protected long-term direction liv
 
 ## Status
 
-The current candidate combines Agent Runtime V1, project-scoped Agent Memory, the writing-experience, StoryInfo, recoverable wastebasket, architecture-health increments, the quiet-cruising foundation, Chinese model-facing prompts, and threshold-based semantic context compression. Automated verification currently passes 299 tests with 6 intentionally skipped manual tests; TypeScript, lint, production build, and diff checks pass. The previously recorded six real DeepSeek smoke cases remain the latest Provider validation; quiet cruising and semantic compaction still need real-manuscript and real-Provider acceptance.
+The current candidate combines Agent Runtime V1, project-scoped Agent Memory, the writing-experience, StoryInfo, recoverable wastebasket, architecture-health increments, the quiet-cruising foundation, Chinese model-facing prompts, and threshold-based semantic context compression. Automated verification currently passes 302 tests with 6 intentionally skipped manual tests; TypeScript, lint, production build, and diff checks pass. The previously recorded six real DeepSeek smoke cases remain the latest Provider validation; quiet cruising and semantic compaction still need real-manuscript and real-Provider acceptance.
 
 Agent Memory and the DeepSeek V4 long-running interaction have received author-run behavioral verification. The quiet-cruising foundation is automated-test complete but has not yet received real-manuscript or real-Provider acceptance. Broader writing, recovery, privacy, performance, and cross-platform acceptance are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
 
@@ -99,7 +99,7 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 
 ## Verification recorded
 
-- Unit and integration tests: 299 passed, 6 skipped.
+- Unit and integration tests: 302 passed, 6 skipped.
 - Real DeepSeek smoke suite: 6 passed.
 - Production-shaped DeepSeek V4 interaction: completed successfully in 66.5 seconds across two requests with 3,366 output tokens.
 - Author-run Agent Memory interaction: behavior accepted.

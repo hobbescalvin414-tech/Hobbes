@@ -7,6 +7,7 @@ import {
   OpenAICompatibleChatAdapter,
   defineSchema,
   deepSeekCapabilities,
+  estimateOpenAICompatibleTokens,
   type CanonicalRequest,
   type CostAccumulator,
   type ProviderCallContext,
@@ -123,6 +124,17 @@ describe("DeepSeekChatAdapter", () => {
     await expect(adapter.countTokens(followUp)).resolves.toMatchObject({
       source: "provider-usage-plus-delta"
     });
+    const chineseFollowUp = {
+      ...request,
+      requestId: "request-3",
+      messages: [...request.messages, {
+        id: "user-chinese", role: "user" as const,
+        content: [{ type: "text" as const, text: "湖".repeat(40_000) }]
+      }]
+    };
+    const chineseMeasurement = await adapter.countTokens(chineseFollowUp);
+    expect(chineseMeasurement.source).toBe("provider-usage-plus-delta");
+    expect(chineseMeasurement.inputTokens).toBeGreaterThanOrEqual(120_020);
   });
 
   it("counts the complete outbound request before provider usage is available", async () => {
@@ -133,6 +145,9 @@ describe("DeepSeekChatAdapter", () => {
 
     expect(measured.source).toBe("estimate");
     expect(measured.inputTokens).toBeGreaterThan(Math.ceil(JSON.stringify(request.messages).length / 4));
+    for (const sample of ["abc!?", "湖".repeat(8), "𠀀🙂🧭"]) {
+      expect(estimateOpenAICompatibleTokens(sample)).toBe(Buffer.byteLength(sample, "utf8"));
+    }
   });
 
   it("keeps runtime-generated context summaries below system authority", async () => {

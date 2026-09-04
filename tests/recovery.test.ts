@@ -96,7 +96,8 @@ function fixture(
     recovery: new ContextRecovery({
       contentStore: { writeContent, readContent: async () => null }, countTokens, nextId: () => `summary-${++next}`,
       contextWindow: 1_600, outputReserve: 100, externalizeAboveTokens: options.externalizeAboveTokens ?? 100,
-      previewCharacters: 20, compactContext: options.compactContext,
+      previewCharacters: 20,
+      compactContext: options.compactContext ?? (async () => ({ summary: "已压缩旧工具轮次，并保留继续任务所需的信息。" })),
       maxCompactionFailures: options.maxCompactionFailures, evidenceIds: options.evidenceIds,
       shouldAbortCompactionFailure: options.shouldAbortCompactionFailure
     })
@@ -132,7 +133,7 @@ describe("ContextRecovery", () => {
     const summary = result.request.messages.find((message) => message.role === "context-summary");
     expect(summary?.content[0].text).toContain('"source":"document"');
     expect(summary?.content[0].text).toContain('"objective":"finish the task"');
-    expect(summary?.content[0].text).toContain("remainingWork");
+    expect(summary?.content[0].text).toContain("continuationRule");
     expect(summary?.content[0].text).toContain('"toolName":"read_chapter"');
     expect(summary?.content[0].text).toContain('"inputPreview":"{}"');
     expect(summary?.content[0].text).toContain('"resultPreview"');
@@ -361,7 +362,6 @@ describe("ContextRecovery", () => {
   it("integrates externalization, safe compaction, journaling, and continuation in AgentRuntime", async () => {
     const provider = new FakeProvider([
       toolCallEvents("read-one", "read_large", { key: "one" }),
-      toolCallEvents("read-two", "read_large", { key: "two" }),
       toolCallEvents("compact", "return_context_summary", { summary: "旧工具轮次已经读取并核验了正文来源。" }),
       toolCallEvents("finish", "finish_recovery", { answer: "done" })
     ]);
@@ -371,7 +371,7 @@ describe("ContextRecovery", () => {
       if (serialized.includes('"role":"context-summary"')) return { inputTokens: 1_000 };
       const refs = input.messages.filter((message) => message.role === "tool" && JSON.stringify(message).includes("contentRef")).length;
       const raw = input.messages.some((message) => message.role === "tool" && !JSON.stringify(message).includes("contentRef"));
-      if (raw || refs > 1) return { inputTokens: 5_000 };
+      if (raw || refs > 0) return { inputTokens: 5_000 };
       return { inputTokens: 1_000 };
     };
     const input = defineSchema("1", z.object({ topic: z.string() }).strict());
@@ -401,12 +401,17 @@ describe("ContextRecovery", () => {
 
     const outcome = await runtime.start(task, { topic: "lake" }, { projectId: "p", currentDocumentId: "d", currentDocumentRevision: 1 }).result;
     expect(outcome).toMatchObject({ value: { answer: "done" } });
-    expect(provider.requests[1].messages.some((message) => message.role === "tool" && JSON.stringify(message).includes("contentRef"))).toBe(true);
-    expect(provider.requests[2].primaryTerminal.name).toBe("return_context_summary");
-    expect(provider.requests[2].tools).toEqual([]);
-    expect(JSON.stringify(provider.requests[2].messages)).toContain("必须使用已授权的读取工具重新读取");
-    expect(provider.requests[3].messages.some((message) => message.role === "context-summary")).toBe(true);
-    expect(outcome.diagnostics.usage.providerRequests).toBe(4);
+    expect(provider.requests[1].primaryTerminal.name).toBe("return_context_summary");
+    expect(provider.requests[1].tools).toEqual([]);
+    expect(JSON.stringify(provider.requests[1].messages)).toContain("必须使用已授权的读取工具重新读取");
+    const compactionBlock = provider.requests[1].messages[1].content[0];
+    if (!compactionBlock || compactionBlock.type !== "text") throw new Error("test setup failed");
+    const compactionPayload = JSON.parse(compactionBlock.text) as {
+      manifest: { evidenceIds: string[] };
+    };
+    expect(compactionPayload.manifest.evidenceIds).toHaveLength(1);
+    expect(provider.requests[2].messages.some((message) => message.role === "context-summary")).toBe(true);
+    expect(outcome.diagnostics.usage.providerRequests).toBe(3);
     const events = await journal.read(provider.requests[0].invocationId);
     expect(events.some((event) => event.type === "context/externalized")).toBe(true);
     expect(events.some((event) => event.type === "context/compaction-requested")).toBe(true);
