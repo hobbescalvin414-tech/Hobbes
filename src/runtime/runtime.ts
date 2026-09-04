@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { JsonValue } from "../shared/json";
 import { auditFields, compactAuditFields, toTraceEvent } from "./audit";
+import type { SemanticCompactionInput } from "./contextCompaction";
 import { fitInitialManuscriptRequest } from "./manuscriptRequest";
 import { ContextRecovery, ContextRecoveryError } from "./recovery";
 import { MemoryContentReferenceStore, type RuntimeAuditEvent } from "./persistence";
@@ -108,6 +109,7 @@ export class AgentRuntime {
     const sourceVersions: SourceVersion[] = [];
     const internalEvidence: EvidenceRecord[] = [];
     const evidencedMessages = new Set<string>();
+    const evidenceIdsByMessage = new Map<string, string[]>();
     const errors: RuntimeDiagnosticError[] = [];
     const seenCallIds = new Set<string>();
     let sequence = 0;
@@ -163,12 +165,80 @@ export class AgentRuntime {
         throw new RuntimeError("validation", "Task turn limits must be positive integers");
       }
       const capabilities = this.components.provider.capabilities(this.components.provider.model);
+      if (capabilities.maxOutputTokens >= capabilities.contextWindow) {
+        throw new RuntimeError("validation", "模型输出上限必须小于上下文窗口，并为输入保留容量");
+      }
       const recovery = new ContextRecovery({
         contentStore: this.contentStore,
         countTokens: (request) => this.components.provider.countTokens(request),
         nextId: () => this.ids.next(),
         contextWindow: capabilities.contextWindow,
         outputReserve: capabilities.maxOutputTokens,
+        compactContext: async (compaction) => {
+          const requestId = this.ids.next();
+          let usageAccounted = false;
+          emit({ type: "context/compacting", invocationId });
+          await append("context/compaction-requested", {
+            requestId,
+            removedMessageIds: [...compaction.manifest.removedMessageIds],
+            previousSummaryMessageIds: [...compaction.manifest.previousSummaryMessageIds]
+          });
+          try {
+            const assembled = await this.assemble(
+              this.compactionRequest(compaction, requestId, this.components.provider.model, capabilities),
+              signal,
+              (progress) => emit({ type: "provider/progress", invocationId, requestId, ...progress })
+            );
+            this.components.provider.invalidateTokenCount?.(invocationId);
+            usage.inputTokens += assembled.usage.inputTokens;
+            usage.outputTokens += assembled.usage.outputTokens;
+            usage.totalTokens += assembled.usage.totalTokens;
+            usage.providerRequests += assembled.usage.providerRequests;
+            usageAccounted = true;
+            if (assembled.estimatedCostUsd !== undefined) {
+              estimatedCostUsd += assembled.estimatedCostUsd;
+              hasEstimatedCost = true;
+            }
+            const calls = assembled.message.content.filter((block): block is ToolCallBlock => block.type === "tool_call");
+            const prose = assembled.message.content.some((block) => block.type === "text" && block.text.trim().length > 0);
+            if (prose || calls.length !== 1 || calls[0].toolName !== "return_context_summary") {
+              throw new RuntimeError("provider-contract", "上下文压缩必须且只能调用 return_context_summary");
+            }
+            const value = calls[0].parsedInput;
+            if (!value || typeof value !== "object" || Array.isArray(value)
+              || typeof (value as { summary?: unknown }).summary !== "string"
+              || !(value as { summary: string }).summary.trim()
+              || [...(value as { summary: string }).summary].length > 32_000
+              || Object.keys(value).some((key) => key !== "summary")) {
+              throw new RuntimeError("provider-contract", "上下文压缩返回了无效摘要");
+            }
+            await append("context/compaction-completed", {
+              requestId,
+              removedMessageIds: [...compaction.manifest.removedMessageIds],
+              summaryCharacters: [...(value as { summary: string }).summary].length
+            });
+            return { summary: (value as { summary: string }).summary };
+          } catch (cause) {
+            this.components.provider.invalidateTokenCount?.(invocationId);
+            if (!usageAccounted && cause instanceof RuntimeError && cause.providerUsage) {
+              usage.inputTokens += cause.providerUsage.inputTokens;
+              usage.outputTokens += cause.providerUsage.outputTokens;
+              usage.totalTokens += cause.providerUsage.totalTokens;
+              usage.providerRequests += cause.providerUsage.providerRequests;
+              if (cause.estimatedCostUsd !== undefined) {
+                estimatedCostUsd += cause.estimatedCostUsd;
+                hasEstimatedCost = true;
+              }
+            }
+            await append("context/compaction-failed", {
+              requestId,
+              errorCode: cause instanceof RuntimeError ? cause.code : "context-compaction"
+            });
+            throw cause;
+          }
+        },
+        shouldAbortCompactionFailure: (cause) => cause instanceof RuntimeError && cause.code === "cancelled",
+        evidenceIds: (message) => evidenceIdsByMessage.get(message.id) ?? [],
         toolResultAuthority: (message) => this.toolResultAuthority(message)
       });
       const parsedInput = task.input.parse(input);
@@ -238,8 +308,6 @@ export class AgentRuntime {
         for (const event of prepared.events) {
           if (event.type === "context/reduced" || event.type === "context/externalized") {
             emit({ type: "context/reducing", invocationId });
-          } else if (event.type === "context/compacted") {
-            emit({ type: "context/compacting", invocationId });
           }
           await append(event.type, event as unknown as JsonValue);
         }
@@ -247,9 +315,12 @@ export class AgentRuntime {
           currentTokens: recovery.ledger.context.currentTokens,
           peakTokens: recovery.ledger.context.peakTokens,
           reducedTokens: recovery.ledger.context.reducedTokens,
-          compactions: recovery.ledger.context.compactions
+          compactions: recovery.ledger.context.compactions,
+          ...(recovery.ledger.context.measurementSource
+            ? { measurementSource: recovery.ledger.context.measurementSource }
+            : {})
         });
-        await this.issueRequestEvidence(request.messages, invocationId, internalEvidence, evidencedMessages, append);
+        await this.issueRequestEvidence(request.messages, invocationId, internalEvidence, evidencedMessages, evidenceIdsByMessage, append);
         await append("provider/requested", request as unknown as JsonValue);
         emit({ type: "provider/requested", invocationId, requestId });
         const assembled = await this.assemble(request, signal, (progress) => {
@@ -452,6 +523,7 @@ export class AgentRuntime {
     invocationId: string,
     destination: EvidenceRecord[],
     seen: Set<string>,
+    evidenceIdsByMessage: Map<string, string[]>,
     append: (type: string, payload: JsonValue, auditExtras?: Partial<RuntimeAuditEvent>) => Promise<void>
   ): Promise<void> {
     for (const message of messages) {
@@ -461,14 +533,18 @@ export class AgentRuntime {
       const key = `${message.id}:${createHash("sha256").update(serialized).digest("hex")}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      destination.push(await this.issueEvidence(
+      const evidence = await this.issueEvidence(
         invocationId,
         descriptor.kind,
         descriptor.revisions,
         descriptor.authority,
         message.content,
         append
-      ));
+      );
+      destination.push(evidence);
+      const ids = evidenceIdsByMessage.get(message.id) ?? [];
+      ids.push(evidence.id);
+      evidenceIdsByMessage.set(message.id, ids);
     }
   }
 
@@ -583,6 +659,40 @@ export class AgentRuntime {
 
   private providerTool(tool: ToolDefinition<unknown, unknown>) {
     return { name: tool.name, description: tool.description, inputSchema: tool.input.jsonSchema() };
+  }
+
+  private compactionRequest(
+    input: SemanticCompactionInput,
+    requestId: string,
+    model: string,
+    capabilities: ProviderCapabilities
+  ): CanonicalRequest {
+    return {
+      invocationId: input.invocationId,
+      requestId,
+      model,
+      messages: [
+        { id: this.ids.next(), role: "system", content: [{ type: "text", text: input.prompt }] },
+        {
+          id: this.ids.next(),
+          role: "user",
+          content: [{ type: "text", text: JSON.stringify({ manifest: input.manifest, history: input.messages }) }]
+        }
+      ],
+      tools: [],
+      primaryTerminal: {
+        name: "return_context_summary",
+        description: "返回本次完整历史的中文语义摘要。",
+        inputSchema: {
+          type: "object",
+          properties: { summary: { type: "string", minLength: 1 } },
+          required: ["summary"],
+          additionalProperties: false
+        }
+      },
+      toolChoice: { specific: "return_context_summary" },
+      maxOutputTokens: Math.min(4_096, capabilities.maxOutputTokens)
+    };
   }
 
   private async assemble(

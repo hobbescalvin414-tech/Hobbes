@@ -3,6 +3,28 @@ import { z } from "zod";
 import { DeepSeekChatAdapter, OpenAICompatibleChatAdapter, deepSeekCapabilities, type ProviderReasoningLog } from "../runtime/deepSeekProvider";
 import type { CanonicalRequest, ProviderAdapter, ProviderCallContext, ProviderCapabilities, ProviderEvent } from "../runtime/types";
 
+const capabilitySchema = z.object({
+  nativeTools: z.boolean(),
+  toolChoice: z.array(z.enum(["auto", "required", "specific", "none"])).min(1),
+  strictJsonSchema: z.enum(["unsupported", "best-effort", "enforced"]),
+  parallelToolCalls: z.boolean(),
+  mixedTextAndToolBlocks: z.boolean(),
+  streamingToolArguments: z.boolean(),
+  nativeToolError: z.boolean(),
+  systemRole: z.enum(["system", "developer", "separate"]),
+  reasoningBlocks: z.boolean(),
+  promptCaching: z.boolean(),
+  responseResume: z.boolean(),
+  contextWindow: z.number().int().positive(),
+  maxOutputTokens: z.number().int().positive(),
+  usage: z.object({
+    input: z.boolean(), output: z.boolean(), cacheRead: z.boolean(), cacheWrite: z.boolean(), cost: z.boolean()
+  }).strict()
+}).strict().refine((value) => value.maxOutputTokens < value.contextWindow, {
+  message: "maxOutputTokens must be smaller than contextWindow",
+  path: ["maxOutputTokens"]
+});
+
 const configSchema = z.object({
   provider: z.string().trim().min(1),
   baseURL: z.url(),
@@ -11,25 +33,20 @@ const configSchema = z.object({
   maxRetries: z.number().int().min(0).max(5).optional(),
   contextWindow: z.number().int().positive().optional(),
   maxOutputTokens: z.number().int().positive().optional(),
-  runtimeCapabilities: z.object({
-    nativeTools: z.boolean(),
-    toolChoice: z.array(z.enum(["auto", "required", "specific", "none"])).min(1),
-    strictJsonSchema: z.enum(["unsupported", "best-effort", "enforced"]),
-    parallelToolCalls: z.boolean(),
-    mixedTextAndToolBlocks: z.boolean(),
-    streamingToolArguments: z.boolean(),
-    nativeToolError: z.boolean(),
-    systemRole: z.enum(["system", "developer", "separate"]),
-    reasoningBlocks: z.boolean(),
-    promptCaching: z.boolean(),
-    responseResume: z.boolean(),
-    contextWindow: z.number().int().positive(),
-    maxOutputTokens: z.number().int().positive(),
-    usage: z.object({
-      input: z.boolean(), output: z.boolean(), cacheRead: z.boolean(), cacheWrite: z.boolean(), cost: z.boolean()
-    }).strict()
-  }).strict().optional()
-}).strict();
+  runtimeCapabilities: capabilitySchema.optional()
+}).strict().superRefine((value, context) => {
+  const isDeepSeek = value.provider.toLocaleLowerCase() === "deepseek";
+  const resolvedContextWindow = isDeepSeek ? (value.contextWindow ?? 128_000) : value.contextWindow;
+  const resolvedMaxOutputTokens = isDeepSeek ? (value.maxOutputTokens ?? 64_000) : value.maxOutputTokens;
+  if (resolvedContextWindow !== undefined && resolvedMaxOutputTokens !== undefined
+    && resolvedMaxOutputTokens >= resolvedContextWindow) {
+    context.addIssue({
+      code: "custom",
+      message: "maxOutputTokens must be smaller than contextWindow",
+      path: ["maxOutputTokens"]
+    });
+  }
+});
 
 export type RuntimeModelConfig = {
   provider: string;
@@ -115,6 +132,7 @@ export async function createConfiguredRuntimeProvider(
       ...config,
       capabilities: {
         ...config.runtimeCapabilities,
+        contextWindowSource: "configured",
         toolChoice: new Set(config.runtimeCapabilities.toolChoice)
       }
     });

@@ -68,9 +68,13 @@ function sse(...values: unknown[]): Response {
   return new Response(text, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
-async function collect(adapter: DeepSeekChatAdapter | OpenAICompatibleChatAdapter, callContext = context()): Promise<ProviderEvent[]> {
+async function collect(
+  adapter: DeepSeekChatAdapter | OpenAICompatibleChatAdapter,
+  callContext = context(),
+  input: CanonicalRequest = request
+): Promise<ProviderEvent[]> {
   const events: ProviderEvent[] = [];
-  for await (const event of adapter.stream(request, callContext)) events.push(event);
+  for await (const event of adapter.stream(input, callContext)) events.push(event);
   return events;
 }
 
@@ -110,6 +114,49 @@ describe("DeepSeekChatAdapter", () => {
     expect(body.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["read_context", "finish"]);
     expect(body.tools[0].function.strict).toBeUndefined();
     expect((fetcher.mock.calls[0]?.[1]?.headers as Record<string, string>).authorization).toBe("Bearer secret");
+
+    const followUp = { ...request, requestId: "request-2", messages: [...request.messages, {
+      id: "assistant-follow-up", role: "assistant" as const, completeness: "complete" as const,
+      stop: "tool_calls" as const, provider: { provider: "deepseek", model: "deepseek-chat" },
+      content: []
+    }] };
+    await expect(adapter.countTokens(followUp)).resolves.toMatchObject({
+      source: "provider-usage-plus-delta"
+    });
+  });
+
+  it("counts the complete outbound request before provider usage is available", async () => {
+    const adapter = new DeepSeekChatAdapter({
+      baseURL: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "secret", maxRetries: 0
+    }, vi.fn<typeof fetch>());
+    const measured = await adapter.countTokens(request);
+
+    expect(measured.source).toBe("estimate");
+    expect(measured.inputTokens).toBeGreaterThan(Math.ceil(JSON.stringify(request.messages).length / 4));
+  });
+
+  it("keeps runtime-generated context summaries below system authority", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(sse(
+      { choices: [{ delta: { content: "完成" }, finish_reason: "stop" }] },
+      "[DONE]"
+    ));
+    const adapter = new DeepSeekChatAdapter({
+      baseURL: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "secret", maxRetries: 0
+    }, fetcher);
+    const summarized = {
+      ...request,
+      messages: [
+        request.messages[0],
+        { id: "summary", role: "context-summary" as const, content: [{ type: "text" as const, text: "低权威摘要" }] }
+      ]
+    };
+
+    await collect(adapter, context(), summarized);
+    const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
+    expect(body.messages).toEqual([
+      { role: "system", content: "Help the author." },
+      { role: "user", content: "低权威摘要" }
+    ]);
   });
 
   it("maps DeepSeek V4 Pro required and specific choices to auto without disabling thinking", async () => {

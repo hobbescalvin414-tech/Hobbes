@@ -99,6 +99,7 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
   private readonly retryBaseMs: number;
   private readonly responseStartTimeoutMs: number;
   private readonly streamIdleTimeoutMs: number;
+  private readonly tokenAnchors = new Map<string, { requestSize: number; inputTokens: number }>();
 
   constructor(
     protected readonly config: OpenAICompatibleChatConfig,
@@ -157,8 +158,18 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
     }
   }
 
-  async countTokens(request: CanonicalRequest): Promise<{ inputTokens: number }> {
-    return { inputTokens: Math.ceil(JSON.stringify(this.toBody(request).messages).length / 4) };
+  async countTokens(request: CanonicalRequest): Promise<{ inputTokens: number; source: "provider-usage-plus-delta" | "estimate" }> {
+    const requestSize = JSON.stringify(this.toBody(request)).length;
+    const anchor = this.tokenAnchors.get(request.invocationId);
+    if (!anchor) return { inputTokens: Math.ceil(requestSize / 4), source: "estimate" };
+    return {
+      inputTokens: Math.max(1, anchor.inputTokens + Math.ceil((requestSize - anchor.requestSize) / 4)),
+      source: "provider-usage-plus-delta"
+    };
+  }
+
+  invalidateTokenCount(invocationId: string): void {
+    this.tokenAnchors.delete(invocationId);
   }
 
   private async performAttempt(request: CanonicalRequest, context: ProviderCallContext): Promise<ProviderEvent[]> {
@@ -205,12 +216,23 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
       if (usage.totalTokens > 0 || usage.inputTokens > 0 || usage.outputTokens > 0) {
         this.addCost(usage, context);
       }
+      if (usage.inputTokens > 0) this.rememberTokenAnchor(request, usage.inputTokens);
       return events;
     } finally {
       clearTimeout(timer);
       progress.stop();
       context.signal.removeEventListener("abort", abort);
     }
+  }
+
+  private rememberTokenAnchor(request: CanonicalRequest, inputTokens: number): void {
+    this.tokenAnchors.set(request.invocationId, {
+      requestSize: JSON.stringify(this.toBody(request)).length,
+      inputTokens
+    });
+    if (this.tokenAnchors.size <= 128) return;
+    const oldest = this.tokenAnchors.keys().next().value;
+    if (oldest) this.tokenAnchors.delete(oldest);
   }
 
   private async readSse(
@@ -357,7 +379,7 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
         ...(calls.length > 0 ? { tool_calls: calls as unknown as JsonValue } : {})
       };
     }
-    const canonicalRole = message.role === "context-summary" ? "system" : message.role;
+    const canonicalRole = message.role === "context-summary" ? "user" : message.role;
     const role = canonicalRole === "system" && capabilities.systemRole === "developer"
       ? "developer"
       : canonicalRole;
@@ -451,7 +473,13 @@ export class DeepSeekChatAdapter extends OpenAICompatibleChatAdapter {
     super({
       ...config,
       provider: config.provider ?? "deepseek",
-      capabilities: deepSeekCapabilities(config.contextWindow, config.maxOutputTokens, config.pricing !== undefined, config.model)
+      capabilities: deepSeekCapabilities(
+        config.contextWindow,
+        config.maxOutputTokens,
+        config.pricing !== undefined,
+        config.model,
+        config.contextWindow === undefined ? "provider-profile" : "configured"
+      )
     }, request);
   }
 
@@ -472,7 +500,8 @@ export function deepSeekCapabilities(
   contextWindow = 128_000,
   maxOutputTokens = 64_000,
   hasPricing = false,
-  model = "deepseek-chat"
+  model = "deepseek-chat",
+  contextWindowSource: ProviderCapabilities["contextWindowSource"] = "provider-profile"
 ): ProviderCapabilities {
   const v4ThinkingTools = model === "deepseek-v4-pro";
   return {
@@ -494,6 +523,7 @@ export function deepSeekCapabilities(
     responseResume: false,
     contextWindow,
     maxOutputTokens,
+    contextWindowSource,
     usage: { input: true, output: true, cacheRead: true, cacheWrite: false, cost: hasPricing }
   };
 }

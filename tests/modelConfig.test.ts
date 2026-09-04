@@ -69,6 +69,33 @@ describe("FileModelConfigSource", () => {
     });
   });
 
+  it("rejects output limits that leave no input capacity", async () => {
+    const path = await tempPath();
+    await writeFile(path, JSON.stringify({
+      provider: "deepseek",
+      baseURL: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      apiKey: "local-test-key",
+      contextWindow: 8_000,
+      maxOutputTokens: 8_000
+    }), { mode: 0o600 });
+
+    await expect(new FileModelConfigSource(path).load()).rejects.toThrow("maxOutputTokens");
+  });
+
+  it("validates a partial DeepSeek limit override against the resolved model profile", async () => {
+    const path = await tempPath();
+    await writeFile(path, JSON.stringify({
+      provider: "deepseek",
+      baseURL: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      apiKey: "local-test-key",
+      contextWindow: 32_000
+    }), { mode: 0o600 });
+
+    await expect(new FileModelConfigSource(path).load()).rejects.toThrow("maxOutputTokens");
+  });
+
   it("reports missing, invalid, and overly broad config files clearly", async () => {
     const missing = await tempPath();
     await expect(new FileModelConfigSource(missing).load()).rejects.toThrow(`Model config not found at ${missing}`);

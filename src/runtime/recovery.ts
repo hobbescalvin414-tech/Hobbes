@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
 import type { JsonValue } from "../shared/json";
+import {
+  applySemanticCompaction,
+  buildContextCompactionCandidate,
+  CONTEXT_COMPACTION_PROMPT,
+  type ContextCompactionManifest,
+  type SemanticCompactor
+} from "./contextCompaction";
 import type { ContentRef, ContentReferenceStore } from "./persistence";
 import type { AuthorityClass, CanonicalMessage, CanonicalRequest, SourceVersion, ToolResultMessage } from "./types";
 
@@ -8,7 +15,13 @@ export type RuntimeLedger = {
   protocolRepair: { malformedCalls: number; invalidInputs: number; orphanRepairs: number };
   finalization: { attempts: number };
   provider: { requests: number; retries: number };
-  context: { currentTokens: number; peakTokens: number; reducedTokens: number; compactions: number };
+  context: {
+    currentTokens: number;
+    peakTokens: number;
+    reducedTokens: number;
+    compactions: number;
+    measurementSource?: "provider" | "provider-usage-plus-delta" | "estimate";
+  };
   resource: { wallMs: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number };
   progress: { repeatedRequestFingerprints: number; repeatedResultHashes: number; turnsWithoutNewEvidence: number };
   hardFuse: { transitions: number };
@@ -37,13 +50,20 @@ export class ContextRecoveryError extends Error {
 
 type ContextRecoveryOptions = {
   contentStore: ContentReferenceStore;
-  countTokens(request: CanonicalRequest): Promise<{ inputTokens: number }>;
+  countTokens(request: CanonicalRequest): Promise<{
+    inputTokens: number;
+    source?: "provider" | "provider-usage-plus-delta" | "estimate";
+  }>;
   nextId(): string;
   contextWindow: number;
   outputReserve: number;
   externalizeAboveTokens?: number;
   previewCharacters?: number;
   maxCompactionFailures?: number;
+  compactionThresholdRatio?: number;
+  compactContext?: SemanticCompactor;
+  shouldAbortCompactionFailure?(cause: unknown): boolean;
+  evidenceIds?(message: CanonicalMessage): readonly string[];
   toolResultAuthority?(message: ToolResultMessage): AuthorityClass | "invocation-local";
 };
 
@@ -59,7 +79,8 @@ type ExternalizedPayload = {
 
 const DEFAULT_EXTERNALIZE_TOKENS = 2_000;
 const DEFAULT_PREVIEW_CHARACTERS = 2_000;
-const DEFAULT_COMPACTION_FAILURES = 5;
+const DEFAULT_COMPACTION_FAILURES = 3;
+const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.9;
 
 export function createRuntimeLedger(): RuntimeLedger {
   return {
@@ -85,34 +106,91 @@ export class ContextRecovery {
     let messages = [...request.messages];
     let tokens = await this.measure({ ...request, messages });
     const capacity = this.options.contextWindow - this.options.outputReserve;
-    if (tokens <= capacity) return { request, events, tokens, compacted: false };
+    const semanticCompaction = this.options.compactContext;
+    const configuredRatio = this.options.compactionThresholdRatio ?? DEFAULT_COMPACTION_THRESHOLD_RATIO;
+    const thresholdRatio = configuredRatio > 0 && configuredRatio <= 1
+      ? configuredRatio
+      : DEFAULT_COMPACTION_THRESHOLD_RATIO;
+    const threshold = Math.floor(capacity * thresholdRatio);
+    const needsRecovery = (value: number): boolean => semanticCompaction ? value >= threshold : value > capacity;
+    if (!needsRecovery(tokens)) {
+      this.consecutiveCompactionFailures = 0;
+      return { request, events, tokens, compacted: false };
+    }
 
-    const externalized = await this.externalize(request.invocationId, messages);
+    let externalized;
+    try {
+      externalized = await this.externalize(request.invocationId, messages);
+    } catch (cause) {
+      if (tokens <= capacity) return { request, events, tokens, compacted: false };
+      throw new ContextRecoveryError(
+        "context-exhausted",
+        cause instanceof Error ? `Context externalization failed: ${cause.message}` : "Context externalization failed"
+      );
+    }
     messages = externalized.messages;
     events.push(...externalized.events);
     tokens = await this.measure({ ...request, messages });
-    if (tokens <= capacity) {
+    if (!needsRecovery(tokens)) {
       this.consecutiveCompactionFailures = 0;
       return { request: { ...request, messages }, events, tokens, compacted: false };
     }
     if (!completeToolRound) {
+      if (tokens <= capacity) return { request: { ...request, messages }, events, tokens, compacted: false };
       throw new ContextRecoveryError("unsafe-compaction-boundary", "Context compaction requires a complete tool round");
     }
     if (this.consecutiveCompactionFailures >= (this.options.maxCompactionFailures ?? DEFAULT_COMPACTION_FAILURES)) {
+      if (tokens <= capacity) return { request: { ...request, messages }, events, tokens, compacted: false };
       throw new ContextRecoveryError("compaction-circuit-open", "Context compaction circuit breaker is open");
     }
 
-    const compacted = this.compact(messages);
-    if (!compacted) {
+    const candidate = buildContextCompactionCandidate({
+      messages,
+      primaryTerminal: request.primaryTerminal.name,
+      includeNewestRound: tokens > capacity,
+      toolResultAuthority: this.options.toolResultAuthority,
+      evidenceIds: this.options.evidenceIds
+    });
+    if (!candidate) {
+      if (tokens <= capacity) return { request: { ...request, messages }, events, tokens, compacted: false };
       this.consecutiveCompactionFailures += 1;
       throw new ContextRecoveryError("context-exhausted", "No complete tool round is available for compaction");
     }
-    messages = compacted.messages;
-    events.push(compacted.event);
-    tokens = await this.measure({ ...request, messages });
-    if (tokens > capacity) {
+
+    try {
+      const summaryId = this.options.nextId();
+      const summary = semanticCompaction
+        ? await semanticCompaction({
+            invocationId: request.invocationId,
+            prompt: CONTEXT_COMPACTION_PROMPT,
+            messages: candidate.removedMessages,
+            manifest: candidate.manifest
+          })
+        : { summary: legacySummary(candidate.manifest) };
+      const compactedMessages = applySemanticCompaction(messages, candidate, summaryId, summary.summary);
+      const compactedMeasurement = await this.options.countTokens({ ...request, messages: compactedMessages });
+      const compactedTokens = compactedMeasurement.inputTokens;
+      const target = tokens > capacity ? capacity : threshold - 1;
+      if (compactedTokens > target) {
+        throw new ContextRecoveryError("context-exhausted", "Context remains above the Provider window after reduction and compaction");
+      }
+      this.recordMeasurement(compactedTokens, compactedMeasurement.source);
+      messages = compactedMessages;
+      tokens = compactedTokens;
+      events.push({
+        type: "context/compacted",
+        removedMessageIds: candidate.manifest.removedMessageIds,
+        summaryMessageId: summaryId
+      });
+    } catch (cause) {
       this.consecutiveCompactionFailures += 1;
-      throw new ContextRecoveryError("context-exhausted", "Context remains above the Provider window after reduction and compaction");
+      if (this.options.shouldAbortCompactionFailure?.(cause)) throw cause;
+      if (tokens <= capacity) return { request: { ...request, messages }, events, tokens, compacted: false };
+      if (cause instanceof ContextRecoveryError) throw cause;
+      throw new ContextRecoveryError(
+        "context-exhausted",
+        cause instanceof Error ? `Context compaction failed: ${cause.message}` : "Context compaction failed"
+      );
     }
     this.consecutiveCompactionFailures = 0;
     this.ledger.context.compactions += 1;
@@ -120,12 +198,20 @@ export class ContextRecovery {
   }
 
   private async measure(request: CanonicalRequest): Promise<number> {
-    const { inputTokens } = await this.options.countTokens(request);
+    const { inputTokens, source } = await this.options.countTokens(request);
+    this.recordMeasurement(inputTokens, source);
+    return inputTokens;
+  }
+
+  private recordMeasurement(
+    inputTokens: number,
+    source?: "provider" | "provider-usage-plus-delta" | "estimate"
+  ): void {
     const previous = this.ledger.context.currentTokens;
     this.ledger.context.currentTokens = inputTokens;
     this.ledger.context.peakTokens = Math.max(this.ledger.context.peakTokens, inputTokens);
     if (inputTokens < previous) this.ledger.context.reducedTokens += previous - inputTokens;
-    return inputTokens;
+    if (source) this.ledger.context.measurementSource = source;
   }
 
   private async externalize(
@@ -156,7 +242,7 @@ export class ContextRecovery {
         sourceVersions: collectSourceVersions(message),
         originalEstimatedTokens: estimatedTokens,
         originalSha256: createHash("sha256").update(serialized).digest("hex"),
-        retrievalInstruction: "Use a granted project read tool with a narrower range or cursor to retrieve the referenced source content.",
+        retrievalInstruction: "使用已授权的项目读取工具，通过更窄的范围或游标重新读取对应来源内容。",
         authority: this.options.toolResultAuthority?.(message) ?? authorityFor(collectSourceVersions(message))
       };
       result.push({ ...message, content: [{ type: "json", value: payload as unknown as JsonValue }] });
@@ -166,38 +252,6 @@ export class ContextRecovery {
     return { messages: result, events };
   }
 
-  private compact(messages: readonly CanonicalMessage[]): { messages: CanonicalMessage[]; event: ContextRecoveryEvent } | undefined {
-    const removable = completeToolRounds(messages);
-    if (removable.length === 0) return undefined;
-    // Keep the newest complete round verbatim when an older round is available,
-    // but a single completed round must still be compactable under physical
-    // context pressure. The call and all of its results are always removed as
-    // one unit, so compaction never creates an orphaned tool message.
-    const roundsToCompact = removable.length === 1 ? removable : removable.slice(0, -1);
-    const toRemove = roundsToCompact.flatMap((round) => round.indexes);
-    const removed = toRemove.map((index) => messages[index]);
-    const removedIds = removed.map((message) => message.id);
-    const summaryId = this.options.nextId();
-    const summary: CanonicalMessage = {
-      id: summaryId,
-      role: "context-summary",
-      content: [{
-        type: "text",
-        text: JSON.stringify({
-          kind: "runtime-continuation",
-          objective: objectiveText(messages),
-          completedToolRounds: summarizeRounds(removed, this.options.toolResultAuthority),
-          sourceVersions: collectSourceVersionsFromMessages(removed),
-          remainingWork: "Continue the declared task and finish only through its primary terminal action."
-        })
-      }]
-    };
-    const insertion = Math.min(...toRemove);
-    const removeSet = new Set(toRemove);
-    const next = messages.filter((_, index) => !removeSet.has(index));
-    next.splice(insertion, 0, summary);
-    return { messages: next, event: { type: "context/compacted", removedMessageIds: removedIds, summaryMessageId: summaryId } };
-  }
 }
 
 function estimateTokens(value: string): number {
@@ -224,95 +278,20 @@ function collectSourceVersions(message: ToolResultMessage): readonly SourceVersi
   return versions;
 }
 
-function collectSourceVersionsFromMessages(messages: readonly CanonicalMessage[]): readonly SourceVersion[] {
-  const versions: SourceVersion[] = [];
-  for (const message of messages) {
-    if (message.role !== "tool") continue;
-    for (const version of collectSourceVersions(message)) {
-      if (!versions.some((item) => item.source === version.source && item.id === version.id && item.revision === version.revision)) {
-        versions.push(version);
-      }
-    }
-  }
-  return versions;
-}
-
-function completeToolRounds(messages: readonly CanonicalMessage[]): { indexes: number[] }[] {
-  const rounds: { indexes: number[] }[] = [];
-  for (let index = 0; index < messages.length; index += 1) {
-    const message = messages[index];
-    if (message.role !== "assistant") continue;
-    const calls = message.content.filter((block) => block.type === "tool_call");
-    if (calls.length === 0 || calls.some((call) => !call.callId)) continue;
-    const callIds = new Set(calls.map((call) => call.callId!));
-    const indexes = [index];
-    for (let cursor = index + 1; cursor < messages.length && callIds.size > 0; cursor += 1) {
-      const candidate = messages[cursor];
-      if (candidate.role === "assistant") break;
-      if (candidate.role === "tool" && callIds.delete(candidate.callId)) indexes.push(cursor);
-    }
-    if (callIds.size === 0) rounds.push({ indexes });
-  }
-  return rounds;
-}
-
-function summarizeRounds(
-  messages: readonly CanonicalMessage[],
-  resolveAuthority?: (message: ToolResultMessage) => AuthorityClass | "invocation-local"
-): JsonValue {
-  const calls = new Map<string, { toolName?: string; inputPreview: string }>();
-  for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    for (const block of message.content) {
-      if (block.type !== "tool_call" || !block.callId) continue;
-      calls.set(block.callId, {
-        toolName: block.toolName,
-        inputPreview: boundedPreview(block.parsedInput ?? block.rawInput)
-      });
-    }
-  }
-  return messages
-    .filter((message): message is ToolResultMessage => message.role === "tool")
-    .map((message) => {
-      const call = calls.get(message.callId);
-      const sourceVersions = collectSourceVersions(message);
-      const externalized = message.content.flatMap((block) => {
-        if (block.type !== "json" || !isObject(block.value) || !isObject(block.value.contentRef)) return [];
-        const id = typeof block.value.contentRef.id === "string" ? block.value.contentRef.id : undefined;
-        const instruction = typeof block.value.retrievalInstruction === "string" ? block.value.retrievalInstruction : undefined;
-        return id ? [{ contentRefId: id, retrievalInstruction: instruction ?? "Use a narrower project read to recover source detail." }] : [];
-      });
-      return {
-        callId: message.callId,
-        toolName: call?.toolName ?? message.toolName,
-        inputPreview: call?.inputPreview ?? "",
-        status: message.status,
-        resultPreview: boundedPreview(message.content),
-        resultHash: createHash("sha256").update(JSON.stringify(message.content)).digest("hex"),
-        sourceVersions: [...sourceVersions],
-        authority: resolveAuthority?.(message) ?? authorityFor(sourceVersions),
-        contentRefs: externalized
-      };
-    });
-}
-
-function boundedPreview(value: unknown): string {
-  const serialized = typeof value === "string" ? value : JSON.stringify(value);
-  return serialized.length <= 800 ? serialized : `${serialized.slice(0, 800)}…`;
-}
-
 function authorityFor(versions: readonly SourceVersion[]): AuthorityClass | "invocation-local" {
   if (versions.some((item) => item.source === "author-annotations")) return "author-annotation";
   if (versions.some((item) => item.source.startsWith("project-memory"))) return "project-memory";
   return versions.length > 0 ? "manuscript" : "invocation-local";
 }
 
-function objectiveText(messages: readonly CanonicalMessage[]): string {
-  const system = messages.find((message) => message.role === "system");
-  if (!system || system.role !== "system") return "";
-  return system.content.map((block) => block.text).join("\n");
-}
-
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function legacySummary(manifest: ContextCompactionManifest): string {
+  return JSON.stringify({
+    completedToolRounds: manifest.rounds,
+    sourceVersions: manifest.sourceVersions,
+    remainingWork: `继续既定任务，并且只能通过单独调用 ${manifest.primaryTerminal} 完成。`
+  });
 }

@@ -88,6 +88,7 @@ export type ProviderCapabilities = {
   responseResume: boolean;
   contextWindow: number;
   maxOutputTokens: number;
+  contextWindowSource?: "configured" | "provider-profile" | "provider-api";
   usage: {
     input: boolean;
     output: boolean;
@@ -135,7 +136,11 @@ export interface ProviderAdapter {
   readonly model: string;
   capabilities(model: string): ProviderCapabilities;
   stream(request: CanonicalRequest, context: ProviderCallContext): AsyncIterable<ProviderEvent>;
-  countTokens(request: CanonicalRequest): Promise<{ inputTokens: number }>;
+  countTokens(request: CanonicalRequest): Promise<{
+    inputTokens: number;
+    source?: "provider" | "provider-usage-plus-delta" | "estimate";
+  }>;
+  invalidateTokenCount?(invocationId: string): void;
 }
 
 export type ProviderCallContext = {
