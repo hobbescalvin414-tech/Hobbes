@@ -6,6 +6,7 @@ import type { EditorPreferences } from "../../domain/preferences";
 import { defaultEditorPreferences } from "../../domain/preferences";
 import { countManuscriptWords } from "../../domain/wordCount";
 import type { MemoryDirectorySnapshot } from "../../domain/memoryFiles";
+import type { CruiseDisclosure, CruiseMode, CruiseSettings, CruiseStatusView } from "../../domain/cruise";
 import type { Selection } from "./editor/Editor";
 import { ProjectList } from "./project/ProjectList";
 import { RecoveryDialog } from "./recovery/RecoveryDialog";
@@ -20,6 +21,9 @@ import { StoryInfoDialog } from "./story/StoryInfoDialog";
 import { TrashDialog } from "./trash/TrashDialog";
 import { TrashConfirmDialog } from "./trash/TrashConfirmDialog";
 import { WritingScreen } from "./writing/WritingScreen";
+import { CruiseConsentDialog } from "./cruise/CruiseConsentDialog";
+import { CruiseIntervalDialog } from "./cruise/CruiseIntervalDialog";
+import { DeveloperPanel } from "./developer/DeveloperPanel";
 
 type Screen = "booting" | "project-list" | "opening-project" | "writing" | "switching-project";
 
@@ -48,6 +52,14 @@ export function App(): React.JSX.Element {
     { kind: "document"; document: Document } | { kind: "annotation"; id: string } | null
   >(null);
   const [trashConfirmBusy, setTrashConfirmBusy] = useState(false);
+  const [cruiseSettings, setCruiseSettings] = useState<CruiseSettings | null>(null);
+  const [cruiseStatus, setCruiseStatus] = useState<CruiseStatusView | null>(null);
+  const [cruiseDisclosure, setCruiseDisclosure] = useState<CruiseDisclosure | null>(null);
+  const [cruiseConsentOpen, setCruiseConsentOpen] = useState(false);
+  const [cruiseIntervalOpen, setCruiseIntervalOpen] = useState(false);
+  const [cruiseBusy, setCruiseBusy] = useState(false);
+  const [developerAvailable, setDeveloperAvailable] = useState(false);
+  const [developerOpen, setDeveloperOpen] = useState(false);
   const openingToken = useRef(0);
   const saves = useRef<DocumentSaveQueue | null>(null);
   const dataRef = useRef<ProjectData | null>(null);
@@ -116,7 +128,21 @@ export function App(): React.JSX.Element {
     setTrashBusyId(null);
     setTrashConfirm(null);
     setTrashConfirmBusy(false);
+    setCruiseSettings(null);
+    setCruiseStatus(null);
+    setCruiseConsentOpen(false);
+    setCruiseIntervalOpen(false);
+    setDeveloperOpen(false);
     setScreen("writing");
+    void Promise.all([
+      window.hobbes.getCruiseSettings({ projectId: project.project.id }),
+      window.hobbes.getCruiseStatus({ projectId: project.project.id })
+    ]).then(([result, status]) => {
+      if (dataRef.current?.project.id !== project.project.id) return;
+      setCruiseSettings(result.settings);
+      setCruiseDisclosure(result.disclosure);
+      setCruiseStatus(status);
+    }).catch(() => undefined);
     void Promise.all(project.documents.map(async (document) => ({
       document,
       recovery: await window.hobbes.getDocumentRecovery({ projectId: project.project.id, documentId: document.id })
@@ -143,10 +169,11 @@ export function App(): React.JSX.Element {
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([window.hobbes.listProjects(), window.hobbes.lastOpenedProject(), window.hobbes.getEditorPreferences()]).then(async ([items, lastOpened, prefs]) => {
+    void Promise.all([window.hobbes.listProjects(), window.hobbes.lastOpenedProject(), window.hobbes.getEditorPreferences(), window.hobbes.getDeveloperLog({})]).then(async ([items, lastOpened, prefs, developer]) => {
       if (cancelled) return;
       setProjects(items);
       setPreferences(prefs);
+      setDeveloperAvailable(developer.available);
       if (lastOpened && items.some((project) => project.id === lastOpened)) {
         const project = await window.hobbes.openProject({ projectId: lastOpened });
         if (!cancelled) applyProject(project);
@@ -166,7 +193,10 @@ export function App(): React.JSX.Element {
       const flushing = Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
       void flushing.then(() => window.hobbes.closeReady()).catch((cause) => setError(message(cause, "内容保存失败，窗口仍保持打开。")));
     });
-    return () => { cancelled = true; stop(); saves.current?.dispose(); };
+    const stopCruise = window.hobbes.onCruiseStatus((status) => {
+      if (dataRef.current?.project.id === status.projectId) setCruiseStatus(status);
+    });
+    return () => { cancelled = true; stop(); stopCruise(); saves.current?.dispose(); };
   }, []);
 
   const active = data?.documents.find((document) => document.id === activeId) ?? null;
@@ -249,6 +279,7 @@ export function App(): React.JSX.Element {
   const saveNow = async (): Promise<void> => saveDocumentNow(active.id);
   const returnToProjects = async (): Promise<void> => {
     await Promise.all([queue?.flushAll(), flushPendingTitle()]);
+    await window.hobbes.cancelCruise({ projectId: data.project.id });
     openingToken.current += 1;
     closeSidebar();
     setProjects(await window.hobbes.listProjects());
@@ -269,6 +300,9 @@ export function App(): React.JSX.Element {
     saveStatus={saveStatus}
     saveLabel={saveLabel}
     preferences={preferences}
+    cruiseMode={cruiseSettings?.mode ?? "off"}
+    cruiseStatus={cruiseStatus}
+    developerAvailable={developerAvailable}
     sidebarOpen={sidebarOpen}
     sidebarTab={sidebarTab}
     sidebarWidth={sidebarWidth}
@@ -277,6 +311,15 @@ export function App(): React.JSX.Element {
     stuck={stuck}
     recoveryKey={(document) => `${document.id}:${recovery?.value.documentId === document.id ? recovery.value.updatedAt : "current"}`}
     onBack={() => void returnToProjects().catch((cause) => setError(message(cause, "无法离开当前项目")))}
+    onCruiseMode={(mode) => {
+      if (mode === "quiet" && !cruiseSettings?.confirmedAt) {
+        setCruiseConsentOpen(true);
+        return;
+      }
+      void updateCruiseMode(mode, false);
+    }}
+    onCruiseInterval={() => setCruiseIntervalOpen(true)}
+    onOpenDeveloper={() => setDeveloperOpen(true)}
     onSelectDocument={(document) => {
         if (document.id === activeId) return;
         void queue?.flush(active.id).then(() => {
@@ -383,6 +426,19 @@ export function App(): React.JSX.Element {
       onCancel={() => setTrashConfirm(null)}
       onConfirm={() => void confirmTrash()}
     />}
+    {cruiseConsentOpen && cruiseDisclosure && <CruiseConsentDialog
+      disclosure={cruiseDisclosure}
+      busy={cruiseBusy}
+      onCancel={() => setCruiseConsentOpen(false)}
+      onConfirm={() => void updateCruiseMode("quiet", true)}
+    />}
+    {cruiseIntervalOpen && cruiseSettings && <CruiseIntervalDialog
+      value={cruiseSettings.intervalMinutes}
+      busy={cruiseBusy}
+      onCancel={() => setCruiseIntervalOpen(false)}
+      onSave={(minutes) => void updateCruiseInterval(minutes)}
+    />}
+    {developerOpen && developerAvailable && <DeveloperPanel projectId={data.project.id} onClose={() => setDeveloperOpen(false)} />}
     {error && <button className="error-toast" onClick={() => setError(null)}>{error}</button>}
   </WritingScreen>;
 
@@ -397,6 +453,38 @@ export function App(): React.JSX.Element {
         setPreferences(await window.hobbes.getEditorPreferences());
         setError(message(cause, "无法更新显示设置"));
       }
+    }
+  }
+  async function updateCruiseMode(mode: CruiseMode, confirmed: boolean): Promise<void> {
+    if (!data || cruiseBusy) return;
+    setCruiseBusy(true);
+    try {
+      const settings = await window.hobbes.updateCruiseSettings({ projectId: data.project.id, mode, confirmed });
+      setCruiseSettings(settings);
+      setCruiseConsentOpen(false);
+      setCruiseStatus(await window.hobbes.getCruiseStatus({ projectId: data.project.id }));
+    } catch (cause) {
+      setError(message(cause, "无法更新巡航设置"));
+    } finally {
+      setCruiseBusy(false);
+    }
+  }
+  async function updateCruiseInterval(intervalMinutes: number): Promise<void> {
+    if (!data || !cruiseSettings || cruiseBusy) return;
+    setCruiseBusy(true);
+    try {
+      const settings = await window.hobbes.updateCruiseSettings({
+        projectId: data.project.id,
+        mode: cruiseSettings.mode,
+        intervalMinutes
+      });
+      setCruiseSettings(settings);
+      setCruiseIntervalOpen(false);
+      setCruiseStatus(await window.hobbes.getCruiseStatus({ projectId: data.project.id }));
+    } catch (cause) {
+      setError(message(cause, "无法更新巡航间隔"));
+    } finally {
+      setCruiseBusy(false);
     }
   }
   async function resolveRecovery(action: "use-recovery" | "discard-recovery"): Promise<void> {

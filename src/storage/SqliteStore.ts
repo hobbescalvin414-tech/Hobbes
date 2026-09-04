@@ -31,6 +31,7 @@ import { SqliteMemoryFileStore } from "./SqliteMemoryFileStore";
 import type { Store } from "./Store";
 import type { ContentRef, RuntimeAuditEvent, RuntimePersistence } from "../runtime/persistence";
 import type { ExecutionJournalEvent } from "../runtime/types";
+import type { CruiseMode, CruiseSettings, CruiseState, CruiseStatus, CruiseTaskState } from "../domain/cruise";
 
 export class SqliteStore implements Store, RuntimePersistence {
   private readonly database: DatabaseSync;
@@ -117,6 +118,8 @@ export class SqliteStore implements Store, RuntimePersistence {
       ).run(documentId, projectId, JSON.stringify(emptyDocumentContent()), now);
       this.database.prepare("INSERT INTO project_memory_state (project_id, generation) VALUES (?, 0)").run(projectId);
       this.memoryFiles.initializeProject(projectId, now);
+      this.database.prepare("INSERT INTO project_cruise_settings (project_id, mode, updated_at) VALUES (?, 'off', ?)").run(projectId, now);
+      this.database.prepare("INSERT INTO project_cruise_state (project_id, last_status, session_run_count) VALUES (?, 'disabled', 0)").run(projectId);
       this.database.exec("COMMIT;");
     } catch (error) {
       this.database.exec("ROLLBACK;");
@@ -436,6 +439,91 @@ export class SqliteStore implements Store, RuntimePersistence {
     return this.memoryFiles.commitMemoryChanges(input);
   }
 
+  getCruiseSettings(projectId: string): CruiseSettings {
+    this.assertProject(projectId);
+    const row = this.database.prepare("SELECT mode, interval_minutes, confirmed_at, updated_at FROM project_cruise_settings WHERE project_id = ?").get(projectId) as { mode: CruiseMode; interval_minutes: number; confirmed_at: string | null; updated_at: string } | undefined;
+    if (!row) throw new Error("Cruise settings not found");
+    return { projectId, mode: row.mode, intervalMinutes: row.interval_minutes, confirmedAt: row.confirmed_at ?? undefined, updatedAt: row.updated_at };
+  }
+
+  updateCruiseSettings(projectId: string, mode: CruiseMode, confirmed = false, intervalMinutes?: number): CruiseSettings {
+    this.assertProject(projectId);
+    const previous = this.getCruiseSettings(projectId);
+    if (mode === "quiet" && !previous.confirmedAt && !confirmed) throw new Error("Cruise disclosure confirmation is required");
+    const updatedAt = new Date().toISOString();
+    const confirmedAt = previous.confirmedAt ?? (confirmed ? updatedAt : undefined);
+    const nextInterval = intervalMinutes ?? previous.intervalMinutes;
+    if (!Number.isInteger(nextInterval) || nextInterval < 1) throw new Error("Cruise interval must be a positive whole number of minutes");
+    this.database.prepare(
+      `INSERT INTO project_cruise_settings (project_id, mode, interval_minutes, confirmed_at, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET mode = excluded.mode, interval_minutes = excluded.interval_minutes, confirmed_at = excluded.confirmed_at, updated_at = excluded.updated_at`
+    ).run(projectId, mode, nextInterval, confirmedAt ?? null, updatedAt);
+    return { projectId, mode, intervalMinutes: nextInterval, confirmedAt, updatedAt };
+  }
+
+  getCruiseState(projectId: string): CruiseState {
+    this.assertProject(projectId);
+    const row = this.database.prepare("SELECT * FROM project_cruise_state WHERE project_id = ?").get(projectId) as {
+      last_status: CruiseStatus; last_started_at: string | null; last_completed_at: string | null;
+      next_eligible_at: string | null; session_run_count: number;
+    } | undefined;
+    if (!row) throw new Error("Cruise state not found");
+    return {
+      projectId,
+      lastStatus: row.last_status,
+      lastStartedAt: row.last_started_at ?? undefined,
+      lastCompletedAt: row.last_completed_at ?? undefined,
+      nextEligibleAt: row.next_eligible_at ?? undefined,
+      sessionRunCount: row.session_run_count
+    };
+  }
+
+  saveCruiseState(state: CruiseState): void {
+    this.assertProject(state.projectId);
+    this.database.prepare(
+      `INSERT INTO project_cruise_state
+       (project_id, last_status, last_started_at, last_completed_at, next_eligible_at, session_run_count)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET
+         last_status = excluded.last_status,
+         last_started_at = excluded.last_started_at,
+         last_completed_at = excluded.last_completed_at,
+         next_eligible_at = excluded.next_eligible_at,
+         session_run_count = excluded.session_run_count`
+    ).run(state.projectId, state.lastStatus, state.lastStartedAt ?? null, state.lastCompletedAt ?? null, state.nextEligibleAt ?? null, state.sessionRunCount);
+  }
+
+  getCruiseTaskState(projectId: string, taskId: string): CruiseTaskState | undefined {
+    this.assertProject(projectId);
+    const row = this.database.prepare("SELECT * FROM project_cruise_task_state WHERE project_id = ? AND task_id = ?")
+      .get(projectId, taskId) as {
+        task_version: number; last_source_fingerprint: string | null; last_status: CruiseStatus;
+        last_started_at: string | null; last_completed_at: string | null;
+      } | undefined;
+    return row ? {
+      projectId, taskId, taskVersion: row.task_version,
+      lastSourceFingerprint: row.last_source_fingerprint ?? undefined,
+      lastStatus: row.last_status,
+      lastStartedAt: row.last_started_at ?? undefined,
+      lastCompletedAt: row.last_completed_at ?? undefined
+    } : undefined;
+  }
+
+  saveCruiseTaskState(state: CruiseTaskState): void {
+    this.assertProject(state.projectId);
+    this.database.prepare(
+      `INSERT INTO project_cruise_task_state
+       (project_id, task_id, task_version, last_source_fingerprint, last_status, last_started_at, last_completed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_id, task_id) DO UPDATE SET
+         task_version = excluded.task_version,
+         last_source_fingerprint = excluded.last_source_fingerprint,
+         last_status = excluded.last_status,
+         last_started_at = excluded.last_started_at,
+         last_completed_at = excluded.last_completed_at`
+    ).run(state.projectId, state.taskId, state.taskVersion, state.lastSourceFingerprint ?? null, state.lastStatus, state.lastStartedAt ?? null, state.lastCompletedAt ?? null);
+  }
+
   recordInvocation(record: InvocationRecord): void {
     this.database.prepare(
       `INSERT INTO invocations (
@@ -550,6 +638,8 @@ export class SqliteStore implements Store, RuntimePersistence {
         "INSERT INTO project_memory_state (project_id, generation) VALUES (?, 0)"
       ).run(projectId);
       this.memoryFiles.initializeProject(projectId, now);
+      this.database.prepare("INSERT INTO project_cruise_settings (project_id, mode, updated_at) VALUES (?, 'off', ?)").run(projectId, now);
+      this.database.prepare("INSERT INTO project_cruise_state (project_id, last_status, session_run_count) VALUES (?, 'disabled', 0)").run(projectId);
       this.database
         .prepare(
           "INSERT INTO documents (id, project_id, kind, title, order_index, content_json, revision, updated_at) VALUES (?, ?, 'chapter', ?, 0, ?, 1, ?)"

@@ -6,6 +6,9 @@ import type { TagService } from "../app/tagService";
 import type { ProjectMemoryService } from "../app/projectMemory";
 import type { PreferenceService } from "../app/preferenceService";
 import type { StoryInfoService } from "../app/storyInfoService";
+import type { CruiseController } from "../app/cruise";
+import type { CruiseDisclosure } from "../domain/cruise";
+import type { DeveloperLog } from "./developerLog";
 import { channels } from "../shared/channels";
 import type { StuckDraft, StuckQuestion, StuckSaveResult } from "../shared/stuck";
 import type { RuntimeActivityEvent } from "../runtime/types";
@@ -33,7 +36,13 @@ import {
   sessionSchema,
   startStuckSchema,
   stuckActivityMessageSchema,
-  updateStoryInfoSchema
+  updateStoryInfoSchema,
+  getCruiseSchema,
+  updateCruiseSettingsSchema,
+  cruiseStatusSchema,
+  getDeveloperLogSchema,
+  developerLogEventSchema,
+  developerLogSnapshotSchema
 } from "../shared/ipc";
 
 type Services = {
@@ -50,6 +59,9 @@ type Services = {
   memory: ProjectMemoryService;
   preferences: PreferenceService;
   storyInfo: StoryInfoService;
+  cruise: CruiseController;
+  cruiseDisclosure: CruiseDisclosure;
+  developerLog?: DeveloperLog;
 };
 
 function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
@@ -60,6 +72,7 @@ function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
 
 export function registerIpc(window: BrowserWindow, services: Services, closeWindow: () => void): void {
   const activeStuck = new Map<string, { controller: AbortController; sessionId?: string }>();
+  const interactiveProjects = new Map<string, string>();
   const runStuck = async <T>(requestId: string, sessionId: string | undefined, operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
     if (activeStuck.has(requestId)) throw new Error("Duplicate Stuck request ID");
     const controller = new AbortController();
@@ -78,19 +91,33 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     assertSender(event, window);
     return services.project.lastOpened();
   });
-  ipcMain.handle(channels.openProject, (event, value: unknown) => {
+  ipcMain.handle(channels.openProject, async (event, value: unknown) => {
     assertSender(event, window);
-    return services.project.open(openProjectSchema.parse(value).projectId);
+    const projectId = openProjectSchema.parse(value).projectId;
+    await services.cruise.activate(projectId);
+    const result = services.project.open(projectId);
+    return result;
   });
-  ipcMain.handle(channels.createProject, (event, value: unknown) => {
+  ipcMain.handle(channels.createProject, async (event, value: unknown) => {
     assertSender(event, window);
     const input = createProjectSchema.parse(value);
-    return services.project.create(input.template, input.projectTitle);
+    const result = services.project.create(input.template, input.projectTitle);
+    await services.cruise.activate(result.project.id);
+    return result;
   });
   ipcMain.handle(channels.saveDocument, (event, value: unknown) => {
     assertSender(event, window);
     const input = saveDocumentSchema.parse(value);
-    return services.document.save(input.id, input.content, input.expectedRevision, input.baseContent);
+    try {
+      const result = services.document.save(input.id, input.content, input.expectedRevision, input.baseContent);
+      if (result.status === "saved") services.cruise.noteSuccessfulSave(result.document.projectId);
+      else services.cruise.noteSaveFailure(result.document.projectId);
+      return result;
+    } catch (error) {
+      const document = services.document.get(input.id);
+      if (document) services.cruise.noteSaveFailure(document.projectId);
+      throw error;
+    }
   });
   ipcMain.handle(channels.getDocumentRecovery, (event, value: unknown) => {
     assertSender(event, window);
@@ -100,7 +127,9 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.resolveDocumentRecovery, (event, value: unknown) => {
     assertSender(event, window);
     const input = resolveDocumentRecoverySchema.parse(value);
-    return services.document.resolveRecovery(input.projectId, input.documentId, input.action, input.expectedRevision);
+    const result = services.document.resolveRecovery(input.projectId, input.documentId, input.action, input.expectedRevision);
+    services.cruise.noteSuccessfulSave(input.projectId);
+    return result;
   });
   ipcMain.handle(channels.createDocument, (event, value: unknown) => {
     assertSender(event, window);
@@ -141,8 +170,10 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     assertSender(event, window);
     return services.preferences.updateEditor(editorPreferencesSchema.parse(value));
   });
-  ipcMain.handle(channels.closeReady, (event) => {
+  ipcMain.handle(channels.closeReady, async (event) => {
     assertSender(event, window);
+    const projectId = services.project.lastOpened();
+    if (projectId) await services.cruise.deactivate(projectId);
     closeWindow();
   });
   ipcMain.handle(channels.addTag, (event, value: unknown) => {
@@ -173,16 +204,26 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
         stuckActivityMessageSchema.parse({ requestId: input.requestId, activity })
       );
     });
-    return runStuck(input.requestId, input.sessionId, async (signal) => {
-      try {
-        const result = await services.stuck.start(input, signal, (event) => projector.accept(event));
-        projector.finish();
-        return result;
-      } catch (error) {
-        projector.fail();
-        throw error;
-      }
-    });
+    const document = services.document.get(input.documentId);
+    if (!document) throw new Error("Document not found");
+    await services.cruise.beginInteractive(document.projectId);
+    interactiveProjects.set(input.sessionId, document.projectId);
+    try {
+      return await runStuck(input.requestId, input.sessionId, async (signal) => {
+        try {
+          const result = await services.stuck.start(input, signal, (event) => projector.accept(event));
+          projector.finish();
+          return result;
+        } catch (error) {
+          projector.fail();
+          throw error;
+        }
+      });
+    } catch (error) {
+      interactiveProjects.delete(input.sessionId);
+      services.cruise.endInteractive(document.projectId);
+      throw error;
+    }
   });
   ipcMain.handle(channels.replyStuck, async (event, value: unknown) => {
     assertSender(event, window);
@@ -214,11 +255,19 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.saveStuck, (event, value: unknown) => {
     assertSender(event, window);
     const input = saveStuckSchema.parse(value);
-    return services.stuck.save(input.sessionId, input.draftId);
+    const result = services.stuck.save(input.sessionId, input.draftId);
+    const projectId = interactiveProjects.get(input.sessionId) ?? result.annotation.projectId;
+    interactiveProjects.delete(input.sessionId);
+    services.cruise.endInteractive(projectId);
+    return result;
   });
   ipcMain.handle(channels.discardStuck, (event, value: unknown) => {
     assertSender(event, window);
-    services.stuck.discard(sessionSchema.parse(value).sessionId);
+    const sessionId = sessionSchema.parse(value).sessionId;
+    services.stuck.discard(sessionId);
+    const projectId = interactiveProjects.get(sessionId);
+    interactiveProjects.delete(sessionId);
+    if (projectId) services.cruise.endInteractive(projectId);
   });
   ipcMain.handle(channels.getMemory, (event, value: unknown) => {
     assertSender(event, window);
@@ -229,10 +278,45 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     const input = clearMemorySchema.parse(value);
     return services.memory.clear(input.projectId, input.expectedGeneration, input.expectedFiles);
   });
+  ipcMain.handle(channels.getCruiseSettings, (event, value: unknown) => {
+    assertSender(event, window);
+    const { projectId } = getCruiseSchema.parse(value);
+    return { settings: services.cruise.settings(projectId), disclosure: services.cruiseDisclosure };
+  });
+  ipcMain.handle(channels.updateCruiseSettings, async (event, value: unknown) => {
+    assertSender(event, window);
+    const input = updateCruiseSettingsSchema.parse(value);
+    return services.cruise.updateSettings(input.projectId, input.mode, input.confirmed, input.intervalMinutes);
+  });
+  ipcMain.handle(channels.getCruiseStatus, (event, value: unknown) => {
+    assertSender(event, window);
+    return cruiseStatusSchema.parse(services.cruise.status(getCruiseSchema.parse(value).projectId));
+  });
+  ipcMain.handle(channels.cancelCruise, async (event, value: unknown) => {
+    assertSender(event, window);
+    const input = getCruiseSchema.parse(value);
+    await services.cruise.deactivate(input.projectId);
+  });
+  ipcMain.handle(channels.getDeveloperLog, (event, value: unknown) => {
+    assertSender(event, window);
+    const input = getDeveloperLogSchema.parse(value);
+    return developerLogSnapshotSchema.parse(services.developerLog?.snapshot(input.projectId) ?? { available: false, events: [] });
+  });
+  const stopCruiseStatus = services.cruise.subscribe((status) => {
+    if (!window.webContents.isDestroyed()) window.webContents.send(channels.cruiseStatus, cruiseStatusSchema.parse(status));
+  });
+  const stopDeveloperLog = services.developerLog?.subscribe((entry) => {
+    if (!window.webContents.isDestroyed()) window.webContents.send(channels.developerLogEvent, developerLogEventSchema.parse(entry));
+  });
   window.once("closed", () => {
     for (const active of activeStuck.values()) active.controller.abort();
     activeStuck.clear();
     services.stuck.discardAll();
+    interactiveProjects.clear();
+    stopCruiseStatus();
+    stopDeveloperLog?.();
+    const projectId = services.project.lastOpened();
+    if (projectId) void services.cruise.deactivate(projectId);
   });
 }
 

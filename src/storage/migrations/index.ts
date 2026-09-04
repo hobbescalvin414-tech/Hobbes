@@ -530,5 +530,56 @@ export const migrations: Migration[] = [
         WHERE status = 'active'
       );
     `
+  },
+  {
+    version: 10,
+    sql: `
+      CREATE TABLE project_cruise_settings (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        mode TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'quiet')),
+        confirmed_at TEXT,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE project_cruise_state (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        last_status TEXT NOT NULL DEFAULT 'disabled' CHECK (last_status IN (
+          'disabled', 'idle', 'waiting', 'running', 'preempting', 'succeeded',
+          'no-change', 'cancelled', 'failed', 'deferred'
+        )),
+        last_started_at TEXT,
+        last_completed_at TEXT,
+        next_eligible_at TEXT,
+        session_run_count INTEGER NOT NULL DEFAULT 0 CHECK (session_run_count >= 0)
+      );
+
+      CREATE TABLE project_cruise_task_state (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        task_id TEXT NOT NULL,
+        task_version INTEGER NOT NULL CHECK (task_version >= 1),
+        last_source_fingerprint TEXT,
+        last_status TEXT NOT NULL CHECK (last_status IN (
+          'disabled', 'idle', 'waiting', 'running', 'preempting', 'succeeded',
+          'no-change', 'cancelled', 'failed', 'deferred'
+        )),
+        last_started_at TEXT,
+        last_completed_at TEXT,
+        PRIMARY KEY (project_id, task_id)
+      );
+
+      INSERT INTO project_cruise_settings (project_id, mode, updated_at)
+      SELECT id, 'off', updated_at FROM projects;
+
+      INSERT INTO project_cruise_state (project_id, last_status, session_run_count)
+      SELECT id, 'disabled', 0 FROM projects;
+    `
+  },
+  {
+    version: 11,
+    sql: `
+      ALTER TABLE project_cruise_settings
+      ADD COLUMN interval_minutes INTEGER NOT NULL DEFAULT 5
+      CHECK (interval_minutes >= 1);
+    `
   }
 ];

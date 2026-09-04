@@ -4,6 +4,7 @@ import type { Document, DocumentContent } from "../../../domain/document";
 import type { MemoryDirectorySnapshot } from "../../../domain/memoryFiles";
 import type { EditorPreferences } from "../../../domain/preferences";
 import type { ProjectData } from "../../../domain/project";
+import type { CruiseMode, CruiseStatusView } from "../../../domain/cruise";
 import type { Selection } from "../editor/Editor";
 import { ProjectMemoryPanel } from "../memory/ProjectMemoryPanel";
 import type { SaveStatus } from "../saveQueue";
@@ -15,7 +16,7 @@ import { ChapterNav } from "./ChapterNav";
 import { ManuscriptFlow } from "./ManuscriptFlow";
 import { WritingHeader } from "./WritingHeader";
 
-export function WritingScreen({ data, active, annotations, counts, saveStatus, saveLabel, preferences, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, recoveryKey, onBack, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onDeleteAnnotation, onMemoryChange, children }: {
+export function WritingScreen({ data, active, annotations, counts, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onDeleteAnnotation, onMemoryChange, children }: {
   data: ProjectData;
   active: Document;
   annotations: Annotation[];
@@ -23,6 +24,9 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
   saveStatus: SaveStatus;
   saveLabel: string;
   preferences: EditorPreferences;
+  cruiseMode: CruiseMode;
+  cruiseStatus: CruiseStatusView | null;
+  developerAvailable: boolean;
   sidebarOpen: boolean;
   sidebarTab: SidebarTab;
   sidebarWidth: number;
@@ -31,6 +35,9 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
   stuck: StuckSessionController;
   recoveryKey(document: Document): string;
   onBack(): void;
+  onCruiseMode(mode: CruiseMode): void;
+  onCruiseInterval(): void;
+  onOpenDeveloper(): void;
   onSelectDocument(document: Document): void;
   onCreateDocument(): void;
   onTrashDocument(document: Document): void;
@@ -54,16 +61,23 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
   children?: ReactNode;
 }): React.JSX.Element {
   return <div className={`app-shell mode-${data.project.manuscriptMode} font-${preferences.font} size-${preferences.fontSize} line-${preferences.lineHeight} width-${preferences.width}`} style={{ "--sidebar-width": sidebarOpen ? `${sidebarWidth}px` : "0px" } as React.CSSProperties}>
-    {data.project.manuscriptMode === "chapters" && <ChapterNav
+    <ChapterNav
       title={data.storyInfo.title || data.project.title}
+      mode={data.project.manuscriptMode}
       documents={data.documents}
       activeId={active.id}
+      cruiseMode={cruiseMode}
+      cruiseStatus={cruiseStatus}
+      developerAvailable={developerAvailable}
+      onCruiseMode={onCruiseMode}
+      onCruiseInterval={onCruiseInterval}
+      onOpenDeveloper={onOpenDeveloper}
       onBack={onBack}
       onSelect={onSelectDocument}
       onCreate={onCreateDocument}
       onTrash={onTrashDocument}
       onOpenTrash={onOpenTrash}
-    />}
+    />
     <main className="writing-space">
       <WritingHeader
         manuscriptMode={data.project.manuscriptMode}

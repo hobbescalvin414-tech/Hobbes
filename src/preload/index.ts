@@ -2,6 +2,49 @@ import { contextBridge, ipcRenderer } from "electron";
 import { channels } from "../shared/channels";
 import type { HobbesApi } from "../shared/ipc";
 import type { StuckActivityMessage } from "../shared/stuck";
+import type { CruiseStatusView } from "../domain/cruise";
+import type { DeveloperLogEvent } from "../domain/developerLog";
+
+const developerLogSources = new Set(["runtime", "scheduler", "reasoning"]);
+const developerLogLevels = new Set(["info", "warning", "error"]);
+const developerLogKeys = new Set([
+  "id", "occurredAt", "source", "kind", "summary", "projectId", "invocationId", "requestId", "level", "detail"
+]);
+
+function isJsonValue(value: unknown, ancestors = new Set<object>()): boolean {
+  if (value === null || typeof value === "boolean" || typeof value === "string") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value !== "object") return false;
+  if (ancestors.has(value)) return false;
+
+  ancestors.add(value);
+  const valid = Array.isArray(value)
+    ? value.every((item) => isJsonValue(item, ancestors))
+    : (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null) &&
+      Object.values(value).every((item) => isJsonValue(item, ancestors));
+  ancestors.delete(value);
+  return valid;
+}
+
+export function parseDeveloperLogEvent(value: unknown): DeveloperLogEvent {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid developer log event");
+  const event = value as Record<string, unknown>;
+  const validId = (candidate: unknown): candidate is string =>
+    typeof candidate === "string" && candidate.length >= 1 && candidate.length <= 500;
+  const validOptionalId = (key: string): boolean => event[key] === undefined || validId(event[key]);
+
+  if (!validId(event.id) || typeof event.occurredAt !== "string" || event.occurredAt.length < 1 ||
+      typeof event.source !== "string" || !developerLogSources.has(event.source) ||
+      typeof event.kind !== "string" || event.kind.length < 1 ||
+      typeof event.summary !== "string" || event.summary.length < 1 ||
+      !validOptionalId("projectId") || !validOptionalId("invocationId") || !validOptionalId("requestId") ||
+      typeof event.level !== "string" || !developerLogLevels.has(event.level) ||
+      (event.detail !== undefined && !isJsonValue(event.detail)) ||
+      Object.keys(event).some((key) => !developerLogKeys.has(key))) {
+    throw new Error("Invalid developer log event");
+  }
+  return event as DeveloperLogEvent;
+}
 
 const activityStatuses = new Set([
   "preparing", "reading-selection", "reading-chapter", "reading-manuscript",
@@ -27,6 +70,33 @@ function parseStuckActivityMessage(value: unknown): StuckActivityMessage {
     throw new Error("Invalid Stuck activity message");
   }
   return { requestId: message.requestId, activity: activity as StuckActivityMessage["activity"] };
+}
+
+const cruiseStatuses = new Set([
+  "disabled", "idle", "waiting", "running", "preempting", "succeeded",
+  "no-change", "cancelled", "failed", "deferred"
+]);
+const cruiseActivities = new Set([
+  "sleeping", "reading", "remembering", "maintaining-memory", "thinking", "preempting", "resuming"
+]);
+
+function parseCruiseStatus(value: unknown): CruiseStatusView {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid cruise status");
+  const status = value as Record<string, unknown>;
+  const optionalDates = ["lastStartedAt", "lastCompletedAt", "nextEligibleAt"];
+  if (typeof status.projectId !== "string" || (status.mode !== "off" && status.mode !== "quiet") ||
+      typeof status.lastStatus !== "string" || !cruiseStatuses.has(status.lastStatus) ||
+      typeof status.sessionRunCount !== "number" || !Number.isInteger(status.sessionRunCount) || status.sessionRunCount < 0 ||
+      typeof status.activity !== "string" || !cruiseActivities.has(status.activity) ||
+      typeof status.label !== "string" || status.label.length < 1 || status.label.length > 80 ||
+      optionalDates.some((key) => status[key] !== undefined && typeof status[key] !== "string") ||
+      Object.keys(status).some((key) => ![
+        "projectId", "mode", "lastStatus", "lastStartedAt", "lastCompletedAt", "nextEligibleAt",
+        "sessionRunCount", "activity", "label"
+      ].includes(key))) {
+    throw new Error("Invalid cruise status");
+  }
+  return status as CruiseStatusView;
 }
 
 const api: HobbesApi = {
@@ -66,7 +136,22 @@ const api: HobbesApi = {
     return () => ipcRenderer.removeListener(channels.stuckActivity, listener);
   },
   getMemory: (input) => ipcRenderer.invoke(channels.getMemory, input),
-  clearMemory: (input) => ipcRenderer.invoke(channels.clearMemory, input)
+  clearMemory: (input) => ipcRenderer.invoke(channels.clearMemory, input),
+  getCruiseSettings: (input) => ipcRenderer.invoke(channels.getCruiseSettings, input),
+  updateCruiseSettings: (input) => ipcRenderer.invoke(channels.updateCruiseSettings, input),
+  getCruiseStatus: (input) => ipcRenderer.invoke(channels.getCruiseStatus, input),
+  cancelCruise: (input) => ipcRenderer.invoke(channels.cancelCruise, input),
+  onCruiseStatus: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, value: unknown): void => callback(parseCruiseStatus(value));
+    ipcRenderer.on(channels.cruiseStatus, listener);
+    return () => ipcRenderer.removeListener(channels.cruiseStatus, listener);
+  },
+  getDeveloperLog: (input) => ipcRenderer.invoke(channels.getDeveloperLog, input),
+  onDeveloperLog: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, value: unknown): void => callback(parseDeveloperLogEvent(value));
+    ipcRenderer.on(channels.developerLogEvent, listener);
+    return () => ipcRenderer.removeListener(channels.developerLogEvent, listener);
+  }
 };
 
 contextBridge.exposeInMainWorld("hobbes", api);

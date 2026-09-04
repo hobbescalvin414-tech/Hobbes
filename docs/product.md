@@ -72,9 +72,15 @@ current explicit author statement
 
 When an older Memory conflicts with a higher-authority source, Hobbes should correct or remove its own Memory. It should ask only when the author-owned workspace is itself ambiguous; it must not decide the author's truth or rewrite the manuscript.
 
+### Quiet cruising
+
+Each project defaults to cruising off. After the author explicitly enables quiet cruising and acknowledges its Provider, privacy, retention, and additional-cost boundary, the application may schedule bounded background Memory maintenance after a successful manuscript save and a stable pause. Quiet cruising reads only saved active manuscript content, StoryInfo, active author annotations, and relevant Project Memory. It never opens a panel, posts a notification, creates AI comments or reports, or changes author-owned content.
+
+Starting Stuck preempts current cruising work and waits for its private workspace to be cleaned before the interactive snapshot is created. A fully committed Memory change set remains; an uncommitted workspace is discarded. Continuing to write and save does not cancel an already running cruise Invocation.
+
 ### Later modes
 
-Return briefs, focused review, optional generated prose, reader-understanding views, AI comments, and cruising remain product directions, not current capabilities. Cruising is expected to have off, quiet, and companion states and to default to off. Sharp criticism is an explicit report lens. One project has one stable companion persona; reader, editor, teacher, and critic are lenses rather than separate personalities.
+Return briefs, focused review, optional generated prose, reader-understanding views, AI comments, and companion cruising remain product directions, not current capabilities. Sharp criticism is an explicit report lens. One project has one stable companion persona; reader, editor, teacher, and critic are lenses rather than separate personalities.
 
 ## Durable objects
 

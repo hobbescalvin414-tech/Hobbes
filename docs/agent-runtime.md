@@ -44,7 +44,7 @@ Provider capabilities distinguish tool choices accepted natively by the wire API
 
 Provider reasoning is private continuation state. Canonical assistant envelopes may retain it when a Provider requires it for later tool rounds, and the owning adapter may return it to that same Provider. It must not be projected into Renderer results, activity, durable Audit, or user-visible output.
 
-For prompt diagnosis, unpackaged development builds may additionally append reasoning text from complete or failed DeepSeek attempts to a private local developer log. This diagnostic sink is outside canonical history, Journal, Audit, and Renderer state; it records no API key, tool arguments, or raw Provider body and does not exist in packaged builds.
+For prompt diagnosis, unpackaged development builds may additionally append reasoning text from complete or failed DeepSeek attempts to a private local developer log and expose it in an explicit development-only panel beside structured Runtime and cruise scheduling events. This diagnostic path is outside canonical history and Audit, records no API key, tool arguments, or raw Provider body, and does not exist in packaged builds.
 
 Provider attempts are committed atomically. Response-start timeout, stream-idle timeout, cancellation, pre-stream network failure, and Provider contract failure remain distinct diagnostic categories. Only complete successful attempts may add assistant text, tool calls, or reasoning continuation to canonical history. A DeepSeek attempt may run longer than 60 seconds while chunks continue to arrive; each chunk resets the idle watchdog.
 
@@ -88,7 +88,7 @@ EvidenceRecords are issued by the Runtime only for content actually visible to t
 - ContentRefs follow their owning Journal's retention and are not product artifacts.
 - The durable Audit Log is content-free and may contain identifiers, versions, hashes, sizes, timing, usage, tool names, status, and error codes.
 - Audit and trace failures are best-effort and cannot change task results or commit authority.
-- Renderer activity is a low-attention projection of factual Runtime events. It must not expose reasoning, raw arguments, Provider protocol details, or model text.
+- Author-facing Renderer activity is a low-attention projection of factual Runtime events. It must not expose reasoning, raw arguments, Provider protocol details, or model text. The explicit development-only panel is the sole exception for local prompt diagnosis.
 - Provider progress reports only phase, elapsed time, and chunk/frame counts. It is ephemeral, refreshes the activity quiet timer, and is not persisted to the Journal or Audit.
 
 ## Current product integration
@@ -99,6 +99,10 @@ The current “卡住了？” Product Session uses two independent Invocations 
 2. `propose_marginal_note({ note })`
 
 The first turn receives bounded read-only project tools. The second performs no further manuscript or annotation reads. Both turns may use the built-in versioned Memory instructions and virtual Memory tools; their private workspaces are independent. Before finishing, Stuck briefly considers whether the task naturally produced durable cross-task information: if so it may maintain and commit Memory, otherwise it proceeds directly to the terminal action. It does not inspect an empty Memory merely to initialize it or refresh its index, and Memory failure never changes or delays the primary result. Saving remains explicit and creates only an anchored `author-note`; it never modifies manuscript text.
+
+Quiet cruising uses the same task-neutral Runtime through a separate Memory-maintenance Task Profile. The application creates a fresh persisted project snapshot and Memory workspace for every Invocation, grants bounded project reads and Memory tools, and derives success, no-change, deferred, cancellation, or failure from Runtime completion plus the actual Memory commit result. The terminal action cannot claim that Memory was committed.
+
+Cruise cancellation is coordinated outside the Runtime. Stuck waits for the cancelled Invocation and workspace cleanup before taking its interactive snapshot. Runtime cancellation checks and the atomic Memory store ensure that a change set is either wholly committed before the snapshot or wholly absent; no Provider continuation, hidden reasoning, canonical history, or uncommitted workspace is resumed.
 
 ## Extension rules
 
@@ -115,6 +119,6 @@ The first turn receives bounded read-only project tools. The second performs no 
 - cross-project author profiles;
 - cloud sync or collaboration;
 - vector databases or a full knowledge graph;
-- autonomous cruising or self-scheduled background loops.
+- self-scheduled background loops, companion cruising, or dynamic cruise tasks.
 
 Historical Runtime V1 research, implementation sequencing, and acceptance evidence are retained in `archive/`.

@@ -1,0 +1,371 @@
+import { createHash } from "node:crypto";
+import type { CruiseMode, CruiseStatus, CruiseStatusView, CruiseTaskState } from "../domain/cruise";
+import type { ProjectData } from "../domain/project";
+import { memoryMaintenanceTask } from "../runtime/cruiseTasks";
+import type { AgentRuntime } from "../runtime/runtime";
+import type { RuntimeActivityEvent } from "../runtime/types";
+import type { Store } from "../storage/Store";
+import type { MemoryService } from "./memory/MemoryService";
+import type { JsonValue } from "../shared/json";
+
+export type CruiseDebugEvent = {
+  occurredAt: string;
+  projectId: string;
+  type: string;
+  summary: string;
+  invocationId?: string;
+  level?: "info" | "warning" | "error";
+  detail?: JsonValue;
+};
+
+export type CruiseDebugSink = (event: CruiseDebugEvent) => void;
+
+export type CruiseTask = {
+  id: string;
+  version: number;
+  activity: CruiseStatusView["activity"];
+  shouldRun(project: ProjectData, lastRun?: CruiseTaskState): boolean;
+  run(project: ProjectData, signal: AbortSignal, onActivity: (event: RuntimeActivityEvent) => void): Promise<"succeeded" | "no-change" | "deferred" | "failed">;
+};
+
+type Timing = {
+  pauseMs: number;
+  cooldownMs?: number;
+  longWorkMs: number;
+  maxRunsPerSession: number;
+};
+
+const DEFAULT_TIMING: Timing = {
+  pauseMs: 15_000,
+  longWorkMs: 60_000,
+  maxRunsPerSession: 12
+};
+
+type Clock = { now(): number; setTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout>; clearTimeout(handle: ReturnType<typeof setTimeout>): void };
+
+export class CruiseController {
+  private activeProjectId: string | null = null;
+  private interactiveProjectId: string | null = null;
+  private systemAvailable = true;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private longTimer: ReturnType<typeof setTimeout> | null = null;
+  private running: { projectId: string; controller: AbortController; done: Promise<void> } | null = null;
+  private readonly savedProjects = new Set<string>();
+  private readonly saveFailedProjects = new Set<string>();
+  private readonly initializedProjects = new Set<string>();
+  private readonly listeners = new Set<(status: CruiseStatusView) => void>();
+
+  constructor(
+    private readonly store: Store,
+    private readonly tasks: readonly CruiseTask[],
+    private readonly timing: Timing = DEFAULT_TIMING,
+    private readonly clock: Clock = { now: Date.now, setTimeout, clearTimeout },
+    private readonly debug?: CruiseDebugSink
+  ) {}
+
+  async activate(projectId: string | null): Promise<void> {
+    if (this.activeProjectId === projectId) return;
+    this.activeProjectId = projectId;
+    await this.cancel("Project changed");
+    if (projectId) {
+      this.log(projectId, "scheduler.project-activated", "巡航调度已连接当前项目");
+      if (!this.initializedProjects.has(projectId)) {
+        const state = this.store.getCruiseState(projectId);
+        this.store.saveCruiseState({ ...state, lastStatus: this.store.getCruiseSettings(projectId).mode === "off" ? "disabled" : "idle", sessionRunCount: 0 });
+        this.initializedProjects.add(projectId);
+      }
+      this.emit(this.view(projectId));
+    }
+  }
+
+  subscribe(listener: (status: CruiseStatusView) => void): () => void {
+    this.listeners.add(listener);
+    if (this.activeProjectId) listener(this.view(this.activeProjectId));
+    return () => this.listeners.delete(listener);
+  }
+
+  settings(projectId: string) { return this.store.getCruiseSettings(projectId); }
+
+  async updateSettings(projectId: string, mode: CruiseMode, confirmed = false, intervalMinutes?: number) {
+    const settings = this.store.updateCruiseSettings(projectId, mode, confirmed, intervalMinutes);
+    this.log(projectId, "scheduler.settings-updated", `巡航设置为${mode === "quiet" ? "安静巡航" : "关闭"}`, {
+      mode,
+      intervalMinutes: settings.intervalMinutes
+    });
+    if (mode === "off") {
+      await this.cancel("Cruising was turned off", projectId);
+      this.saveState(projectId, "disabled");
+    } else {
+      const state = this.store.getCruiseState(projectId);
+      const nextEligibleAt = intervalMinutes !== undefined && state.lastCompletedAt
+        ? new Date(Date.parse(state.lastCompletedAt) + settings.intervalMinutes * 60_000).toISOString()
+        : state.nextEligibleAt;
+      this.store.saveCruiseState({ ...state, lastStatus: "idle", nextEligibleAt });
+      this.emit(this.view(projectId));
+      if (projectId === this.activeProjectId && this.savedProjects.has(projectId)) this.schedule(projectId);
+    }
+    return settings;
+  }
+
+  status(projectId: string): CruiseStatusView { return this.view(projectId); }
+
+  noteSuccessfulSave(projectId: string): void {
+    this.savedProjects.add(projectId);
+    this.saveFailedProjects.delete(projectId);
+    this.log(projectId, "scheduler.save-observed", "检测到正文保存成功");
+    if (projectId !== this.activeProjectId) return;
+    this.schedule(projectId);
+  }
+
+  noteSaveFailure(projectId: string): void {
+    this.saveFailedProjects.add(projectId);
+    this.log(projectId, "scheduler.save-blocked", "正文保存失败，暂停新巡航", undefined, "warning");
+    if (projectId === this.activeProjectId) {
+      this.clearTimer();
+      if (!this.running) this.saveState(projectId, "idle");
+    }
+  }
+
+  async deactivate(projectId: string): Promise<void> {
+    if (projectId !== this.activeProjectId) return;
+    this.clearTimer();
+    this.activeProjectId = null;
+    if (this.interactiveProjectId === projectId) this.interactiveProjectId = null;
+    await this.cancel("Project closed", projectId);
+  }
+
+  async beginInteractive(projectId: string): Promise<void> {
+    if (this.interactiveProjectId) throw new Error("Interactive work is already active");
+    this.interactiveProjectId = projectId;
+    this.log(projectId, "scheduler.interactive-started", "交互任务开始，抢占巡航");
+    if (this.store.getCruiseSettings(projectId).mode === "quiet") {
+      this.saveState(projectId, "preempting");
+    }
+    await this.cancel("Interactive work preempted cruising");
+  }
+
+  endInteractive(projectId: string): void {
+    if (this.interactiveProjectId !== projectId) return;
+    this.interactiveProjectId = null;
+    this.log(projectId, "scheduler.interactive-ended", "交互任务结束，恢复巡航调度");
+    if (this.store.getCruiseSettings(projectId).mode === "quiet") {
+      this.emit(this.view(projectId, "resuming"));
+      if (this.savedProjects.has(projectId)) this.schedule(projectId);
+    }
+  }
+
+  setSystemAvailable(available: boolean): void {
+    this.systemAvailable = available;
+    if (!available) {
+      void this.cancel("System is unavailable for background work");
+      if (this.activeProjectId) this.saveState(this.activeProjectId, "idle");
+    }
+    else if (this.activeProjectId) this.schedule(this.activeProjectId);
+  }
+
+  async cancel(reason = "Cruising cancelled", projectId?: string): Promise<void> {
+    if (projectId && projectId !== this.activeProjectId && projectId !== this.running?.projectId) return;
+    this.clearTimer();
+    const running = this.running;
+    if (!running) return;
+    this.log(running.projectId, "scheduler.invocation-cancelling", `取消巡航：${reason}`, undefined, "warning");
+    running.controller.abort(new Error(reason));
+    await running.done.catch(() => undefined);
+  }
+
+  private schedule(projectId: string): void {
+    this.clearTimer();
+    if (!this.canSchedule(projectId)) return;
+    const state = this.store.getCruiseState(projectId);
+    const cooldownDelay = state.nextEligibleAt ? Math.max(0, Date.parse(state.nextEligibleAt) - this.clock.now()) : 0;
+    const delayMs = Math.max(this.timing.pauseMs, cooldownDelay);
+    this.saveState(projectId, "waiting");
+    this.log(projectId, "scheduler.waiting", `巡航将在 ${formatDelay(delayMs)} 后检查`, {
+      delayMs,
+      nextEligibleAt: state.nextEligibleAt ?? null
+    });
+    this.timer = this.clock.setTimeout(() => { void this.runNext(projectId); }, delayMs);
+  }
+
+  private async runNext(projectId: string): Promise<void> {
+    this.timer = null;
+    if (!this.canEnter(projectId)) {
+      if (projectId === this.activeProjectId) this.saveState(projectId, this.store.getCruiseSettings(projectId).mode === "off" ? "disabled" : "idle");
+      return;
+    }
+    const project = this.store.getProject(projectId);
+    const task = this.tasks.find((candidate) => candidate.shouldRun(project, this.store.getCruiseTaskState(projectId, candidate.id)));
+    if (!task) {
+      this.log(projectId, "scheduler.no-task", "没有需要执行的巡航任务");
+      this.saveState(projectId, "idle");
+      return;
+    }
+    const startedAt = new Date(this.clock.now()).toISOString();
+    const state = this.store.getCruiseState(projectId);
+    this.store.saveCruiseState({ ...state, lastStatus: "running", lastStartedAt: startedAt, sessionRunCount: state.sessionRunCount + 1 });
+    this.store.saveCruiseTaskState({ projectId, taskId: task.id, taskVersion: task.version, lastStatus: "running", lastStartedAt: startedAt });
+    this.log(projectId, "scheduler.invocation-started", `开始巡航任务：${task.id}`, { taskId: task.id, taskVersion: task.version });
+    this.emit(this.view(projectId, task.activity));
+    const controller = new AbortController();
+    let runtimeInvocationId: string | undefined;
+    const promise = task.run(project, controller.signal, (event) => {
+      if (event.type === "invocation/started") runtimeInvocationId = event.invocationId;
+      this.projectRuntimeActivity(projectId, event);
+    });
+    const done = promise.then((status) => this.complete(project, task, status, runtimeInvocationId)).catch((cause) => {
+      const cancelled = controller.signal.aborted || (cause instanceof Error && cause.message.toLowerCase().includes("cancel"));
+      this.complete(project, task, cancelled ? "cancelled" : "failed", runtimeInvocationId);
+    }).finally(() => {
+      if (this.running?.done === done) this.running = null;
+      this.clearLongTimer();
+      if (!this.interactiveProjectId && this.activeProjectId === projectId && this.savedProjects.has(projectId)) this.schedule(projectId);
+    });
+    this.running = { projectId, controller, done };
+    this.longTimer = this.clock.setTimeout(() => this.emit(this.view(projectId, "thinking")), this.timing.longWorkMs);
+    await done;
+  }
+
+  private complete(project: ProjectData, task: CruiseTask, status: CruiseStatus, invocationId?: string): void {
+    const completedAt = new Date(this.clock.now()).toISOString();
+    const fingerprint = sourceFingerprint(project);
+    this.store.saveCruiseTaskState({
+      projectId: project.project.id, taskId: task.id, taskVersion: task.version,
+      lastSourceFingerprint: status === "succeeded" || status === "no-change" ? fingerprint : undefined,
+      lastStatus: status, lastStartedAt: this.store.getCruiseTaskState(project.project.id, task.id)?.lastStartedAt, lastCompletedAt: completedAt
+    });
+    const state = this.store.getCruiseState(project.project.id);
+    const intervalMs = this.timing.cooldownMs ?? this.store.getCruiseSettings(project.project.id).intervalMinutes * 60_000;
+    this.store.saveCruiseState({ ...state, lastStatus: status, lastCompletedAt: completedAt, nextEligibleAt: new Date(this.clock.now() + intervalMs).toISOString() });
+    this.log(
+      project.project.id,
+      "scheduler.invocation-completed",
+      `巡航任务 ${task.id} ${statusLabel(status)}`,
+      { taskId: task.id, taskVersion: task.version, status, nextEligibleAt: new Date(this.clock.now() + intervalMs).toISOString() },
+      status === "failed" ? "error" : status === "cancelled" ? "warning" : "info",
+      invocationId
+    );
+    this.emit(this.view(project.project.id));
+  }
+
+  private canEnter(projectId: string): boolean {
+    if (!this.canSchedule(projectId)) return false;
+    const project = this.store.getProject(projectId);
+    if (project.documents.some((document) => this.store.getDocumentRecovery(document.id))) return false;
+    const state = this.store.getCruiseState(projectId);
+    if (state.sessionRunCount >= this.timing.maxRunsPerSession) return false;
+    return !state.nextEligibleAt || Date.parse(state.nextEligibleAt) <= this.clock.now();
+  }
+
+  private canSchedule(projectId: string): boolean {
+    const state = this.store.getCruiseState(projectId);
+    const project = this.store.getProject(projectId);
+    return projectId === this.activeProjectId
+      && this.savedProjects.has(projectId)
+      && !this.saveFailedProjects.has(projectId)
+      && !this.interactiveProjectId
+      && this.systemAvailable
+      && !this.running
+      && this.store.getCruiseSettings(projectId).mode === "quiet"
+      && state.sessionRunCount < this.timing.maxRunsPerSession
+      && !project.documents.some((document) => this.store.getDocumentRecovery(document.id));
+  }
+
+  private saveState(projectId: string, status: CruiseStatus): void {
+    const state = this.store.getCruiseState(projectId);
+    this.store.saveCruiseState({ ...state, lastStatus: status });
+    this.emit(this.view(projectId));
+  }
+
+  private projectRuntimeActivity(projectId: string, event: RuntimeActivityEvent): void {
+    if (event.type === "tool/requested" && event.activityKey === "project-memory.read") this.emit(this.view(projectId, "remembering"));
+    else if (event.type === "tool/requested" && event.activityKey === "project-memory.stage") this.emit(this.view(projectId, "maintaining-memory"));
+    else if (event.type === "provider/requested") this.emit(this.view(projectId, "reading"));
+  }
+
+  private view(projectId: string, activity?: CruiseStatusView["activity"]): CruiseStatusView {
+    const settings = this.store.getCruiseSettings(projectId);
+    const state = this.store.getCruiseState(projectId);
+    const resolved = activity ?? (state.lastStatus === "preempting" ? "preempting" : "sleeping");
+    return { ...state, mode: settings.mode, activity: resolved, label: activityLabel(resolved) };
+  }
+
+  private emit(status: CruiseStatusView): void { for (const listener of this.listeners) listener(status); }
+  private log(projectId: string, type: string, summary: string, detail?: JsonValue, level?: CruiseDebugEvent["level"], invocationId?: string): void {
+    this.debug?.({ occurredAt: new Date(this.clock.now()).toISOString(), projectId, type, summary, detail, level, invocationId });
+  }
+  private clearTimer(): void { if (this.timer) this.clock.clearTimeout(this.timer); this.timer = null; }
+  private clearLongTimer(): void { if (this.longTimer) this.clock.clearTimeout(this.longTimer); this.longTimer = null; }
+}
+
+function formatDelay(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.ceil(ms / 1_000))} 秒`;
+  return `${Math.ceil(ms / 60_000)} 分钟`;
+}
+
+function statusLabel(status: CruiseStatus): string {
+  if (status === "succeeded") return "成功";
+  if (status === "no-change") return "完成（无需修改）";
+  if (status === "deferred") return "推迟";
+  if (status === "cancelled") return "取消";
+  if (status === "failed") return "失败";
+  return status;
+}
+
+export function createMemoryMaintenanceCruiseTask(runtime: AgentRuntime, memory: MemoryService): CruiseTask {
+  const version = Number(memoryMaintenanceTask.version);
+  return {
+    id: memoryMaintenanceTask.id,
+    version,
+    activity: "reading",
+    shouldRun(project, lastRun) { return lastRun?.taskVersion !== version || lastRun.lastSourceFingerprint !== sourceFingerprint(project); },
+    async run(project, signal, onActivity) {
+      const current = project.documents[0];
+      if (!current) return "no-change";
+      const handle = runtime.start(memoryMaintenanceTask, {}, {
+        projectId: project.project.id,
+        currentDocumentId: current.id,
+        currentDocumentRevision: current.revision,
+        structureRevision: project.project.structureRevision,
+        snapshot: project
+      });
+      memory.open({ invocationId: handle.invocationId, projectId: project.project.id, mode: "cruising", base: project.memory });
+      const unsubscribe = handle.subscribe(onActivity);
+      const cancel = (): void => handle.cancel("Cruising was cancelled");
+      if (signal.aborted) cancel(); else signal.addEventListener("abort", cancel, { once: true });
+      try {
+        let runtimeError: unknown;
+        try { await handle.result; } catch (cause) { runtimeError = cause; }
+        const completion = memory.takeCompletion(handle.invocationId);
+        if (completion?.status === "committed") return "succeeded";
+        if (completion?.status === "deferred") return "deferred";
+        if (completion?.status === "failed") return "failed";
+        if (runtimeError) throw runtimeError;
+        if (!completion && memory.hasAnyStaged(handle.invocationId, project.project.id)) return "deferred";
+        return "no-change";
+      } finally {
+        unsubscribe();
+        signal.removeEventListener("abort", cancel);
+        memory.close(handle.invocationId);
+      }
+    }
+  };
+}
+
+export function sourceFingerprint(project: ProjectData): string {
+  return createHash("sha256").update(JSON.stringify({
+    structureRevision: project.project.structureRevision,
+    storyInfo: [project.storyInfo.revision, project.storyInfo.title, project.storyInfo.description],
+    documents: project.documents.map((document) => [document.id, document.revision, document.title, document.order]),
+    annotations: project.annotations.map((annotation) => [annotation.id, annotation.documentId, annotation.text, annotation.anchor]),
+  })).digest("hex");
+}
+
+function activityLabel(activity: CruiseStatusView["activity"]): string {
+  if (activity === "reading") return "Hobbes 正在重读你刚写下的部分……";
+  if (activity === "remembering") return "Hobbes 想起前面的一条线索……";
+  if (activity === "maintaining-memory") return "Hobbes 正在整理他对故事的理解……";
+  if (activity === "thinking") return "Hobbes 还在琢磨……";
+  if (activity === "preempting") return "Hobbes 放下手里的事，先听你说。";
+  if (activity === "resuming") return "Hobbes 又回去接着读了……";
+  return "Hobbes 正在打盹。";
+}

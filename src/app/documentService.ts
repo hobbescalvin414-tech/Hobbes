@@ -20,6 +20,8 @@ export class DocumentService {
     }
   }
 
+  get(id: string): Document | null { return this.store.getDocument(id); }
+
   recovery(projectId: string, id: string): DocumentRecovery | null {
     this.projectDocument(projectId, id);
     return this.store.getDocumentRecovery(id);

@@ -4,9 +4,9 @@ This file records the current candidate state. Protected long-term direction liv
 
 ## Status
 
-The current candidate combines Agent Runtime V1, project-scoped Agent Memory, and the writing-experience, StoryInfo, recoverable wastebasket, and architecture-health increments. Automated verification passes with 268 tests and 6 intentionally skipped manual tests; TypeScript, lint, production build, diff checks, and six real DeepSeek smoke cases pass.
+The current candidate combines Agent Runtime V1, project-scoped Agent Memory, the writing-experience, StoryInfo, recoverable wastebasket, architecture-health increments, and the quiet-cruising foundation. Automated verification currently passes 278 tests with 6 intentionally skipped manual tests; TypeScript, lint, production build, and diff checks pass. The previously recorded six real DeepSeek smoke cases remain the latest Provider validation; quiet cruising still needs real-manuscript acceptance.
 
-Agent Memory and the DeepSeek V4 long-running interaction have received author-run behavioral verification. The architecture-health candidate is now the branch intended for completing the novel and sustained dogfood. Broader writing, recovery, privacy, performance, and cross-platform acceptance are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
+Agent Memory and the DeepSeek V4 long-running interaction have received author-run behavioral verification. The quiet-cruising foundation is automated-test complete but has not yet received real-manuscript or real-Provider acceptance. Broader writing, recovery, privacy, performance, and cross-platform acceptance are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
 
 The next product step is sustained writing and *The Lake* acceptance, not broader Agent infrastructure. New Runtime capabilities should be driven by failures observed in that work.
 
@@ -54,14 +54,14 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 - StoryInfo is versioned author-owned Agent context and has a read-only tool.
 - The flow cannot use manuscript search.
 - Both interactive phases may selectively recall and maintain project-scoped virtual Markdown Memory without delaying or invalidating their primary result.
-- Renderer DTOs and panels do not expose model, Provider, token, invocation, tool, or loop diagnostics.
+- Packaged Renderer DTOs and author-facing panels do not expose model, Provider, token, invocation, tool, or loop diagnostics. Unpackaged builds provide an explicit local developer panel for current-session Runtime, scheduling, and reasoning diagnostics.
 - Provider-aware manuscript admission sends at most 50,000 Unicode code points and records exact fragment ranges.
 - DeepSeek native SSE, retries, cancellation, schema repair, terminal preparation, evidence, journaling, ContentRefs, and content-free audit.
 - DeepSeek V4 Pro keeps Thinking enabled while adapter-declared `required` and terminal-specific semantics use Provider `auto`, Runtime protocol repair, a terminal-only tool surface, and bounded finalization attempts. Multi-round `reasoning_content` is returned only through the DeepSeek continuation boundary and remains outside Renderer activity and durable Audit.
 - Provider liveness uses a 60-second response-start timeout and a separately reset 60-second chunk-idle timeout, so active long-running reasoning is not capped by an absolute response deadline. Transparent retries are limited to transport failures before any response headers arrive; HTTP responses and started streams are never retried transparently, and incomplete attempts cannot commit partial reasoning or tool calls.
 - Stuck Task Profiles allow 16 ordinary tool turns, switch immediately to terminal-only after prose-only output, and bound terminal repair to three attempts. Ordinary tools remain available for relevant manuscript verification, relationship tracing, and Memory reads without a global must-call-tool rule.
 - Content-free waiting, reasoning, and responding progress drives low-attention activity and prevents active streams from being mislabeled as idle. Specific tool activity remains more informative, and progress is excluded from durable Journal and Audit content.
-- Unpackaged development builds retain DeepSeek reasoning in a private local NDJSON log for prompt diagnosis, including failed attempts; packaged builds do not create this log, and it excludes API keys, tool arguments, and raw Provider bodies.
+- Unpackaged development builds retain DeepSeek reasoning in a private local NDJSON log for prompt diagnosis, including failed attempts, and surface it with structured Runtime and scheduling events in a development-only panel; packaged builds do not provide either path, and API keys, tool arguments, and raw Provider bodies remain excluded.
 - Invalid or mixed terminal calls consume the same bounded three-attempt repair budget as other terminal-finalization failures.
 
 ### Agent Memory
@@ -76,9 +76,19 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 - Memory failures remain auxiliary and cannot invalidate a valid primary Stuck result or block manuscript editing and saving.
 - Clearing Memory removes both the V9 virtual directory and legacy item rows, preventing old-format Memory from reappearing after a code rollback.
 
+### Quiet cruising
+
+- Project-level off/quiet setting, default off, with first-enable Provider/model, privacy, retention, and additional-cost disclosure.
+- Application-owned in-memory stable-pause scheduler with persisted content-free state and static task checkpoints.
+- One bounded Memory-maintenance Invocation at a time, rebuilt from the latest saved project state with a private workspace and atomic multi-file commit.
+- Stuck preemption waits for cancellation and cleanup; committed change sets remain and uncommitted staging is discarded without late submission.
+- Continuing to write and save does not cancel an active cruise snapshot; recovery and failed saves prevent new admission.
+- Left navigation contains a stable Hobbes image resource slot with fallback and one-line event-driven activity text.
+- Memory guidance rejects pending confirmation, follow-up questions, and task TODO placeholders while retaining evidence-based qualified observations.
+
 ### Persistence and security
 
-- SQLite V7 for projects, structure versions, StoryInfo, device preferences, recovery, and unique chapter ordering; V8 recoverable Document/annotation state; and V9 virtual Memory files, revisions, generations, tombstones, and atomic change sets.
+- SQLite V7 for projects, structure versions, StoryInfo, device preferences, recovery, and unique chapter ordering; V8 recoverable Document/annotation state; V9 virtual Memory files, revisions, generations, tombstones, and atomic change sets; and V10 cruise settings, state, and task checkpoints.
 - Pre-migration SQLite-aware backup and integrity validation.
 - Deterministic upgrade from V6 without changing manuscript JSON, IDs, revisions, annotations, or anchors.
 - Strict, sender-validated IPC and a narrow preload API.
@@ -87,7 +97,7 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 
 ## Verification recorded
 
-- Unit and integration tests: 268 passed, 6 skipped.
+- Unit and integration tests: 278 passed, 6 skipped.
 - Real DeepSeek smoke suite: 6 passed.
 - Production-shaped DeepSeek V4 interaction: completed successfully in 66.5 seconds across two requests with 3,366 output tokens.
 - Author-run Agent Memory interaction: behavior accepted.
@@ -112,7 +122,7 @@ Manual acceptance should cover:
 8. The complete two-turn “和 Hobbes 交换一下意见” flow on *The Lake*, including outbound context inspection and confirmation that saving changes only `author-note`.
 9. Windows packaging and behavior; current development and validation are primarily on macOS.
 
-The immediate product phase is sustained author dogfood on `fix/architecture-health`: complete the novel, record only genuine writing or data-safety blockers, then run the full verification and integration gate before merging.
+The immediate product phase is sustained author dogfood on *The Lake*, including quiet Memory cruising and Stuck preemption, then the full verification and integration gate before merging.
 
 ## Known limits
 
@@ -129,7 +139,7 @@ The immediate product phase is sustained author dogfood on `fix/architecture-hea
 
 - Permanent deletion, author-controlled ordering, volume hierarchy, and structural conversion.
 - AI-generated or AI-maintained StoryInfo.
-- Cruising, idle triggers, background jobs, and proactive model calls.
+- Companion cruising, AI comments, and relationship/clue/reader-mind cruising tasks.
 - AI comments, inboxes, reader-mind views, relationship/clue views, and broad review modes.
 - Automated memory extraction, consolidation, embeddings, and knowledge graphs.
 - Generated manuscript writes or automatic acceptance of generated prose.

@@ -6,6 +6,7 @@ import type { EditorPreferences } from "../domain/preferences";
 import type { InvocationRecord } from "../domain/invocation";
 import type { StoryInfo } from "../domain/storyInfo";
 import type { CommitMemoryChangesInput, MemoryCommitResult, MemoryDirectorySnapshot } from "../domain/memoryFiles";
+import type { CruiseSettings, CruiseState, CruiseTaskState, CruiseMode } from "../domain/cruise";
 
 export interface Store {
   listProjects(): ProjectSummary[];
@@ -35,6 +36,12 @@ export interface Store {
   restoreAnnotation(projectId: string, id: string): Annotation;
   getMemoryDirectory(projectId: string): MemoryDirectorySnapshot;
   commitMemoryChanges(input: CommitMemoryChangesInput): MemoryCommitResult;
+  getCruiseSettings(projectId: string): CruiseSettings;
+  updateCruiseSettings(projectId: string, mode: CruiseMode, confirmed?: boolean, intervalMinutes?: number): CruiseSettings;
+  getCruiseState(projectId: string): CruiseState;
+  saveCruiseState(state: CruiseState): void;
+  getCruiseTaskState(projectId: string, taskId: string): CruiseTaskState | undefined;
+  saveCruiseTaskState(state: CruiseTaskState): void;
   recordInvocation(record: InvocationRecord): void;
   listInvocations(projectId: string): InvocationRecord[];
   close(): void;

@@ -7,6 +7,8 @@ import type { ProjectData, ProjectStructureResult, ProjectSummary } from "../dom
 import type { StoryInfo } from "../domain/storyInfo";
 import type { StuckActivityMessage, StuckDraft, StuckQuestion, StuckSaveResult } from "./stuck";
 import type { JsonValue } from "./json";
+import type { CruiseDisclosure, CruiseSettings, CruiseStatusView } from "../domain/cruise";
+import type { DeveloperLogEvent, DeveloperLogSnapshot } from "../domain/developerLog";
 export { channels } from "./channels";
 
 export const jsonSchema: z.ZodType<JsonValue> = z.lazy(() =>
@@ -18,10 +20,10 @@ export const documentContentSchema: z.ZodType<DocumentContent> = z.object({
   value: jsonSchema
 }).strict();
 
-const idSchema = z.string().min(1).max(200);
-const projectTitleSchema = z.string().max(200);
-const novelTitleSchema = z.string().max(200);
-const chapterTitleSchema = z.string().max(200);
+const idSchema = z.string().min(1).max(500);
+const projectTitleSchema = z.string().max(1_000);
+const novelTitleSchema = z.string().max(1_000);
+const chapterTitleSchema = z.string().max(1_000);
 
 export const saveDocumentSchema = z.object({
   id: idSchema,
@@ -56,7 +58,7 @@ export const restoreDocumentSchema = moveDocumentToTrashSchema;
 export const updateStoryInfoSchema = z.object({
   projectId: idSchema,
   title: novelTitleSchema,
-  description: z.string().max(20_000),
+  description: z.string().max(200_000),
   expectedRevision: z.number().int().positive()
 }).strict();
 export const editorPreferencesSchema = z.object({
@@ -77,13 +79,13 @@ const selectionSchema = z
   .object({
     from: z.number().int().nonnegative(),
     to: z.number().int().positive(),
-    quote: z.string().max(10_000).refine((value) => value.trim().length > 0, { message: "Selection must not be empty" })
+    quote: z.string().max(100_000).refine((value) => value.trim().length > 0, { message: "Selection must not be empty" })
   }).strict()
   .refine((value) => value.to > value.from, { message: "Selection must not be empty" });
 
 export const addTagSchema = z.object({
   documentId: idSchema,
-  text: z.string().trim().min(1).max(2_000),
+  text: z.string().trim().min(1).max(20_000),
   selection: selectionSchema
 }).strict();
 
@@ -99,7 +101,7 @@ export const startStuckSchema = z
     documentId: z.string().min(1),
     requestId: z.string().min(1),
     sessionId: z.string().min(1),
-    difficulty: z.string().trim().min(1).max(2_000),
+    difficulty: z.string().trim().min(1).max(20_000),
     ...selectionSchema.shape
   }).strict()
   .refine((value) => value.to > value.from, { message: "Selection must not be empty" });
@@ -107,7 +109,7 @@ export const startStuckSchema = z
 export const replyStuckSchema = z.object({
   sessionId: z.string().min(1),
   requestId: z.string().min(1),
-  text: z.string().trim().min(1).max(2_000)
+  text: z.string().trim().min(1).max(20_000)
 }).strict();
 
 export const cancelStuckSchema = z.object({
@@ -141,11 +143,44 @@ export const clearMemorySchema = z.object({
   projectId: z.string().min(1),
   expectedGeneration: z.number().int().positive(),
   expectedFiles: z.array(z.object({
-    path: z.string().min(1).max(120),
+    path: z.string().min(1).max(240),
     revision: z.number().int().positive()
-  }).strict()).max(64)
+  }).strict()).max(256)
 }).strict();
 export const getMemorySchema = z.object({ projectId: idSchema }).strict();
+export const getCruiseSchema = z.object({ projectId: idSchema }).strict();
+export const updateCruiseSettingsSchema = z.object({
+  projectId: idSchema,
+  mode: z.enum(["off", "quiet"]),
+  confirmed: z.boolean().optional(),
+  intervalMinutes: z.number().int().positive().optional()
+}).strict();
+export const cruiseStatusSchema = z.object({
+  projectId: idSchema,
+  mode: z.enum(["off", "quiet"]),
+  lastStatus: z.enum(["disabled", "idle", "waiting", "running", "preempting", "succeeded", "no-change", "cancelled", "failed", "deferred"]),
+  lastStartedAt: z.string().optional(), lastCompletedAt: z.string().optional(), nextEligibleAt: z.string().optional(),
+  sessionRunCount: z.number().int().nonnegative(),
+  activity: z.enum(["sleeping", "reading", "remembering", "maintaining-memory", "thinking", "preempting", "resuming"]),
+  label: z.string().min(1).max(80)
+}).strict();
+export const getDeveloperLogSchema = z.object({ projectId: idSchema.optional() }).strict();
+export const developerLogEventSchema: z.ZodType<DeveloperLogEvent> = z.object({
+  id: idSchema,
+  occurredAt: z.string().min(1),
+  source: z.enum(["runtime", "scheduler", "reasoning"]),
+  kind: z.string().min(1),
+  summary: z.string().min(1),
+  projectId: idSchema.optional(),
+  invocationId: idSchema.optional(),
+  requestId: idSchema.optional(),
+  level: z.enum(["info", "warning", "error"]),
+  detail: jsonSchema.optional()
+}).strict();
+export const developerLogSnapshotSchema: z.ZodType<DeveloperLogSnapshot> = z.object({
+  available: z.boolean(),
+  events: z.array(developerLogEventSchema)
+}).strict();
 
 export interface HobbesApi {
   listProjects(): Promise<ProjectSummary[]>;
@@ -177,4 +212,11 @@ export interface HobbesApi {
   onStuckActivity(callback: (message: StuckActivityMessage) => void): () => void;
   getMemory(input: z.input<typeof getMemorySchema>): Promise<MemoryDirectorySnapshot>;
   clearMemory(input: z.input<typeof clearMemorySchema>): Promise<MemoryDirectorySnapshot>;
+  getCruiseSettings(input: z.input<typeof getCruiseSchema>): Promise<{ settings: CruiseSettings; disclosure: CruiseDisclosure }>;
+  updateCruiseSettings(input: z.input<typeof updateCruiseSettingsSchema>): Promise<CruiseSettings>;
+  getCruiseStatus(input: z.input<typeof getCruiseSchema>): Promise<CruiseStatusView>;
+  cancelCruise(input: z.input<typeof getCruiseSchema>): Promise<void>;
+  onCruiseStatus(callback: (status: CruiseStatusView) => void): () => void;
+  getDeveloperLog(input: z.input<typeof getDeveloperLogSchema>): Promise<DeveloperLogSnapshot>;
+  onDeveloperLog(callback: (event: DeveloperLogEvent) => void): () => void;
 }

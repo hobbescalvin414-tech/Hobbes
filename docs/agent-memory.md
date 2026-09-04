@@ -115,7 +115,7 @@ Recall has explicit budgets. `MEMORY.md`, file listings, and individual reads mu
 
 ## 6. Maintenance behavior
 
-There is no separate turn-end extractor or Memory Maintenance Task in the first version. Every interactive Agent may decide whether Memory needs attention during its ordinary task loop, including before the author has made a final decision. For example, Hobbes may remember a recurring place where the author gets stuck, as long as it records that as an observation rather than a settled project constraint.
+Interactive Tasks may decide whether Memory needs attention during their ordinary task loop. Quiet cruising additionally provides one bounded whole-directory Memory Maintenance Task. It uses the same workspace, limits, conflict contract, and atomic commit path; it is application-scheduled and cannot loop or schedule itself.
 
 The required reasoning cycle is:
 
@@ -141,13 +141,13 @@ No Memory update is a valid and common outcome. The Agent must not write merely 
 - durable creative intentions explicitly established by the author;
 - stable project constraints;
 - important character, relationship, plot, disclosure, motif, or style understanding that will matter across Tasks;
-- unresolved questions whose persistence will help later work;
 - qualified Agent observations, including recurring author difficulties or manuscript patterns, when Hobbes expects them to help later work;
 - tentative impressions that may still evolve, when their uncertainty is explicit in the document.
 
 ### 6.2 Information not worth retaining
 
 - temporary Task state or remaining work;
+- pending confirmation, follow-up questions, future prompts to the author, task TODOs, and other workflow placeholders;
 - conversation transcripts;
 - examples, counterexamples, speculation, or rejected possibilities presented during exploration;
 - ordinary manuscript facts that are cheap to read again;
@@ -219,14 +219,14 @@ The tools can operate only inside the virtual `memory/` directory. Paths are nor
 
 ## 9. Concurrent interactive and cruising Agents
 
-The expected maximum concurrency for one project is:
+The storage layer remains safe under overlapping Invocations, but the normal product path is:
 
 ```text
-at most one interactive Agent
-at most one cruising Agent
+at most one interactive Invocation
+at most one cruising Invocation
 ```
 
-They may run at the same time. Starting an interactive Task does not cancel a cruising Agent that is already working.
+Starting an interactive Task preempts cruising: the application cancels the cruise Invocation and waits for Runtime and workspace cleanup before creating the interactive snapshot. Already committed atomic changes remain; uncommitted staging is discarded. OCC remains a defensive boundary for abnormal overlap and external races.
 
 Both operate on snapshots and private workspaces. Neither holds a database lock while the model is thinking. A short SQLite transaction is used only when committing a Memory change set.
 
@@ -382,7 +382,7 @@ Existing active Memory items must be migrated without loss into a legacy or gene
 
 ## 15. First-version non-goals
 
-- cruising triggers, scheduling, or broader cruising artifacts;
+- companion cruising, derived-view cruising, or broader cruising artifacts;
 - turn-end extraction or a separate Memory-maintenance model call;
 - user-level or cross-project memory;
 - embeddings, vector search, or a knowledge graph;

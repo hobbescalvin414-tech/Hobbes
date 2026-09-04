@@ -8,6 +8,7 @@ import { defaultEditorPreferences } from "../domain/preferences";
 import { countManuscriptWords } from "../domain/wordCount";
 import type { InvocationRecord } from "../domain/invocation";
 import type { CommitMemoryChangesInput, MemoryCommitResult, MemoryDirectorySnapshot } from "../domain/memoryFiles";
+import type { CruiseMode, CruiseSettings, CruiseState, CruiseTaskState } from "../domain/cruise";
 import { InMemoryMemoryFileStore } from "./MemoryFileStore";
 import type { Store } from "./Store";
 
@@ -19,6 +20,9 @@ export class MemoryStore implements Store {
   private readonly invocations: InvocationRecord[] = [];
   private readonly memoryFiles = new InMemoryMemoryFileStore();
   private readonly recoveries = new Map<string, DocumentRecovery>();
+  private readonly cruiseSettings = new Map<string, CruiseSettings>();
+  private readonly cruiseStates = new Map<string, CruiseState>();
+  private readonly cruiseTaskStates = new Map<string, CruiseTaskState>();
   private editorPreferences = defaultEditorPreferences();
   private lastOpenedProjectId: string | null = null;
 
@@ -30,6 +34,7 @@ export class MemoryStore implements Store {
         this.documents.push(...structuredClone(data.documents).map((document) => ({ ...document, status: "active" as const })));
         this.annotations.push(...structuredClone(data.annotations).map((annotation) => ({ ...annotation, status: "active" as const })));
         this.memoryFiles.initializeProject(data.project.id, data.memory);
+        this.initializeCruise(data.project.id, data.project.updatedAt);
       }
       return;
     }
@@ -56,6 +61,7 @@ export class MemoryStore implements Store {
       status: "active"
     });
     this.memoryFiles.initializeProject(project.id);
+    this.initializeCruise(project.id, now);
   }
 
   listProjects(): ProjectSummary[] {
@@ -101,7 +107,46 @@ export class MemoryStore implements Store {
       content: emptyDocumentContent(), revision: 1, updatedAt: now, status: "active"
     });
     this.memoryFiles.initializeProject(project.id);
+    this.initializeCruise(project.id, now);
     return this.getProject(project.id);
+  }
+
+  getCruiseSettings(projectId: string): CruiseSettings {
+    this.projectFor(projectId);
+    return structuredClone(this.cruiseSettings.get(projectId)!);
+  }
+
+  updateCruiseSettings(projectId: string, mode: CruiseMode, confirmed = false, intervalMinutes?: number): CruiseSettings {
+    this.projectFor(projectId);
+    const previous = this.cruiseSettings.get(projectId)!;
+    if (mode === "quiet" && !previous.confirmedAt && !confirmed) throw new Error("Cruise disclosure confirmation is required");
+    const updatedAt = new Date().toISOString();
+    const nextInterval = intervalMinutes ?? previous.intervalMinutes;
+    if (!Number.isInteger(nextInterval) || nextInterval < 1) throw new Error("Cruise interval must be a positive whole number of minutes");
+    const value = { projectId, mode, intervalMinutes: nextInterval, confirmedAt: previous.confirmedAt ?? (confirmed ? updatedAt : undefined), updatedAt };
+    this.cruiseSettings.set(projectId, value);
+    return structuredClone(value);
+  }
+
+  getCruiseState(projectId: string): CruiseState {
+    this.projectFor(projectId);
+    return structuredClone(this.cruiseStates.get(projectId)!);
+  }
+
+  saveCruiseState(state: CruiseState): void {
+    this.projectFor(state.projectId);
+    this.cruiseStates.set(state.projectId, structuredClone(state));
+  }
+
+  getCruiseTaskState(projectId: string, taskId: string): CruiseTaskState | undefined {
+    this.projectFor(projectId);
+    const value = this.cruiseTaskStates.get(`${projectId}:${taskId}`);
+    return value ? structuredClone(value) : undefined;
+  }
+
+  saveCruiseTaskState(state: CruiseTaskState): void {
+    this.projectFor(state.projectId);
+    this.cruiseTaskStates.set(`${state.projectId}:${state.taskId}`, structuredClone(state));
   }
 
   createDocument(input: { projectId: string; afterDocumentId: string; expectedStructureRevision: number }): ProjectStructureResult {
@@ -371,4 +416,9 @@ export class MemoryStore implements Store {
   }
 
   close(): void {}
+
+  private initializeCruise(projectId: string, now: string): void {
+    this.cruiseSettings.set(projectId, { projectId, mode: "off", intervalMinutes: 5, updatedAt: now });
+    this.cruiseStates.set(projectId, { projectId, lastStatus: "disabled", sessionRunCount: 0 });
+  }
 }

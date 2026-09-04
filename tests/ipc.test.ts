@@ -16,7 +16,13 @@ import {
   saveDocumentSchema,
   startStuckSchema,
   stuckActivityMessageSchema,
-  updateStoryInfoSchema
+  updateStoryInfoSchema,
+  getCruiseSchema,
+  updateCruiseSettingsSchema,
+  cruiseStatusSchema,
+  developerLogEventSchema,
+  developerLogSnapshotSchema,
+  getDeveloperLogSchema
 } from "../src/shared/ipc";
 
 describe("IPC schemas", () => {
@@ -83,7 +89,7 @@ describe("IPC schemas", () => {
   it("strictly validates project and structure operations", () => {
     expect(openProjectSchema.safeParse({ projectId: "p", extra: true }).success).toBe(false);
     expect(createProjectSchema.safeParse({ template: "other" }).success).toBe(false);
-    expect(createProjectSchema.safeParse({ template: "single", projectTitle: "x".repeat(201) }).success).toBe(false);
+    expect(createProjectSchema.safeParse({ template: "single", projectTitle: "x".repeat(1_001) }).success).toBe(false);
     expect(createDocumentSchema.safeParse({ projectId: "p", afterDocumentId: "d", expectedStructureRevision: 0 }).success).toBe(false);
     expect(renameDocumentSchema.safeParse({
       projectId: "p", documentId: "d", title: "", expectedStructureRevision: 1, order: 2
@@ -101,7 +107,7 @@ describe("IPC schemas", () => {
 
   it("bounds StoryInfo and accepts only semantic editor preferences", () => {
     expect(updateStoryInfoSchema.safeParse({
-      projectId: "p", title: "", description: "x".repeat(20_001), expectedRevision: 1
+      projectId: "p", title: "", description: "x".repeat(200_001), expectedRevision: 1
     }).success).toBe(false);
     expect(editorPreferencesSchema.safeParse({
       font: "Comic Sans", fontSize: "large", lineHeight: "loose", width: "wide"
@@ -118,5 +124,35 @@ describe("IPC schemas", () => {
     expect(clearMemorySchema.safeParse(valid).success).toBe(true);
     expect(clearMemorySchema.safeParse({ ...valid, expectedGeneration: 0 }).success).toBe(false);
     expect(clearMemorySchema.safeParse({ ...valid, path: "plot.md" }).success).toBe(false);
+  });
+
+  it("keeps cruise settings and status narrow and content-free", () => {
+    expect(getCruiseSchema.safeParse({ projectId: "p" }).success).toBe(true);
+    expect(updateCruiseSettingsSchema.safeParse({ projectId: "p", mode: "quiet", confirmed: true }).success).toBe(true);
+    expect(updateCruiseSettingsSchema.safeParse({ projectId: "p", mode: "companion" }).success).toBe(false);
+    expect(cruiseStatusSchema.safeParse({
+      projectId: "p", mode: "quiet", lastStatus: "running", sessionRunCount: 1,
+      activity: "maintaining-memory", label: "Hobbes 正在整理他对故事的理解……"
+    }).success).toBe(true);
+    expect(cruiseStatusSchema.safeParse({
+      projectId: "p", mode: "quiet", lastStatus: "running", sessionRunCount: 1,
+      activity: "maintaining-memory", label: "Hobbes 正在整理他对故事的理解……", tokenCount: 42
+    }).success).toBe(false);
+  });
+
+  it("validates the development log boundary", () => {
+    expect(getDeveloperLogSchema.safeParse({ projectId: "p" }).success).toBe(true);
+    const event = {
+      id: "event",
+      occurredAt: "2026-09-04T12:00:00.000Z",
+      source: "scheduler",
+      kind: "scheduler.waiting",
+      summary: "等待下一次巡航",
+      projectId: "p",
+      level: "info"
+    };
+    expect(developerLogEventSchema.safeParse(event).success).toBe(true);
+    expect(developerLogSnapshotSchema.safeParse({ available: true, events: [event] }).success).toBe(true);
+    expect(developerLogEventSchema.safeParse({ ...event, rawApiKey: "secret" }).success).toBe(false);
   });
 });

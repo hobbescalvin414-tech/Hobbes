@@ -77,7 +77,7 @@ Editor preferences are device-scoped semantic presets for font, size, line heigh
 
 ## SQLite and migration safety
 
-Schema V7 adds project mode, structure revision, project recency, StoryInfo, device preferences, recovery snapshots, and deterministic unique Document ordering. Schema V8 adds recoverable status and deletion timestamps for Documents and annotations, with the order uniqueness constraint applying only to active Documents. Schema V9 adds project-scoped virtual Markdown Memory files, independent file revisions, directory generations, tombstones, and atomic change-set records. Active V3 item Memory is preserved in an imported legacy topic document while the old tables remain available for backup and code rollback compatibility.
+Schema V7 adds project mode, structure revision, project recency, StoryInfo, device preferences, recovery snapshots, and deterministic unique Document ordering. Schema V8 adds recoverable status and deletion timestamps for Documents and annotations, with the order uniqueness constraint applying only to active Documents. Schema V9 adds project-scoped virtual Markdown Memory files, independent file revisions, directory generations, tombstones, and atomic change-set records. Schema V10 adds project cruise settings, content-free scheduling state, and static-task checkpoints. It does not persist Provider continuation, hidden reasoning, queues, or uncommitted workspaces. Active V3 item Memory is preserved in an imported legacy topic document while the old tables remain available for backup and code rollback compatibility.
 
 Before upgrading to V7, V8, or V9, Hobbes creates a SQLite-aware backup with `VACUUM INTO` and verifies it with `quick_check`. Each migration runs transactionally and is followed by `foreign_key_check` and `quick_check`. Failure rolls back the migration and preserves the prior database and backup. Migration does not rewrite Document JSON, IDs, revisions, annotations, anchors, journals, ContentRefs, or audit events.
 
@@ -122,6 +122,14 @@ selection + author's difficulty
 
 The exchange never changes manuscript text. Starting an exchange validates the exact ProseMirror selection positions and selected text against the current Document, including repeated text and UTF-16/emoji boundaries. Both invocations bind to the selected Document revision but run over their immutable snapshot while the author remains free to continue editing. Saving the final annotation rechecks the live Document revision. The first turn may perform limited project reads but cannot search the manuscript; the second turn performs no additional manuscript or annotation reads. Both turns may optionally maintain Memory through a private staged workspace and an atomic commit, and Memory failure cannot invalidate the primary result. Renderer-visible responses exclude provider, model, token, tool, invocation, and conflict diagnostics; those remain behind application boundaries. Closing the sidebar or switching tabs leaves the product session active.
 
+## Quiet cruising
+
+The Electron application layer owns the project-scoped cruise session and a static task registry. The first registered task is whole-directory Memory maintenance. A successful manuscript save arms an in-memory stable-pause timer when quiet cruising is enabled; cooldown, per-session run count, recovery state, system availability, interactive work, and existing work are rechecked before every Invocation. The application does not catch up missed work after restart and the Agent cannot schedule itself.
+
+Every cruise Invocation rereads durable project state, creates a new immutable snapshot and private Memory workspace, and runs one bounded task. Continuing to edit or save does not mutate or cancel that snapshot. Starting Stuck closes admission, cancels current cruising, waits for Runtime and workspace cleanup, then creates the interactive snapshot. Atomic Memory commits completed before cancellation remain visible; uncommitted staging is discarded and cannot submit late.
+
+The left navigation always contains a stable Hobbes image resource slot with a fallback placeholder, a one-line event-driven status, and the project-level off/quiet control. Renderer DTOs contain no Provider request bodies, tool arguments, reasoning, token details, or Memory conflict internals. First enablement presents the configured Provider/model, sent and excluded data classes, possible Provider retention, and additional-cost warning.
+
 ## Authority and privacy
 
 Runtime context distinguishes:
@@ -136,10 +144,10 @@ current explicit author input
 
 Editing and persistence are local. Model tasks send only their bounded context to the configured external provider. API keys stay in the Electron user-data configuration file and never enter the renderer, project database, Runtime Journal, Audit, or test records.
 
-Unpackaged development builds append DeepSeek reasoning text and content-free attempt metadata to a local developer log for prompt diagnosis. This log is not created by packaged builds, is never sent to the Renderer or Audit, and excludes API keys, tool arguments, and raw Provider bodies. It is intentionally retained until a developer removes it.
+Unpackaged development builds append DeepSeek reasoning text and content-free attempt metadata to a local developer log for prompt diagnosis. They also expose a development-only local panel that combines current-session Runtime traces, cruise scheduling events, and that reasoning text. The panel is absent from packaged builds and warns that reasoning may contain sensitive project context. API keys, tool arguments, and raw Provider bodies remain excluded. The on-disk reasoning log is intentionally retained until a developer removes it.
 
 The Journal may contain provider-visible content and has short retention. Audit records only identifiers, versions, tool names, hashes, sizes, usage, timing, status, and error codes. Observability failures cannot change task authority or block writing.
 
 ## Deferred architecture
 
-The current implementation does not include permanent chapter or annotation deletion, chapter reordering, manuscript-mode conversion, project deletion, import/export, cloud sync, collaboration, mobile support, OS credential storage, robust long-lived anchor recovery, a knowledge graph, proactive AI work, MCP, sub-agents, or a plugin framework.
+The current implementation does not include permanent chapter or annotation deletion, chapter reordering, manuscript-mode conversion, project deletion, import/export, cloud sync, collaboration, mobile support, OS credential storage, robust long-lived anchor recovery, a knowledge graph, companion cruising, derived-view cruising, AI comments, MCP, sub-agents, or a plugin framework.

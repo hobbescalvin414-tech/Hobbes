@@ -27,5 +27,12 @@ export const channels = {
   discardStuck: "stuck:discard",
   stuckActivity: "stuck:activity",
   getMemory: "memory:get",
-  clearMemory: "memory:clear"
+  clearMemory: "memory:clear",
+  getCruiseSettings: "cruise:get-settings",
+  updateCruiseSettings: "cruise:update-settings",
+  getCruiseStatus: "cruise:get-status",
+  cancelCruise: "cruise:cancel",
+  cruiseStatus: "cruise:status",
+  getDeveloperLog: "developer-log:get",
+  developerLogEvent: "developer-log:event"
 } as const;
