@@ -441,7 +441,7 @@ Real Provider validation should use synthetic fiction cases for remembering, cor
 - `MEMORY.md` always exists as an index/overview, is not a Skill, and cannot be deleted or renamed.
 - The trusted built-in Memory Skill is versioned with application code and remains separate from mutable Memory documents.
 - Hobbes may persist its own qualified observations and is not limited to explicit author statements.
-- All interactive Agents may decide to read and update Memory; Memory writes are not limited to the second Stuck phase.
+- Memory-enabled interactions such as Stuck may decide to read and update Memory in either phase. The 2026-09-13 sharp-review MVP is an explicit exception: it only receives read grants and cannot commit Memory.
 - Hobbes may remember recurring author difficulties as project-local observations.
 - Authority is enforced through versioned Prompt instructions, structured authority labels, and tests.
 - Memory tool activity uses low-attention product copy such as “正在回忆往事……” and “你的文字让 Hobbes 印象深刻……”.

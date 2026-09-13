@@ -1,3 +1,6 @@
+import { importLegacyReviews } from "./importLegacyReviews";
+import type { ReviewReport } from "../domain/reviewReport";
+import { SqliteReviewReportStore } from "./SqliteReviewReportStore";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -35,12 +38,14 @@ import type { CruiseMode, CruiseSettings, CruiseState, CruiseStatus, CruiseTaskS
 
 export class SqliteStore implements Store, RuntimePersistence {
   private readonly database: DatabaseSync;
+  private readonly reviewReports: SqliteReviewReportStore;
   private readonly runtime: SqliteRuntimePersistence;
   private readonly memoryFiles: SqliteMemoryFileStore;
 
   constructor(path: string, options: { seed?: boolean } = {}) {
     mkdirSync(dirname(path), { recursive: true });
     this.database = new DatabaseSync(path);
+    this.reviewReports = new SqliteReviewReportStore(this.database);
     this.runtime = new SqliteRuntimePersistence(this.database);
     this.memoryFiles = new SqliteMemoryFileStore(this.database);
     this.database.exec("PRAGMA foreign_keys = ON;");
@@ -49,6 +54,7 @@ export class SqliteStore implements Store, RuntimePersistence {
       runSqliteMigrations(this.database, path);
       this.memoryFiles.ensureProjects();
       if (options.seed) this.seed();
+      try { importLegacyReviews(this.database); } catch { /* Legacy report recovery cannot block writing. */ }
     } catch (error) {
       this.database.close();
       throw error;
@@ -523,6 +529,11 @@ export class SqliteStore implements Store, RuntimePersistence {
          last_completed_at = excluded.last_completed_at`
     ).run(state.projectId, state.taskId, state.taskVersion, state.lastSourceFingerprint ?? null, state.lastStatus, state.lastStartedAt ?? null, state.lastCompletedAt ?? null);
   }
+
+  listReviewReports(projectId: string): ReviewReport[] { return this.reviewReports.listReviewReports(projectId); }
+  getReviewReport(projectId: string, id: string): ReviewReport | null { return this.reviewReports.getReviewReport(projectId, id); }
+  saveReviewReport(report: ReviewReport): ReviewReport { return this.reviewReports.saveReviewReport(report); }
+  deleteReviewReport(projectId: string, id: string): boolean { return this.reviewReports.deleteReviewReport(projectId, id); }
 
   recordInvocation(record: InvocationRecord): void {
     this.database.prepare(

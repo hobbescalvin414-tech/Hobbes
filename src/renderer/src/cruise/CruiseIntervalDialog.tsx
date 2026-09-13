@@ -11,8 +11,8 @@ export function CruiseIntervalDialog({ value, busy, onCancel, onSave }: {
   const valid = Number.isInteger(parsed) && parsed > 0;
   return <div className="story-overlay" role="presentation">
     <section className="cruise-interval" role="dialog" aria-modal="true" aria-labelledby="cruise-interval-title">
-      <h2 id="cruise-interval-title">巡航闹钟</h2>
-      <p>上一轮全部巡航结束后，等待多久再允许下一轮开始。</p>
+      <h2 id="cruise-interval-title">阅读间隔</h2>
+      <p>Hobbes 每次读完并整理想法后，至少休息多久再继续。</p>
       <label>间隔（分钟）<input autoFocus type="number" min="1" step="1" value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label>
       <div className="actions">
         <button disabled={busy} onClick={onCancel}>取消</button>

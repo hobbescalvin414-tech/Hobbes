@@ -8,7 +8,9 @@ import type { StoryInfo } from "../domain/storyInfo";
 import type { CommitMemoryChangesInput, MemoryCommitResult, MemoryDirectorySnapshot } from "../domain/memoryFiles";
 import type { CruiseSettings, CruiseState, CruiseTaskState, CruiseMode } from "../domain/cruise";
 
-export interface Store {
+import type { ReviewReportStore } from "./ReviewReportStore";
+
+export interface Store extends ReviewReportStore {
   listProjects(): ProjectSummary[];
   getProject(projectId: string): ProjectData;
   createProject(input: { template: ManuscriptMode; projectTitle: string }): ProjectData;

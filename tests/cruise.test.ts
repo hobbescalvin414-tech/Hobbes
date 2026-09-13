@@ -33,6 +33,18 @@ class TestClock {
 }
 
 describe("cruising foundation", () => {
+  it("keeps interactive admission usable when cruise status persistence fails", async () => {
+    const store = new MemoryStore();
+    const projectId = store.listProjects()[0].id;
+    store.updateCruiseSettings(projectId, "quiet", true);
+    const controller = new CruiseController(store, [], undefined, new TestClock());
+    vi.spyOn(store, "saveCruiseState").mockImplementation(() => { throw new Error("disk failure"); });
+    await controller.beginInteractive(projectId);
+    expect(() => controller.endInteractive(projectId)).not.toThrow();
+    await controller.beginInteractive(projectId);
+    controller.endInteractive(projectId);
+  });
+
   it("defaults each project to off and requires the first privacy and cost confirmation", () => {
     const store = new MemoryStore();
     const projectId = store.listProjects()[0].id;

@@ -108,7 +108,7 @@ export class StuckActivityProjector {
     this.quietTimer = setTimeout(() => {
       this.quietTimer = null;
       if (this.finished) return;
-      const quiet: StuckActivity = { phase: this.phase, status: "still-working", label: "Hobbes 正在打瞌睡" };
+      const quiet: StuckActivity = { phase: this.phase, status: "still-working", label: "Hobbes 还在琢磨……" };
       this.pending = quiet;
       if (this.visible) this.queueShow(quiet);
     }, this.timing.quietAfterMs);
@@ -139,7 +139,7 @@ export function projectActivity(phase: StuckActivity["phase"], event: RuntimeAct
         return ["reading-memory", "正在回忆往事……"] as const;
       }
       if (event.toolName === "write_memory_file" || event.toolName === "edit_memory_file" || event.toolName === "delete_memory_file") {
-        return ["reading-memory", "你的文字让 Hobbes 印象深刻……"] as const;
+        return ["maintaining-memory", "你的文字让 Hobbes 印象深刻……"] as const;
       }
       if (event.activityKey === "manuscript.search") return ["searching-manuscript", "Hobbes 正在阅读"] as const;
       if (event.activityKey === "manuscript.read" || event.activityKey === "manuscript.stats") {
@@ -148,7 +148,7 @@ export function projectActivity(phase: StuckActivity["phase"], event: RuntimeAct
       if (event.activityKey === "author-annotations.read") return ["reading-annotations", "Hobbes 在查看你的标签"] as const;
       if (event.activityKey === "story-info.read") return ["reading-manuscript", "Hobbes 正在梳理故事信息"] as const;
       if (event.activityKey === "project-memory.read") return ["reading-memory", "正在回忆往事……"] as const;
-      if (event.activityKey === "project-memory.stage") return ["reading-memory", "Hobbes 正在整理记忆……"] as const;
+      if (event.activityKey === "project-memory.stage") return ["maintaining-memory", "Hobbes 正在整理记忆……"] as const;
     }
     if (event.type === "context/reducing" || event.type === "context/compacting") return ["organizing-context", "Hobbes 正在冥思苦想"] as const;
     if (event.type === "provider/requested") return ["thinking", "Hobbes 正在思考"] as const;

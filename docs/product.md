@@ -50,9 +50,9 @@ The author selects a passage and opens **卡住了？**:
 4. Hobbes produces a concise marginal-note draft that responds to the author's need and answer.
 5. The author saves or discards it; saving creates an anchored `author-note` and never changes manuscript text.
 
-The visible exchange is deliberately bounded. Hobbes speaks as a practical writing partner, uses concrete and direct language, and avoids abstract literary jargon. The first turn starts from an immutable snapshot containing the selection, bounded nearby manuscript, StoryInfo, annotations, and a base version of Project Memory available through scoped tools; if more manuscript context is necessary, it may make at most one size check, one additional manuscript-content read, and one relevant-annotation read before it must respond. Manuscript search is not available to this flow. The second turn reuses the same product snapshot, performs no additional manuscript exploration, and receives its own Memory workspace over the same base Memory snapshot.
+The visible exchange is deliberately bounded. Hobbes speaks as a practical writing partner, uses concrete and direct language, and avoids abstract literary jargon. The first turn starts from an immutable snapshot containing the selection, bounded nearby manuscript, StoryInfo, annotations, and a base version of Project Memory available through scoped tools; it may freely use relevant manuscript and annotation reads to understand the work, without a one-read restriction. Manuscript search is not available to this flow. The second turn reuses the same product snapshot, performs no additional manuscript exploration, and receives its own Memory workspace over the same base Memory snapshot.
 
-Annotations, Hobbes, and Memory share one resizable right sidebar. Closing or switching its tabs does not cancel active model work or discard an unfinished draft. Paragraph-end bookmarks reopen the annotation tab at the relevant note.
+A single writing-header button opens a resizable function sidebar containing annotations, Hobbes interactions, Memory, export, StoryInfo, wastebasket, cruising, and display settings. Its “保存并退出” action flushes manuscript and chapter titles, retries generated reports awaiting persistence, stops active AI work, and quits the application. Save failure keeps the window open; dirty StoryInfo retains its explicit save/discard choice. Closing the sidebar or switching its views does not cancel active model work or discard an unfinished draft. Paragraph-end bookmarks reopen the annotation view at the relevant note. Each nonempty natural paragraph displays a small paper-yellow number at its upper-left edge, numbered independently per chapter and consistent with the Agent reading tools. These numbers are editor decorations and never become manuscript text or exported content.
 
 ### Project understanding
 
@@ -72,6 +72,10 @@ current explicit author statement
 
 When an older Memory conflicts with a higher-authority source, Hobbes should correct or remove its own Memory. It should ask only when the author-owned workspace is itself ambiguous; it must not decide the author's truth or rewrite the manuscript.
 
+### Hobbes’s visible state
+
+The upper-left portrait uses four author-supplied drawings: reading, thinking, writing/organizing, and sleeping. Its image and caption reflect real interactive or cruising activity; no animation loop or additional AI persona is introduced. Interactive work takes priority, including when cruising is disabled.
+
 ### Quiet cruising
 
 Each project defaults to cruising off. After the author explicitly enables quiet cruising and acknowledges its Provider, privacy, retention, and additional-cost boundary, the application may schedule bounded background Memory maintenance after a successful manuscript save and a stable pause. Quiet cruising reads only saved active manuscript content, StoryInfo, active author annotations, and relevant Project Memory. It never opens a panel, posts a notification, creates AI comments or reports, or changes author-owned content.
@@ -80,9 +84,19 @@ Starting Stuck preempts current cruising work and waits for its private workspac
 
 Long-running Invocations may compress older completed tool rounds when their model context approaches the configured Provider limit. This maintenance is invisible to the author, preserves the current author input and source identities, and treats the generated summary only as low-authority working continuity. When exact or current source detail matters, Hobbes must reread the author-owned source rather than treat the summary as manuscript fact.
 
+### Sharp review
+
+Sharp review is an explicit interaction with the same Hobbes, reached through the function sidebar. The author chooses the full manuscript, current chapter, or selected chapters, and may add a focus. Hobbes freely reads the immutable saved project snapshot and returns a coherent critique centered on the most consequential issue. The prompt offers an example structure, not required sections. There are no scores, defect rankings, automatic manuscript edits, or programmatic reading-coverage gates.
+
+The review can read relevant Memory but cannot write it. Hobbes provides a short title and a freely structured critique. Successful reports are saved automatically in project history and displayed as collapsible titled entries. Ending the interaction only collapses the current result; it does not delete a report. Reports remain available after project switches and restart, and show their source time and subsequent source changes. After a report, the author can enter feedback and choose “按意见修订报告”. Hobbes receives the full previous report and new author feedback, keeps the original review scope, and may reread the latest saved manuscript before returning a complete revised title and report. It can revise parts or rewrite freely. The revised report becomes the current result and is saved as another history entry while the old report remains available. Historical reports can also be selected for revision. Failure or cancellation retains the previous report and feedback. Ending the interaction returns to the independent new-review form. A report is AI-owned understanding, below current author input, StoryInfo, author annotations, and manuscript evidence; it never becomes an author annotation automatically. Save failures retain the generated result with an explicit retry action while writing remains available. Starting review preempts cruising; completion, failure, or cancellation releases interactive admission. Cruising never starts review automatically.
+
+### Manuscript export
+
+The function sidebar exports DOCX, Markdown, or UTF-8 text for all active manuscript content, the current chapter, or selected chapters in manuscript order. Default output includes manuscript and chapter titles; the novel title, saved story description, and active annotations as an appendix are explicit options. Wastebasket, Recovery, Memory, and review interactions are excluded. Saving buffers and chapter titles flush before capture; unresolved source Recovery prevents export. Export reads canonical content, writes a separate user-selected file, and never mutates the project. PDF, export history, user backup and restore remain deferred.
+
 ### Later modes
 
-Return briefs, focused review, optional generated prose, reader-understanding views, AI comments, and companion cruising remain product directions, not current capabilities. Sharp criticism is an explicit report lens. One project has one stable companion persona; reader, editor, teacher, and critic are lenses rather than separate personalities.
+Return briefs, durable expert reports, optional generated prose, reader-understanding views, AI comments, and companion cruising remain product directions, not current capabilities. Sharp criticism is an explicit report lens. One project has one stable companion persona; reader, editor, teacher, and critic are lenses rather than separate personalities.
 
 ## Durable objects
 
@@ -132,3 +146,7 @@ Recognition must be precise and grounded, not a mandatory praise template. One g
 - What makes a question genuinely useful rather than merely plausible?
 - How should data-sending scope and provider retention be communicated without adding friction?
 - What evidence shows that Hobbes caused a return to writing?
+
+### 2026-09-13 界面名称与选择控件
+
+功能入口使用“评稿”，说明为“听Hobbes谈谈作品面对的问题”；安静巡航的界面开关称为“唤醒 Hobbes”，显示选项称为“阅读与排版”。这些是界面命名调整，评稿与后台阅读的权限、任务和持久化行为不变。唤醒使用页内开关；评稿范围、导出格式/范围与排版选项使用统一的页内选择控件，支持键盘选择、Esc 和点击外部关闭，不调用系统原生下拉列表。

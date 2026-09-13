@@ -393,13 +393,12 @@ describe("project context contributors", () => {
 });
 
 describe("project read tools", () => {
-  it("paginates manuscript text by Unicode code point without splitting emoji", async () => {
+  it("reads a whole chapter without splitting emoji and numbers natural paragraphs", async () => {
     const data = fixture();
     data.documents = [document("chapter-1", "", 0, "🌊甲", 7)];
-    const first = await runPage(new MutableReader(data), "read_chapter", { documentId: "chapter-1", targetChars: 1 });
-    const item = first.items[0] as { text: string; startChar: number; endChar: number };
-
-    expect(item).toEqual(expect.objectContaining({ text: "🌊", startChar: 0, endChar: 1 }));
+    const first = await runPage(new MutableReader(data), "read_chapter", { documentId: "chapter-1" });
+    expect(first.items[0]).toMatchObject({ text: "〔第 1 段〕🌊甲", startChar: 0, endChar: 2, textFormat: "paragraph-numbered", paragraphCount: 1 });
+    expect(first.nextCursor).toBeUndefined();
   });
 
   it("reads StoryInfo as a separate author-owned versioned source", async () => {
@@ -450,52 +449,57 @@ describe("project read tools", () => {
     ]));
   });
 
-  it("reads a long full manuscript completely through explicit repeatable pages", async () => {
+  it("reads a long full manuscript in one call and restarts paragraph numbers per chapter", async () => {
     const data = fixture();
     data.documents = [
-      document("chapter-1", "第一章", 1, "湖".repeat(14_000), 7),
-      document("chapter-2", "第二章", 2, "铃".repeat(13_000), 3)
+      document("chapter-1", "第一章", 1, "湖".repeat(60_000), 7),
+      document("chapter-2", "第二章", 2, "铃".repeat(70_000), 3)
     ];
-    const reader = new MutableReader(data);
-    const read = tool(reader, "read_full_manuscript");
-    const collected: string[] = [];
-    let cursor: string | undefined;
-    let pages = 0;
-    do {
-      const result = await read.run({ targetChars: 10_000, ...(cursor ? { cursor } : {}) }, context()) as ContextPage;
-      pages += 1;
-      collected.push(...result.items.map((item) => (item as { text: string }).text));
-      expect(result.truncated).toBe(!result.complete);
-      cursor = result.nextCursor;
-    } while (cursor);
-
-    expect(pages).toBe(3);
-    expect(collected.join("")).toBe("湖".repeat(14_000) + "铃".repeat(13_000));
+    const read = tool(new MutableReader(data), "read_full_manuscript");
+    const result = await read.run({}, context()) as ContextPage;
+    expect(result).toMatchObject({ complete: true, truncated: false });
+    expect(result.nextCursor).toBeUndefined();
+    expect(result.items).toMatchObject([
+      { text: "〔第 1 段〕" + "湖".repeat(60_000), chapterNumber: 1, chapterCount: 2, startParagraph: 1 },
+      { text: "〔第 1 段〕" + "铃".repeat(70_000), chapterNumber: 2, chapterCount: 2, startParagraph: 1 }
+    ]);
+    expect(() => read.input.parse({ targetChars: 1 })).toThrow();
+    expect(() => read.input.parse({ cursor: "old" })).toThrow();
   });
 
-  it("rejects a forged cursor even when the caller recomputes a public SHA-256 digest", async () => {
+  it("sends one numbered copy of the manuscript while retaining headings, empty lines and hard breaks", async () => {
     const data = fixture();
-    data.documents = [document("chapter-1", "第一章", 1, "湖".repeat(20_000), 7)];
-    const reader = new MutableReader(data);
-    const read = tool(reader, "read_full_manuscript");
-    const first = await read.run({ targetChars: 1_000 }, context()) as ContextPage;
+    data.documents[1].content = { schemaVersion: 1, value: { type: "doc", content: [
+      { type: "heading", content: [{ type: "text", text: "小标题" }] },
+      { type: "paragraph" },
+      { type: "paragraph", content: [{ type: "text", text: "  第一段" }, { type: "hardBreak" }, { type: "text", text: "段内换行 " }] },
+      { type: "paragraph", content: [{ type: "text", text: "第二段" }] }
+    ] } };
+    const result = await runPage(new MutableReader(data), "read_chapter", { documentId: "chapter-1" });
+    expect(result.items[0]).toMatchObject({
+      text: "小标题\n\n〔第 1 段〕  第一段\n段内换行 \n〔第 2 段〕第二段",
+      paragraphCount: 2,
+      textFormat: "paragraph-numbered"
+    });
+    expect(result.items[0]).not.toHaveProperty("paragraphs");
+  });
+
+  it("rejects a forged search cursor even with a public SHA-256 digest", async () => {
+    const read = tool(new MutableReader(fixture()), "search_manuscript");
+    const first = await read.run({ query: "。", limit: 1 }, context()) as ContextPage;
     const decoded = JSON.parse(Buffer.from(first.nextCursor!, "base64url").toString("utf8")) as Record<string, unknown>;
     decoded.offset = 20_000;
     delete decoded.digest;
     decoded.digest = createHash("sha256").update(JSON.stringify(decoded)).digest("base64url");
     const forged = Buffer.from(JSON.stringify(decoded), "utf8").toString("base64url");
-
-    await expect(read.validate?.({ targetChars: 1_000, cursor: forged }, context())).resolves.toMatchObject({
-      ok: false,
-      code: "stale-cursor"
-    });
+    await expect(read.validate?.({ query: "。", limit: 1, cursor: forged }, context())).resolves.toMatchObject({ ok: false, code: "stale-cursor" });
   });
 
   it("reads another chapter and rejects cross-project documents", async () => {
     const reader = new MutableReader(fixture());
     const read = tool(reader, "read_chapter");
     await expect(read.run({ documentId: "chapter-2" }, context())).resolves.toMatchObject({
-      items: [expect.objectContaining({ documentId: "chapter-2", text: "自行车铃响了。泥水漫过鞋面。" })],
+      items: [expect.objectContaining({ documentId: "chapter-2", text: "〔第 1 段〕自行车铃响了。泥水漫过鞋面。" })],
       complete: true
     });
     await expect(read.validate?.({ documentId: "foreign" }, context())).resolves.toMatchObject({
@@ -537,83 +541,53 @@ describe("project read tools", () => {
     expect(outcome.diagnostics.sourceVersions).toContainEqual({ source: "manuscript", id: "chapter-2", revision: 3 });
   });
 
-  it("rejects a cursor after the chapter revision changes", async () => {
-    const data = fixture();
-    data.documents = [document("chapter-1", "第一章", 1, "水".repeat(20_000), 7)];
-    const reader = new MutableReader(data);
-    const read = tool(reader, "read_chapter");
-    const first = await read.run({ documentId: "chapter-1", targetChars: 8_000 }, context()) as ContextPage;
-    expect(first.nextCursor).toBeTruthy();
-
-    reader.data.documents[0].revision = 8;
-    await expect(read.validate?.({ documentId: "chapter-1", cursor: first.nextCursor }, {
-      ...context(),
-      project: { ...project, currentDocumentRevision: 8 }
-    })).resolves.toMatchObject({ ok: false, code: "stale-cursor" });
+  it("keeps paragraph numbers and source versions stable in the interaction snapshot", async () => {
+    const reader = new MutableReader(fixture());
+    reader.data.documents[1].content = content("第一段", "第二段", "第三段");
+    const frozenContext = { ...context(), project: { ...project, snapshot: structuredClone(reader.data) } };
+    const read = tool(reader, "read_manuscript_range");
+    reader.data.documents[1].content = content("新插入段", "第一段", "第二段", "第三段");
+    reader.data.documents[1].revision += 1;
+    const result = await read.run({ documentId: "chapter-1", startParagraph: 2, endParagraph: 3 }, frozenContext) as ContextPage;
+    expect(result.items[0]).toMatchObject({ text: "〔第 2 段〕第二段\n〔第 3 段〕第三段", revision: 7, startParagraph: 2, endParagraph: 3, paragraphCount: 3 });
   });
 
-  it("rejects a chapter cursor after its title or project structure revision changes", async () => {
-    const data = fixture();
-    data.documents = [document("chapter-1", "旧标题", 0, "水".repeat(20_000), 7)];
-    const reader = new MutableReader(data);
-    const read = tool(reader, "read_chapter");
-    const first = await read.run({ documentId: "chapter-1", targetChars: 1_000 }, context()) as ContextPage;
-    reader.data.documents[0].title = "新标题";
-    reader.data.project.structureRevision += 1;
-
-    await expect(read.validate?.({ documentId: "chapter-1", cursor: first.nextCursor }, context())).resolves.toMatchObject({
-      ok: false,
-      code: "stale-cursor"
-    });
-  });
-
-  it("rejects a cursor whose offset was modified", async () => {
-    const data = fixture();
-    data.documents = [document("chapter-1", "第一章", 1, "水".repeat(20_000), 7)];
-    const reader = new MutableReader(data);
-    const read = tool(reader, "read_chapter");
-    const first = await read.run({ documentId: "chapter-1", targetChars: 1_000 }, context()) as ContextPage;
-    const decoded = JSON.parse(Buffer.from(first.nextCursor!, "base64url").toString("utf8")) as Record<string, unknown>;
-    decoded.offset = 19_999;
-    const tampered = Buffer.from(JSON.stringify(decoded), "utf8").toString("base64url");
-
-    await expect(read.validate?.({ documentId: "chapter-1", cursor: tampered }, context())).resolves.toMatchObject({
-      ok: false,
-      code: "stale-cursor"
-    });
-  });
-
-  it("reads block ranges and rejects reversed ranges", async () => {
+  it("reads inclusive paragraph ranges and rejects reversed, missing and out-of-range locations", async () => {
     const data = fixture();
     data.documents[1].content = content("第一段", "第二段", "第三段");
-    const reader = new MutableReader(data);
-    const read = tool(reader, "read_manuscript_range");
-    await expect(read.run({ documentId: "chapter-1", startBlockId: "block-1", endBlockId: "block-2" }, context())).resolves.toMatchObject({
-      items: [expect.objectContaining({ text: "第二段\n第三段", startChar: 4, endChar: 11, startBlockId: "block-1", endBlockId: "block-2" })]
+    const read = tool(new MutableReader(data), "read_manuscript_range");
+    await expect(read.run({ documentId: "chapter-1", startParagraph: 2, endParagraph: 3 }, context())).resolves.toMatchObject({
+      items: [expect.objectContaining({ text: "〔第 2 段〕第二段\n〔第 3 段〕第三段", startChar: 4, endChar: 11, startParagraph: 2, endParagraph: 3 })]
     });
-    const first = await read.run({ documentId: "chapter-1", startBlockId: "block-1", endBlockId: "block-2", targetChars: 3 }, context()) as ContextPage;
-    const second = await read.run({ documentId: "chapter-1", startBlockId: "block-1", endBlockId: "block-2", targetChars: 3, cursor: first.nextCursor }, context()) as ContextPage;
-    expect(first.items[0]).toMatchObject({ startChar: 4, endChar: 7 });
-    expect(second.items[0]).toMatchObject({ startChar: 7, endChar: 10 });
-    await expect(read.validate?.({ documentId: "chapter-1", startBlockId: "block-2", endBlockId: "block-1" }, context())).resolves.toMatchObject({
-      ok: false,
-      code: "invalid-range"
-    });
-    await expect(read.validate?.({ documentId: "chapter-1", startBlockId: "block-99" }, context())).resolves.toMatchObject({
-      ok: false,
-      code: "invalid-range"
+    for (const range of [{ startParagraph: 3, endParagraph: 2 }, { startParagraph: 1, endParagraph: 99 }]) {
+      await expect(read.validate?.({ documentId: "chapter-1", ...range }, context())).resolves.toMatchObject({ ok: false, code: "invalid-range" });
+    }
+    await expect(read.validate?.({ startParagraph: 1, endParagraph: 1 }, context())).resolves.toMatchObject({ ok: false });
+    expect(() => read.input.parse({ documentId: "chapter-1", startParagraph: 0, endParagraph: 1 })).toThrow();
+    expect(() => read.input.parse({ documentId: "chapter-1", startBlockId: "block-1" })).toThrow();
+  });
+
+  it("preserves internal paragraph whitespace and reports absolute Unicode coordinates", async () => {
+    const data = fixture();
+    data.documents[1].content = content("  🌊第一段  ", " 第二段 ");
+    const read = tool(new MutableReader(data), "read_manuscript_range");
+    await expect(read.run({ documentId: "chapter-1", startParagraph: 2, endParagraph: 2 }, context())).resolves.toMatchObject({
+      items: [expect.objectContaining({ text: "〔第 2 段〕 第二段 ", startChar: 9, endChar: 14 })]
     });
   });
 
-  it("preserves internal block whitespace and reports absolute range coordinates", async () => {
+  it("provides chapter metadata and uses chapterless ranges in single mode", async () => {
     const data = fixture();
-    data.documents[1].content = content("  第一段  ", " 第二段 ");
     const reader = new MutableReader(data);
-    const read = tool(reader, "read_manuscript_range");
-
-    await expect(read.run({ documentId: "chapter-1", startBlockId: "block-1", endBlockId: "block-1" }, context())).resolves.toMatchObject({
-      items: [expect.objectContaining({ text: " 第二段 ", startChar: 8, endChar: 13 })]
+    await expect(runPage(reader, "get_chapter_stats", { documentId: "chapter-2" })).resolves.toMatchObject({
+      items: [expect.objectContaining({ documentId: "chapter-2", paragraphCount: 1, chapterNumber: 2, chapterCount: 2, revision: 3 })]
     });
+    data.project.manuscriptMode = "single";
+    data.documents = [document("chapter-1", "", 0, "第一段", 7)];
+    await expect(runPage(reader, "read_manuscript_range", { startParagraph: 1, endParagraph: 1 })).resolves.toMatchObject({
+      items: [expect.objectContaining({ text: "〔第 1 段〕第一段", manuscriptMode: "single" })]
+    });
+    await expect(tool(reader, "read_chapter").validate?.({ documentId: "chapter-1" }, context())).resolves.toMatchObject({ ok: false, code: "chapter-mode-required" });
   });
 
   it("searches repeatedly with query-bound cursors and rejects a changed query", async () => {
@@ -629,6 +603,26 @@ describe("project read tools", () => {
       ok: false,
       code: "stale-cursor"
     });
+  });
+
+  it("gives search hits usable natural paragraph and chapter locations", async () => {
+    const data = fixture();
+    data.documents[1].content = content("湖边有风", "🌊铃声响了", "铃声很远");
+    const result = await runPage(new MutableReader(data), "search_manuscript", { query: "铃声", documentIds: ["chapter-1"] });
+    expect(result.items).toMatchObject([
+      { startParagraph: 2, endParagraph: 2, paragraphCount: 3, chapterNumber: 1, chapterCount: 2 },
+      { startParagraph: 3, endParagraph: 3, paragraphCount: 3, chapterNumber: 1, chapterCount: 2 }
+    ]);
+  });
+
+  it("keeps search coordinates in the original Unicode text and treats query punctuation literally", async () => {
+    const data = fixture();
+    data.documents[1].content = content("İ🌊铃声", "[Lake]");
+    const reader = new MutableReader(data);
+    const result = await runPage(reader, "search_manuscript", { query: "铃声", documentIds: ["chapter-1"], contextBeforeChars: 0, contextAfterChars: 0 });
+    expect(result.items[0]).toMatchObject({ matchStart: 2, matchEnd: 4, excerpt: "铃声", startParagraph: 1 });
+    const literal = await runPage(reader, "search_manuscript", { query: "[lake]", documentIds: ["chapter-1"], contextBeforeChars: 0, contextAfterChars: 0 });
+    expect(literal.items).toMatchObject([{ excerpt: "[Lake]", matchStart: 5, matchEnd: 11, startParagraph: 2 }]);
   });
 
   it("filters and paginates author annotations while preserving manuscript revisions", async () => {

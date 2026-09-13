@@ -1,5 +1,6 @@
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { ParagraphNumbers } from "./ParagraphNumbers";
 import Placeholder from "@tiptap/extension-placeholder";
 import type { EditorView } from "@tiptap/pm/view";
 import { useEffect, useRef, useState } from "react";
@@ -59,7 +60,7 @@ export function Editor({ content, annotations, onChange, onSelection, onSaveTag,
   const positionListener = useRef(onAnnotationPositions);
   positionListener.current = onAnnotationPositions;
   const editor = useEditor({
-    extensions: [StarterKit, Placeholder.configure({ placeholder: "从这里开始写你的故事。" })],
+    extensions: [StarterKit, ParagraphNumbers, Placeholder.configure({ placeholder: "从这里开始写你的故事。" })],
     content: toEditorContent(content),
     editorProps: {
       attributes: {

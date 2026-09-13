@@ -68,7 +68,7 @@ describe("trashed manuscript runtime isolation", () => {
     expect(trashedStats.items[0]).toEqual(expect.objectContaining({ scope: "project", chapterCount: 1, wordCount: 2 }));
     expect(trashedStats.items).not.toEqual(expect.arrayContaining([expect.objectContaining({ documentId: second.id })]));
     await expect(run("read_full_manuscript", {}, activeContext)).resolves.toMatchObject({
-      items: [expect.objectContaining({ documentId: first.id, text: "two words" })]
+      items: [expect.objectContaining({ documentId: first.id, text: "〔第 1 段〕two words" })]
     });
     await expect(run("search_manuscript", { query: "hidden" }, activeContext)).resolves.toMatchObject({ items: [] });
     await expect(run("read_annotations", {}, activeContext)).resolves.toMatchObject({ items: [] });

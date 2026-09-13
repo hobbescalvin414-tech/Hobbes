@@ -138,19 +138,30 @@ export class CruiseController {
     if (this.interactiveProjectId) throw new Error("Interactive work is already active");
     this.interactiveProjectId = projectId;
     this.log(projectId, "scheduler.interactive-started", "交互任务开始，抢占巡航");
-    if (this.store.getCruiseSettings(projectId).mode === "quiet") {
-      this.saveState(projectId, "preempting");
+    try {
+      if (this.store.getCruiseSettings(projectId).mode === "quiet") this.saveState(projectId, "preempting");
+    } catch {
+      // A status update must not prevent an author-requested interaction.
     }
-    await this.cancel("Interactive work preempted cruising");
+    try {
+      await this.cancel("Interactive work preempted cruising");
+    } catch (cause) {
+      if (this.interactiveProjectId === projectId) this.interactiveProjectId = null;
+      throw cause;
+    }
   }
 
   endInteractive(projectId: string): void {
     if (this.interactiveProjectId !== projectId) return;
     this.interactiveProjectId = null;
     this.log(projectId, "scheduler.interactive-ended", "交互任务结束，恢复巡航调度");
-    if (this.store.getCruiseSettings(projectId).mode === "quiet") {
-      this.emit(this.view(projectId, "resuming"));
-      if (this.savedProjects.has(projectId)) this.schedule(projectId);
+    try {
+      if (this.store.getCruiseSettings(projectId).mode === "quiet") {
+        this.emit(this.view(projectId, "resuming"));
+        if (this.savedProjects.has(projectId)) this.schedule(projectId);
+      }
+    } catch {
+      // Interactive work is already released; retry scheduling on the next save.
     }
   }
 
@@ -279,7 +290,9 @@ export class CruiseController {
   private projectRuntimeActivity(projectId: string, event: RuntimeActivityEvent): void {
     if (event.type === "tool/requested" && event.activityKey === "project-memory.read") this.emit(this.view(projectId, "remembering"));
     else if (event.type === "tool/requested" && event.activityKey === "project-memory.stage") this.emit(this.view(projectId, "maintaining-memory"));
-    else if (event.type === "provider/requested") this.emit(this.view(projectId, "reading"));
+    else if (event.type === "tool/requested" && ["manuscript.read", "manuscript.search", "manuscript.stats", "author-annotations.read", "story-info.read"].includes(event.activityKey ?? "")) this.emit(this.view(projectId, "reading"));
+    else if (event.type === "provider/requested" || event.type === "context/compacting"
+      || (event.type === "provider/progress" && (event.phase === "waiting" || event.phase === "reasoning"))) this.emit(this.view(projectId, "thinking"));
   }
 
   private view(projectId: string, activity?: CruiseStatusView["activity"]): CruiseStatusView {

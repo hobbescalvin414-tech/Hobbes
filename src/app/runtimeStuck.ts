@@ -62,6 +62,9 @@ export class RuntimeStuckService {
         throw new Error("Selection does not match the saved document");
       }
       const snapshot = this.store.getProject(document.projectId);
+      if (snapshot.documents.some((item) => this.store.getDocumentRecovery(item.id))) {
+        throw new Error("正文有待处理的恢复内容，请处理后再开始交流。");
+      }
       const taskInput: StuckQuestionTaskInput = {
         difficulty,
         selectedText: anchor.quote,

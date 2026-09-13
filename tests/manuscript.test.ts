@@ -4,6 +4,7 @@ import { emptyDocumentContent, getDocumentText } from "../src/domain/document";
 import {
   codePointOffsetToUtf16Offset,
   projectManuscript,
+  projectManuscriptParagraphs,
   proseMirrorPositionToUtf16Offset,
   utf16OffsetToCodePointOffset
 } from "../src/domain/manuscript";
@@ -14,6 +15,40 @@ function content(value: DocumentContent["value"]): DocumentContent {
 }
 
 describe("canonical manuscript projection", () => {
+  it("numbers natural paragraphs through quotes and lists while preserving canonical offsets", () => {
+    const manuscript = content({ type: "doc", content: [
+      { type: "heading", content: [{ type: "text", text: "章内标题" }] },
+      { type: "paragraph" },
+      { type: "paragraph", content: [{ type: "text", text: " 🌊开头" }, { type: "hardBreak" }, { type: "text", text: "接着说 " }] },
+      { type: "blockquote", content: [
+        { type: "paragraph", content: [{ type: "text", text: "引言" }] },
+        { type: "paragraph", content: [{ type: "text", text: "  " }] },
+        { type: "bulletList", content: [
+          { type: "listItem", content: [
+            { type: "paragraph", content: [{ type: "text", text: "第一项" }] },
+            { type: "paragraph", content: [{ type: "text", text: "同一项另一段" }] }
+          ] }
+        ] }
+      ] },
+      { type: "paragraph", content: [{ type: "text", text: "结尾" }] }
+    ] });
+    const before = structuredClone(manuscript);
+    const paragraphs = projectManuscriptParagraphs(manuscript);
+    expect(paragraphs.map(({ number, text }) => ({ number, text }))).toEqual([
+      { number: 1, text: " 🌊开头\n接着说 " },
+      { number: 2, text: "引言" },
+      { number: 3, text: "第一项" },
+      { number: 4, text: "同一项另一段" },
+      { number: 5, text: "结尾" }
+    ]);
+    const characters = [...getDocumentText(manuscript)];
+    for (const paragraph of paragraphs) {
+      expect(characters.slice(paragraph.startChar, paragraph.endChar).join("")).toBe(paragraph.text);
+    }
+    expect(manuscript).toEqual(before);
+    expect(projectManuscriptParagraphs(emptyDocumentContent())).toEqual([]);
+  });
+
   it("keeps a new manuscript empty without persisted guidance", () => {
     const empty = emptyDocumentContent();
 

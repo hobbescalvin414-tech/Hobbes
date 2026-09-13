@@ -581,5 +581,27 @@ export const migrations: Migration[] = [
       ADD COLUMN interval_minutes INTEGER NOT NULL DEFAULT 5
       CHECK (interval_minutes >= 1);
     `
+  },
+  {
+    version: 12,
+    sql: `
+      CREATE TABLE review_reports (
+        id TEXT NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        source_json TEXT NOT NULL,
+        provenance_json TEXT,
+        invocation_id TEXT UNIQUE,
+        PRIMARY KEY (project_id, id)
+      );
+      CREATE INDEX review_reports_by_project ON review_reports(project_id, created_at DESC, id DESC);
+      CREATE TABLE review_journal_imports (
+        invocation_id TEXT PRIMARY KEY,
+        report_id TEXT NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE
+      );
+    `
   }
 ];

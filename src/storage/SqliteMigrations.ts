@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { MEMORY_LIMITS } from "../domain/memoryFiles";
 import { migrations } from "./migrations";
 
 export function runSqliteMigrations(database: DatabaseSync, path: string): void {
@@ -53,10 +54,10 @@ function checkIntegrity(database: DatabaseSync, version: number): void {
       GROUP BY project_id
       HAVING
         SUM(CASE WHEN path = 'MEMORY.md' THEN 1 ELSE 0 END) <> 1 OR
-        COUNT(*) > 64 OR
-        SUM(byte_length) > 262144 OR
-        MAX(CASE WHEN path = 'MEMORY.md' THEN byte_length ELSE 0 END) > 8192 OR
-        MAX(CASE WHEN path <> 'MEMORY.md' THEN byte_length ELSE 0 END) > 32768
+        COUNT(*) > ${MEMORY_LIMITS.files} OR
+        SUM(byte_length) > ${MEMORY_LIMITS.directoryBytes} OR
+        MAX(CASE WHEN path = 'MEMORY.md' THEN byte_length ELSE 0 END) > ${MEMORY_LIMITS.indexBytes} OR
+        MAX(CASE WHEN path <> 'MEMORY.md' THEN byte_length ELSE 0 END) > ${MEMORY_LIMITS.topicBytes}
       LIMIT 1
     `).get();
     if (invalid) throw new Error(`V${version} migration produced an invalid Memory directory`);

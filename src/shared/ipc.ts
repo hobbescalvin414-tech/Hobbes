@@ -9,6 +9,9 @@ import type { StuckActivityMessage, StuckDraft, StuckQuestion, StuckSaveResult }
 import type { JsonValue } from "./json";
 import type { CruiseDisclosure, CruiseSettings, CruiseStatusView } from "../domain/cruise";
 import type { DeveloperLogEvent, DeveloperLogSnapshot } from "../domain/developerLog";
+import type { ReviewReport } from "../domain/reviewReport";
+import type { ReviewStartInput, ReviewResult, ReviewActivityMessage } from "./review";
+import type { ExportManuscriptInput, ExportResult } from "./export";
 export { channels } from "./channels";
 
 export const jsonSchema: z.ZodType<JsonValue> = z.lazy(() =>
@@ -67,6 +70,8 @@ export const editorPreferencesSchema = z.object({
   lineHeight: z.enum(["compact", "comfortable", "loose"]),
   width: z.enum(["narrow", "standard", "wide"])
 }).strict();
+export const closeReadySchema = z.object({ quit: z.boolean().optional() }).strict().optional();
+
 export const getDocumentRecoverySchema = z.object({ projectId: idSchema, documentId: idSchema }).strict();
 export const resolveDocumentRecoverySchema = z.object({
   projectId: idSchema,
@@ -120,7 +125,7 @@ export const stuckActivitySchema = z.object({
   phase: z.enum(["question", "note"]),
   status: z.enum([
     "preparing", "reading-selection", "reading-chapter", "reading-manuscript",
-    "searching-manuscript", "reading-annotations", "reading-memory",
+    "searching-manuscript", "reading-annotations", "reading-memory", "maintaining-memory",
     "organizing-context", "thinking", "preparing-result", "still-working"
   ]),
   label: z.string().min(1).max(80)
@@ -183,6 +188,13 @@ export const developerLogSnapshotSchema: z.ZodType<DeveloperLogSnapshot> = z.obj
 }).strict();
 
 export interface HobbesApi {
+  exportManuscript(input: ExportManuscriptInput): Promise<ExportResult>;
+  listReviewReports(input: { projectId: string }): Promise<ReviewReport[]>;
+  saveReviewReport(input: { projectId: string; sessionId: string }): Promise<ReviewResult>;
+  deleteReviewReport(input: { projectId: string; id: string }): Promise<boolean>;
+  startReview(input: ReviewStartInput & { requestId: string }): Promise<ReviewResult>;
+  cancelReview(input: { requestId: string }): Promise<void>;
+  onReviewActivity(callback: (message: ReviewActivityMessage) => void): () => void;
   listProjects(): Promise<ProjectSummary[]>;
   lastOpenedProject(): Promise<string | null>;
   openProject(input: z.input<typeof openProjectSchema>): Promise<ProjectData>;
@@ -199,7 +211,7 @@ export interface HobbesApi {
   getEditorPreferences(): Promise<EditorPreferences>;
   updateEditorPreferences(input: z.input<typeof editorPreferencesSchema>): Promise<EditorPreferences>;
   onCloseRequested(callback: () => void): () => void;
-  closeReady(): Promise<void>;
+  closeReady(input?: { quit?: boolean }): Promise<void>;
   addTag(input: z.input<typeof addTagSchema>): Promise<AuthorTag>;
   deleteTag(input: z.input<typeof deleteTagSchema>): Promise<void>;
   listTrashedTags(input: z.input<typeof listTrashedTagsSchema>): Promise<TrashedAnnotation[]>;

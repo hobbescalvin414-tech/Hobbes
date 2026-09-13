@@ -1,6 +1,6 @@
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 
-export type SidebarTab = "annotations" | "hobbes" | "memory";
+export type SidebarTab = "tools" | "annotations" | "hobbes" | "review" | "memory";
 
 export const DEFAULT_SIDEBAR_WIDTH = 340;
 export const MIN_SIDEBAR_WIDTH = 280;
@@ -17,11 +17,9 @@ type Props = {
   onResize(width: number): void;
 };
 
-const tabs: Array<{ id: SidebarTab; label: string }> = [
-  { id: "annotations", label: "批注" },
-  { id: "hobbes", label: "Hobbes" },
-  { id: "memory", label: "Memory" }
-];
+const titles: Record<SidebarTab, string> = {
+  tools: "作品旁边", annotations: "批注", hobbes: "和 Hobbes 交换意见", review: "评稿", memory: "Memory"
+};
 
 export function RightSidebar({ activeTab, width, annotationCount, children, onSelect, onClose, onResize }: Props): React.JSX.Element {
   const startResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -62,18 +60,9 @@ export function RightSidebar({ activeTab, width, annotationCount, children, onSe
         }}
       />
       <header className="sidebar-header">
-        <div className="sidebar-tabs" role="tablist" aria-label="侧边栏">
-          {tabs.map((tab) => (
-            <button
-              aria-selected={activeTab === tab.id}
-              className={activeTab === tab.id ? "sidebar-tab active" : "sidebar-tab"}
-              key={tab.id}
-              onClick={() => onSelect(tab.id)}
-              role="tab"
-            >
-              {tab.label}{tab.id === "annotations" && annotationCount > 0 ? ` ${annotationCount}` : ""}
-            </button>
-          ))}
+        <div className="sidebar-heading">
+          {activeTab !== "tools" && <button aria-label="返回全部功能" onClick={() => onSelect("tools")}>‹</button>}
+          <span>{titles[activeTab]}{activeTab === "annotations" && annotationCount > 0 ? ` ${annotationCount}` : ""}</span>
         </div>
         <button className="sidebar-close" aria-label="关闭侧边栏" onClick={onClose}>×</button>
       </header>

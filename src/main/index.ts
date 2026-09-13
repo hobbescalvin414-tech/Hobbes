@@ -1,5 +1,9 @@
-import { app, BrowserWindow, powerMonitor } from "electron";
+import { app, BrowserWindow, powerMonitor, dialog } from "electron";
 import { join } from "node:path";
+import { RuntimeReviewService } from "../app/runtimeReview";
+import { reviewContextContributor } from "../runtime/reviewTask";
+import { exportManuscript } from "./exportManuscript";
+import type { ExportManuscriptInput } from "../shared/export";
 import { DocumentService } from "../app/documentService";
 import { ProjectService } from "../app/projectService";
 import { RuntimeStuckService } from "../app/runtimeStuck";
@@ -45,7 +49,7 @@ app.whenReady().then(async () => {
   const runtime = new AgentRuntime({
     provider,
     tools: [...createProjectReadTools(projectReader), ...createMemoryTools(agentMemory)],
-    contextContributors: [...createProjectContextContributors(projectReader), stuckSessionContextContributor],
+    contextContributors: [...createProjectContextContributors(projectReader), stuckSessionContextContributor, reviewContextContributor],
     executionJournal: store,
     contentReferenceStore: store,
     auditLog: store,
@@ -63,6 +67,22 @@ app.whenReady().then(async () => {
   powerMonitor.on("resume", () => cruise.setSystemAvailable(true));
   powerMonitor.on("unlock-screen", () => cruise.setSystemAvailable(true));
   const services = {
+    review: new RuntimeReviewService(store, runtime, agentMemory),
+    exportManuscript: async (input: ExportManuscriptInput) => {
+      const project = store.getProject(input.projectId);
+      const selected = input.documentIds ? new Set(input.documentIds) : null;
+      if (project.documents.some((document) => (!selected || selected.has(document.id)) && store.getDocumentRecovery(document.id))) {
+        throw new Error("请先处理要导出正文的恢复内容，再导出稿件。");
+      }
+      return exportManuscript(project, input, {
+        defaultDirectory: app.getPath("documents"),
+        protectedDirectories: [app.getPath("userData")],
+        showSaveDialog: (options) => {
+          const window = BrowserWindow.getFocusedWindow();
+          return window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options);
+        }
+      });
+    },
     project: new ProjectService(store),
     document: new DocumentService(store),
     stuck: new RuntimeStuckService(store, runtime, agentMemory),
@@ -89,9 +109,10 @@ app.whenReady().then(async () => {
       event.preventDefault();
       window.webContents.send(channels.closeRequested);
     });
-    registerIpc(window, services, () => {
+    registerIpc(window, services, (quit) => {
       closeAllowed = true;
       window.close();
+      if (quit) app.quit();
     });
   };
   openWindow();

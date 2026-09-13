@@ -8,8 +8,8 @@ export function CruiseConsentDialog({ disclosure, busy, onCancel, onConfirm }: {
 }): React.JSX.Element {
   return <div className="story-overlay" role="presentation">
     <section className="cruise-consent" role="dialog" aria-modal="true" aria-labelledby="cruise-consent-title">
-      <h2 id="cruise-consent-title">开启安静巡航？</h2>
-      <p>Hobbes 会在你保存正文并停顿后，使用 {disclosure.provider} / {disclosure.model} 安静整理 Project Memory。</p>
+      <h2 id="cruise-consent-title">唤醒 Hobbes？</h2>
+      <p>Hobbes 会在你保存正文并停顿后，使用 {disclosure.provider} / {disclosure.model} 安静阅读作品，整理自己的理解。</p>
       <p><strong>会发送：</strong>{disclosure.sentData.join("、")}。</p>
       <p><strong>不会发送：</strong>{disclosure.excludedData.join("、")}。</p>
       <p>{disclosure.notice}</p>

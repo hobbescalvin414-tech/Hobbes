@@ -70,7 +70,7 @@ current explicit author input
   > AI inference
 ```
 
-Every model-visible durable source carries project scope and a revision or generation where applicable. Context Contributors assemble initial context deterministically. Read tools are project-scoped, side-effect free, repeatable where appropriate, and bind cursors to source versions.
+Every model-visible durable source carries project scope and a revision or generation where applicable. Context Contributors assemble initial context deterministically. Read tools are project-scoped, side-effect free, repeatable where appropriate, and bind search and annotation-list cursors to source versions.
 
 Project Memory is revisable context, not an instruction file or canonical truth. Memory selection and commit policy belong to the application/domain layer, not the generic Runtime loop.
 
@@ -100,7 +100,7 @@ The current “卡住了？” Product Session uses two independent Invocations 
 1. `present_stuck_question({ recognition, question })`
 2. `propose_marginal_note({ note })`
 
-The first turn receives bounded read-only project tools. The second performs no further manuscript or annotation reads. Both turns may use the built-in versioned Memory instructions and virtual Memory tools; their private workspaces are independent. Before finishing, Stuck briefly considers whether the task naturally produced durable cross-task information: if so it may maintain and commit Memory, otherwise it proceeds directly to the terminal action. It does not inspect an empty Memory merely to initialize it or refresh its index, and Memory failure never changes or delays the primary result. Saving remains explicit and creates only an anchored `author-note`; it never modifies manuscript text.
+The first turn receives read-only project tools and shared guidance to read enough context; it has no prompt-level one-read limit. The second performs no further manuscript or annotation reads. Both turns may use the built-in versioned Memory instructions and virtual Memory tools; their private workspaces are independent. Before finishing, Stuck briefly considers whether the task naturally produced durable cross-task information: if so it may maintain and commit Memory, otherwise it proceeds directly to the terminal action. It does not inspect an empty Memory merely to initialize it or refresh its index, and Memory failure never changes or delays the primary result. Saving remains explicit and creates only an anchored `author-note`; it never modifies manuscript text.
 
 Quiet cruising uses the same task-neutral Runtime through a separate Memory-maintenance Task Profile. The application creates a fresh persisted project snapshot and Memory workspace for every Invocation, grants bounded project reads and Memory tools, and derives success, no-change, deferred, cancellation, or failure from Runtime completion plus the actual Memory commit result. The terminal action cannot claim that Memory was committed.
 
@@ -124,3 +124,11 @@ Cruise cancellation is coordinated outside the Runtime. Stuck waits for the canc
 - self-scheduled background loops, companion cruising, or dynamic cruise tasks.
 
 Historical Runtime V1 research, implementation sequencing, and acceptance evidence are retained in `archive/`.
+
+## Reading and review increment
+
+The five manuscript APIs are full metadata, chapter metadata, full manuscript, full chapter, and natural-paragraph range reads. Full/chapter reads are complete, and ranges use one-based inclusive paragraph numbers inside the immutable snapshot. Returned positions explain where content belongs; the application does not maintain an AI reading-coverage score or require one before completion. Search and annotation pagination remain separate. Shared system instructions explicitly encourage using enough context and rereading rather than premature conclusions.
+
+Sharp review is another interactive Task Profile over the same Runtime. Its critique structure is an optional prompt example, its terminal contains a short title and free-text content, and its Memory grants are read-only. It has no author-workspace or Memory writes. After successful completion, the application saves the report and its source/provenance in project history. Existing task turn and Provider context mechanics are reused without review-specific budget gates. Application-level cancellation and cruising preemption wrap the Invocation; the interaction returns a report with source metadata; ending it leaves the saved history intact.
+
+Sharp-review Task version 3 also supports author-directed revision. Its input includes the previous titled report and source metadata plus the new feedback. The contributor labels feedback as current-author input and the old report as AI inference; neither enters trusted system instructions. The prompt permits selective revision or a rewrite, with project reads available as needed, and requires the complete revised title/content through the same terminal. Each revision is a fresh Invocation, without hidden reasoning or prior tool-history continuation.

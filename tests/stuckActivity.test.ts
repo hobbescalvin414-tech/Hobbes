@@ -46,7 +46,7 @@ describe("Stuck activity projection", () => {
     const projector = new StuckActivityProjector("note", (activity) => updates.push(activity));
     projector.accept({ type: "provider/requested", invocationId: "invocation", requestId: "request" });
     vi.advanceTimersByTime(4_120);
-    expect(updates.at(-1)).toEqual({ phase: "note", status: "still-working", label: "Hobbes 正在打瞌睡" });
+    expect(updates.at(-1)).toEqual({ phase: "note", status: "still-working", label: "Hobbes 还在琢磨……" });
   });
 
   it("maps content-free Provider progress and lets heartbeats prevent false quiet activity", () => {
@@ -66,7 +66,7 @@ describe("Stuck activity projection", () => {
       });
       vi.advanceTimersByTime(0);
     }
-    expect(updates).not.toContainEqual(expect.objectContaining({ label: "Hobbes 正在打瞌睡" }));
+    expect(updates).not.toContainEqual(expect.objectContaining({ label: "Hobbes 还在琢磨……" }));
     expect(updates.at(-1)).toEqual({ phase: "question", status: "thinking", label: "Hobbes 正在冥思苦想" });
 
     projector.accept({
@@ -124,7 +124,7 @@ describe("Stuck activity projection", () => {
         callId: toolName,
         toolName,
         activityKey: "project-memory.stage"
-      })).toEqual({ phase: "note", status: "reading-memory", label: "你的文字让 Hobbes 印象深刻……" });
+      })).toEqual({ phase: "note", status: "maintaining-memory", label: "你的文字让 Hobbes 印象深刻……" });
     }
 
     expect(projectActivity("note", {
@@ -133,7 +133,7 @@ describe("Stuck activity projection", () => {
       callId: "commit",
       toolName: "commit_memory_changes",
       activityKey: "project-memory.stage"
-    })).toEqual({ phase: "note", status: "reading-memory", label: "Hobbes 正在整理记忆……" });
+    })).toEqual({ phase: "note", status: "maintaining-memory", label: "Hobbes 正在整理记忆……" });
   });
 
   it("shows specific tool activity immediately and does not let the next provider request erase it", () => {

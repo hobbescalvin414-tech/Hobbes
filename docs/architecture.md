@@ -27,7 +27,7 @@ The application uses Electron, React, TypeScript, Vite, and Tiptap 3/ProseMirror
 
 Preload exposes only typed Hobbes operations for projects, Documents, StoryInfo, editor preferences, recovery, annotations, memory, and the bounded exchange flow. All payloads are validated with strict schemas before application services receive them.
 
-The writing surface has one resizable right sidebar with explicit annotation, Hobbes, and Memory tabs. Its width is device-local UI state. Dragging below the close threshold removes the column entirely; paragraph bookmark overlays and header actions reopen the appropriate tab. Bookmark overlays are derived from annotation anchors and never enter ProseMirror JSON.
+The writing surface has one function button and a resizable right sidebar. Its home view groups interactions, author workspace tools, export, cruising, and display preferences; individual views return to that home. Its width is device-local UI state. Dragging below the close threshold removes the column entirely; the function button or a paragraph bookmark reopens the sidebar. Annotation bookmark overlays never enter ProseMirror JSON.
 
 ## Projects and manuscript structure
 
@@ -65,7 +65,7 @@ This shared layer prevents chapter statistics, Agent ranges, emoji, and non-BMP 
 
 ## Saving and recovery
 
-Autosave is serialized independently for each Document. Project switching, structural operations, exchange start, and window close flush manuscript saves and pending chapter-title changes. Each queue belongs to one opened project, can refresh canonical revisions, and ignores callbacks that arrive after disposal. Late title responses merge only structure-owned fields and cannot replace a newer manuscript buffer or content revision.
+Autosave is serialized independently for each Document. The sidebar’s save-and-quit action and native close share the renderer flush handshake; the explicit quit flag additionally terminates the macOS application after the window closes. Pending generated reports are flushed and active AI work is cancelled/cleaned before quitting. Input is temporarily inactive during the close flush, and persistence failure restores editing. Project switching, structural operations, exchange start, and window close flush manuscript saves and pending chapter-title changes. Each queue belongs to one opened project, can refresh canonical revisions, and ignores callbacks that arrive after disposal. Late title responses merge only structure-owned fields and cannot replace a newer manuscript buffer or content revision.
 
 Expected revisions prevent late saves from overwriting newer content. Compatible conflicts are reconciled automatically or retried once. A genuine divergent manuscript conflict first writes a durable `document_recovery` snapshot. Edits made while that preservation is in flight remain dirty and continue through the serialized queue rather than being replaced by the recovered snapshot. Navigation or close may continue only after preservation succeeds; overwriting either version requires an explicit author choice. Recovery records are not canonical manuscript content and are never exposed to the Agent.
 
@@ -99,9 +99,9 @@ This is snapshot isolation, not a write lock. The author may continue writing or
 
 StoryInfo carries `author-story-info` authority and an independent source revision. Project structure also has an independent source version. Runtime cursor fingerprints include structure revision, Document identity and revision, title, and order.
 
-## Manuscript context admission
+## Stuck initial manuscript context admission
 
-The first provider request reserves space for non-manuscript context and uses the Provider adapter's complete-request measurement to binary-search the largest manuscript payload that fits, up to 200,000 Unicode code points. After a successful request, reported Provider input usage becomes the exact token anchor for measuring subsequent additions. When no count API or usage anchor is available, the adapter uses UTF-8 byte length as a deliberately conservative upper bound so it cannot undercount multilingual or unusual text. Context-window provenance is explicit configuration or a maintained Provider model profile.
+The first Stuck provider request reserves space for non-manuscript context and uses the Provider adapter's complete-request measurement to binary-search the largest manuscript payload that fits, up to 200,000 Unicode code points. After a successful request, reported Provider input usage becomes the exact token anchor for measuring subsequent additions. When no count API or usage anchor is available, the adapter uses UTF-8 byte length as a deliberately conservative upper bound so it cannot undercount multilingual or unusual text. Context-window provenance is explicit configuration or a maintained Provider model profile.
 
 In chapter mode, the active chapter has priority and the immediately adjacent chapters share remaining capacity. The allocator supports one-sided adjacency, short or long active chapters, selections near either edge, and non-BMP characters. Every fragment includes its source range and a `complete` flag; partial chapters are never represented as complete.
 
@@ -120,7 +120,7 @@ selection + author's difficulty
   -> anchored author-note
 ```
 
-The exchange never changes manuscript text. Starting an exchange validates the exact ProseMirror selection positions and selected text against the current Document, including repeated text and UTF-16/emoji boundaries. Both invocations bind to the selected Document revision but run over their immutable snapshot while the author remains free to continue editing. Saving the final annotation rechecks the live Document revision. The first turn may perform limited project reads but cannot search the manuscript; the second turn performs no additional manuscript or annotation reads. Both turns may optionally maintain Memory through a private staged workspace and an atomic commit, and Memory failure cannot invalidate the primary result. Renderer-visible responses exclude provider, model, token, tool, invocation, and conflict diagnostics; those remain behind application boundaries. Closing the sidebar or switching tabs leaves the product session active.
+The exchange never changes manuscript text. Starting an exchange validates the exact ProseMirror selection positions and selected text against the current Document, including repeated text and UTF-16/emoji boundaries. Both invocations bind to the selected Document revision but run over their immutable snapshot while the author remains free to continue editing. Saving the final annotation rechecks the live Document revision. The first turn may freely perform relevant project reads but cannot search the manuscript; the second turn performs no additional manuscript or annotation reads. Both turns may optionally maintain Memory through a private staged workspace and an atomic commit, and Memory failure cannot invalidate the primary result. Renderer-visible responses exclude provider, model, token, tool, invocation, and conflict diagnostics; those remain behind application boundaries. Closing the sidebar or switching tabs leaves the product session active.
 
 ## Quiet cruising
 
@@ -128,7 +128,7 @@ The Electron application layer owns the project-scoped cruise session and a stat
 
 Every cruise Invocation rereads durable project state, creates a new immutable snapshot and private Memory workspace, and runs one bounded task. Continuing to edit or save does not mutate or cancel that snapshot. Starting Stuck closes admission, cancels current cruising, waits for Runtime and workspace cleanup, then creates the interactive snapshot. Atomic Memory commits completed before cancellation remain visible; uncommitted staging is discarded and cannot submit late.
 
-The left navigation always contains a stable Hobbes image resource slot with a fallback placeholder, a one-line event-driven status, and the project-level off/quiet control. Renderer DTOs contain no Provider request bodies, tool arguments, reasoning, token details, or Memory conflict internals. First enablement presents the configured Provider/model, sent and excluded data classes, possible Provider retention, and additional-cost warning.
+The left navigation displays four author-supplied Hobbes portraits for reading, thinking, writing/organizing, and sleeping, together with one line of event-driven status. Active Stuck/review activity takes visual priority over cruising; idle or finished work returns to sleeping. The project off/quiet control lives in the function sidebar. Display assets are transparent 512-pixel derivatives; untouched originals remain in the repository. Renderer DTOs contain no Provider request bodies, tool arguments, reasoning, token details, or Memory conflict internals. First enablement presents the configured Provider/model, sent and excluded data classes, possible Provider retention, and additional-cost warning.
 
 ## Authority and privacy
 
@@ -150,4 +150,24 @@ The Journal may contain provider-visible content and has short retention. Audit 
 
 ## Deferred architecture
 
-The current implementation does not include permanent chapter or annotation deletion, chapter reordering, manuscript-mode conversion, project deletion, import/export, cloud sync, collaboration, mobile support, OS credential storage, robust long-lived anchor recovery, a knowledge graph, companion cruising, derived-view cruising, AI comments, MCP, sub-agents, or a plugin framework.
+The current implementation does not include permanent chapter or annotation deletion, chapter reordering, manuscript-mode conversion, project deletion, import, backup/restore UI, cloud sync, collaboration, mobile support, OS credential storage, robust long-lived anchor recovery, a knowledge graph, companion cruising, derived-view cruising, AI comments, MCP, sub-agents, or a plugin framework.
+
+## Simple manuscript reading
+
+Project tools expose full metadata, chapter metadata, whole-manuscript reading, whole-chapter reading, and inclusive natural-paragraph range reading. Manuscript reads have no target-character or cursor parameters and never silently truncate text. Each chapter numbers nonempty natural paragraphs from one; single mode numbers the whole manuscript. Headings and empty paragraphs do not consume a number; paragraphs inside quotes and lists do, and hard breaks remain inside a paragraph. This projection does not change stored ProseMirror JSON or existing anchor coordinates. Search and author-annotation listing retain their independent pagination. Snapshot revisions and chapter/paragraph positions accompany results. Shared trusted prompt guidance encourages sufficient context and rereading, with reading choices left to Hobbes. Existing Runtime context measurement and semantic compaction remain responsible for Provider capacity.
+
+## Sharp review interaction and export
+
+`RuntimeReviewService` uses a separate declarative Task Profile and Context Contributor through the existing Runtime. Its terminal contains a short model-written title and free prose. It freezes the current project, grants project reads and read-only Memory tools, and closes its private workspace on every exit. It may read other active chapters for context while critiquing the requested scope. SQLite V12 adds project-scoped review reports with a title, free prose, source metadata, and internal provenance. Reports are saved by the application after Runtime success; failed persistence retains the candidate for retry. History survives restart and ending an interaction only collapses its report. Provider diagnostics stay behind the IPC boundary. Main-process interactive admission is shared with Stuck and preempts cruising before the review snapshot is taken.
+
+Report revision reuses the same start IPC and Task with an optional report ID and author feedback. The service resolves the original report within the current project, derives its scope from saved source metadata, and captures a fresh project snapshot after the usual renderer flush. A Context Contributor separates current-author feedback from the previous report marked as AI inference. The model returns the full revised report through the existing terminal; the application appends a new history entry, leaving the old one intact. No document-edit tool, new migration, or Provider conversation continuation is needed.
+
+Manuscript export serializes a cloned canonical project snapshot after save flush and persisted Recovery checks. Markdown and DOCX map the ProseMirror structure; plain text uses the canonical projection. The native save dialog selects the destination, an exclusive temporary file is written and synced, then renamed into place. Application data directories are protected. Export has no Store mutation, Provider dependency, history table, or database migration. Provider configuration, Memory, Recovery, and development logs are never export inputs.
+
+## Visible paragraph numbers and report history
+
+Paragraph numbers are ProseMirror node decorations, computed using the same natural-paragraph eligibility rule as manuscript read tools. They restart per Document, skip empty paragraphs and headings, include paragraphs in quotes/lists, and leave hard breaks inside their paragraph. Decoration attributes and CSS counters do not enter the ProseMirror schema, saved JSON, clipboard serialization, or manuscript export. They do not affect document revision or anchor positions.
+
+V12 is additive and retains existing author tables unchanged. It uses the established pre-migration SQLite backup, transaction, and integrity checks. Migration Memory capacity checks now use the current domain constants instead of obsolete limits. MemoryStore and SQLite provide equivalent report operations. A narrow legacy import recovers only complete, accepted, successfully finished V1 sharp-review terminal results from retained local Journals, preserving existing source versions and using a dated fallback title. It does not persist raw requests or reasoning as report content, invent missing source revisions, or rerun a model. Imported invocation identities prevent duplication or reappearance after removal. Future reports do not depend on Journal retention.
+
+The UI labels sharp review as “评稿” with “听Hobbes谈谈作品面对的问题”, quiet cruising as “唤醒 Hobbes”, and display preferences as “阅读与排版”. A page-styled switch controls waking; scope, export, and typography choices use the shared keyboard-accessible in-page menu instead of native selects.

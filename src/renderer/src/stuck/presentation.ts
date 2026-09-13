@@ -10,6 +10,10 @@ export function resolveStuckSessionId(
 
 export function presentStuckError(cause: unknown, fallback: string): string {
   const message = cause instanceof Error ? cause.message : "";
+  if (/恢复内容|recovery/i.test(message)) return "正文有待处理的恢复内容，请处理后再开始交流。";
+  if (/故事信息/.test(message)) return "请先保存故事信息，或明确放弃修改。";
+  if (/项目已切换/.test(message)) return "项目已切换，请重新打开操作。";
+  if (/Interactive work is already active/i.test(message)) return "Hobbes 还在和你交流，请先完成或结束当前交流。";
   if (/cancelled|canceled/i.test(message)) return "任务已取消。";
   if (/deadline|timed? out|timeout|did not start in time|stream became idle/i.test(message)) return "模型响应超时，请重试。";
   if (/rate.?limit|too many requests/i.test(message)) return "模型服务繁忙，请稍后重试。";

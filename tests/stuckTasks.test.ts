@@ -3,9 +3,10 @@ import { MEMORY_INSTRUCTIONS_VERSION, MEMORY_TOOL_NAMES } from "../src/runtime/m
 import { stuckNoteTask, stuckQuestionTask } from "../src/runtime/stuckTasks";
 
 describe("Stuck task profiles", () => {
-  it("keeps search out of the first turn and tells the writing partner to stop after bounded reading", () => {
+  it("keeps search out of the first turn while permitting sufficient manuscript reading", () => {
     expect(stuckQuestionTask.tools.map((grant) => grant.toolName)).toEqual([
       "get_manuscript_stats",
+      "get_chapter_stats",
       "read_full_manuscript",
       "read_chapter",
       "read_manuscript_range",
@@ -18,10 +19,10 @@ describe("Stuck task profiles", () => {
     const prompt = [stuckQuestionTask.objective, ...stuckQuestionTask.instructions.map((item) => item.text)].join("\n");
     expect(prompt).toContain("写作伙伴");
     expect(prompt).toContain("平实直接的语言");
-    expect(prompt).toContain("至多调用一次规模统计");
-    expect(prompt).toContain("一次正文读取");
-    expect(prompt).toContain("一次相关批注读取");
-    expect(prompt).toContain("完成必要读取后必须停止探索");
+    expect(prompt).toContain("不要吝啬使用上下文");
+    expect(prompt).toContain("按需重读");
+    expect(prompt).not.toContain("一次正文读取");
+    expect(prompt).not.toContain("至多调用一次");
     expect(stuckQuestionTask.context.contributors).not.toContain("ProjectMemoryContext");
   });
 
@@ -62,7 +63,7 @@ describe("Stuck task profiles", () => {
       expect(stuckMemory?.text).toContain("不要为了判断 Memory 是否为空而调用 list_memory_files");
       expect(stuckMemory?.text).toContain("不要仅为初始化 Memory 或刷新索引而延迟主要结果");
       expect(task.instructions.find((section) => section.id === "completion")?.text)
-        .toContain("一旦能够形成合格结果，立即调用主要结束工具");
+        .toContain("立即调用主要结束工具");
       expect(task.turns).toEqual({ maxToolTurns: 32, maxTerminalAttempts: 8, proseResponse: "finalize" });
     }
   });

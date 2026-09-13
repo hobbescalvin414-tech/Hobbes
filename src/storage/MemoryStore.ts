@@ -1,3 +1,5 @@
+import type { ReviewReport } from "../domain/reviewReport";
+import { MemoryReviewReportStore } from "./ReviewReportStore";
 import { randomUUID } from "node:crypto";
 import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import { emptyDocumentContent, getDocumentText, type Document, type DocumentContent, type DocumentRecovery, type TrashedDocument } from "../domain/document";
@@ -13,6 +15,7 @@ import { InMemoryMemoryFileStore } from "./MemoryFileStore";
 import type { Store } from "./Store";
 
 export class MemoryStore implements Store {
+  private readonly reviewReports = new MemoryReviewReportStore((id) => { this.projectFor(id); });
   private readonly projects: Project[] = [];
   private readonly storyInfo: StoryInfo[] = [];
   private readonly documents: Array<Document & { status: "active" | "trashed"; deletedAt?: string }> = [];
@@ -338,6 +341,11 @@ export class MemoryStore implements Store {
     this.projectFor(input.projectId);
     return this.memoryFiles.commitMemoryChanges(input);
   }
+
+  listReviewReports(projectId: string): ReviewReport[] { return this.reviewReports.listReviewReports(projectId); }
+  getReviewReport(projectId: string, id: string): ReviewReport | null { return this.reviewReports.getReviewReport(projectId, id); }
+  saveReviewReport(report: ReviewReport): ReviewReport { return this.reviewReports.saveReviewReport(report); }
+  deleteReviewReport(projectId: string, id: string): boolean { return this.reviewReports.deleteReviewReport(projectId, id); }
 
   recordInvocation(record: InvocationRecord): void {
     this.projectFor(record.projectId);

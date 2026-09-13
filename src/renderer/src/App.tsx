@@ -23,6 +23,9 @@ import { TrashConfirmDialog } from "./trash/TrashConfirmDialog";
 import { WritingScreen } from "./writing/WritingScreen";
 import { CruiseConsentDialog } from "./cruise/CruiseConsentDialog";
 import { CruiseIntervalDialog } from "./cruise/CruiseIntervalDialog";
+import { ExportDialog } from "./export/ExportDialog";
+import { ReviewPanel } from "./review/ReviewPanel";
+import { useReviewSession } from "./review/useReviewSession";
 import { DeveloperPanel } from "./developer/DeveloperPanel";
 
 type Screen = "booting" | "project-list" | "opening-project" | "writing" | "switching-project";
@@ -34,7 +37,7 @@ export function App(): React.JSX.Element {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("hobbes");
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("tools");
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const [focusedAnnotationId, setFocusedAnnotationId] = useState<string | null>(null);
   const [annotationPositions, setAnnotationPositions] = useState<Record<string, Record<string, number>>>({});
@@ -42,6 +45,7 @@ export function App(): React.JSX.Element {
   const [wordCounts, setWordCounts] = useState<Record<string, number>>({});
   const [preferences, setPreferences] = useState<EditorPreferences>(defaultEditorPreferences());
   const [error, setError] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
   const [storyOpen, setStoryOpen] = useState(false);
   const [recovery, setRecovery] = useState<{ value: DocumentRecovery; document: Document } | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
@@ -67,6 +71,9 @@ export function App(): React.JSX.Element {
   const titleFlush = useRef<Promise<void> | null>(null);
   const storyDirty = useRef(false);
   const closePending = useRef(false);
+  const quitAfterSave = useRef(false);
+  const closeInFlight = useRef(false);
+  const [closing, setClosing] = useState(false);
   const preferenceRequest = useRef(0);
   const lastSidebarWidth = useRef(sidebarWidth);
   dataRef.current = data;
@@ -133,6 +140,7 @@ export function App(): React.JSX.Element {
     setCruiseConsentOpen(false);
     setCruiseIntervalOpen(false);
     setDeveloperOpen(false);
+    setExportOpen(false);
     setScreen("writing");
     void Promise.all([
       window.hobbes.getCruiseSettings({ projectId: project.project.id }),
@@ -183,16 +191,7 @@ export function App(): React.JSX.Element {
     }).catch((cause) => {
       if (!cancelled) { setError(message(cause, "启动失败")); setScreen("project-list"); }
     });
-    const stop = window.hobbes.onCloseRequested(() => {
-      if (storyDirty.current) {
-        closePending.current = true;
-        setStoryOpen(true);
-        setError("请先保存故事信息，或在面板中明确放弃修改。");
-        return;
-      }
-      const flushing = Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
-      void flushing.then(() => window.hobbes.closeReady()).catch((cause) => setError(message(cause, "内容保存失败，窗口仍保持打开。")));
-    });
+    const stop = window.hobbes.onCloseRequested(() => requestClose());
     const stopCruise = window.hobbes.onCruiseStatus((status) => {
       if (dataRef.current?.project.id === status.projectId) setCruiseStatus(status);
     });
@@ -217,7 +216,9 @@ export function App(): React.JSX.Element {
     selection,
     onStart: async (documentId, currentSelection, difficulty, requestId, sessionId) => {
       if (!saves.current) throw new Error("Save queue unavailable");
-      await Promise.all([saves.current.flush(documentId), flushPendingTitle()]);
+      const projectId = dataRef.current?.project.id;
+      if (!projectId) throw new Error("Project not found");
+      await flushForReading(projectId);
       return window.hobbes.startStuck({ documentId, requestId, sessionId, difficulty, ...currentSelection });
     },
     onMemoryChanged: async () => {
@@ -232,6 +233,25 @@ export function App(): React.JSX.Element {
       setActiveId(result.annotation.documentId);
       openSidebar("annotations", result.annotation.id);
     }
+  });
+
+  const review = useReviewSession({
+    projectId: screen === "writing" ? data?.project.id ?? null : null,
+    manuscriptMode: data?.project.manuscriptMode ?? "single",
+    documents: data?.documents ?? [],
+    currentDocumentId: activeId,
+    structureRevision: data?.project.structureRevision ?? 0,
+    storyInfoRevision: data?.storyInfo.revision ?? 0,
+    onStart: async (input, requestId, signal) => {
+      await flushForReading(input.projectId);
+      if (signal.aborted) throw new Error("Review cancelled");
+      return window.hobbes.startReview({ ...input, requestId });
+    },
+    onCancel: (requestId) => window.hobbes.cancelReview({ requestId }),
+    onList: (projectId) => window.hobbes.listReviewReports({ projectId }),
+    onSave: (projectId, sessionId) => window.hobbes.saveReviewReport({ projectId, sessionId }),
+    onRemove: (projectId, id) => window.hobbes.deleteReviewReport({ projectId, id }),
+    subscribeActivity: window.hobbes.onReviewActivity
   });
 
   useEffect(() => {
@@ -309,6 +329,8 @@ export function App(): React.JSX.Element {
     focusedAnnotationId={focusedAnnotationId}
     annotationPositions={annotationPositions}
     stuck={stuck}
+    reviewActivity={review}
+    reviewPanel={<ReviewPanel session={review} documents={data.documents} manuscriptMode={data.project.manuscriptMode} />}
     recoveryKey={(document) => `${document.id}:${recovery?.value.documentId === document.id ? recovery.value.updatedAt : "current"}`}
     onBack={() => void returnToProjects().catch((cause) => setError(message(cause, "无法离开当前项目")))}
     onCruiseMode={(mode) => {
@@ -349,6 +371,7 @@ export function App(): React.JSX.Element {
     onTrashDocument={(document) => setTrashConfirm({ kind: "document", document })}
     onOpenTrash={() => void openTrash()}
     onOpenStory={() => setStoryOpen(true)}
+    onOpenExport={() => setExportOpen(true)}
     onOpenSidebar={(tab) => openSidebar(tab)}
     onSelectSidebar={(tab) => { setSidebarTab(tab); if (tab !== "annotations") setFocusedAnnotationId(null); }}
     onCloseSidebar={closeSidebar}
@@ -391,14 +414,19 @@ export function App(): React.JSX.Element {
       setTrashConfirm({ kind: "annotation", id });
     }}
     onMemoryChange={updateMemory}
+    onQuit={() => requestClose(true)}
+    closing={closing}
   >
+    {exportOpen && <ExportDialog project={data} currentDocumentId={active.id} onClose={() => setExportOpen(false)} onExport={async (input) => {
+      await flushForReading(input.projectId);
+      return window.hobbes.exportManuscript(input);
+    }} />}
     {storyOpen && <StoryInfoDialog value={data.storyInfo} onDirtyChange={(dirty) => { storyDirty.current = dirty; }} onClose={() => {
       storyDirty.current = false;
       setStoryOpen(false);
       if (closePending.current) {
         closePending.current = false;
-        const flushing = Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
-        void flushing.then(() => window.hobbes.closeReady()).catch((cause) => setError(message(cause, "内容保存失败，窗口仍保持打开。")));
+        requestClose(quitAfterSave.current);
       }
     }} onSave={async (title, description) => {
       const storyInfo = await window.hobbes.updateStoryInfo({ projectId: data.project.id, title, description, expectedRevision: data.storyInfo.revision });
@@ -464,7 +492,7 @@ export function App(): React.JSX.Element {
       setCruiseConsentOpen(false);
       setCruiseStatus(await window.hobbes.getCruiseStatus({ projectId: data.project.id }));
     } catch (cause) {
-      setError(message(cause, "无法更新巡航设置"));
+      setError(message(cause, "无法更新 Hobbes 的唤醒设置"));
     } finally {
       setCruiseBusy(false);
     }
@@ -482,7 +510,7 @@ export function App(): React.JSX.Element {
       setCruiseIntervalOpen(false);
       setCruiseStatus(await window.hobbes.getCruiseStatus({ projectId: data.project.id }));
     } catch (cause) {
-      setError(message(cause, "无法更新巡航间隔"));
+      setError(message(cause, "无法更新阅读间隔"));
     } finally {
       setCruiseBusy(false);
     }
@@ -607,6 +635,38 @@ export function App(): React.JSX.Element {
     } finally {
       setTrashBusyId(null);
     }
+  }
+
+  function requestClose(quit = false): void {
+    if (closeInFlight.current) return;
+    quitAfterSave.current = quit;
+    if (storyDirty.current) {
+      closePending.current = true;
+      setStoryOpen(true);
+      setError("请先保存故事信息，或在面板中明确放弃修改。");
+      return;
+    }
+    closeInFlight.current = true;
+    setClosing(true);
+    setError(null);
+    void (async () => {
+      try {
+        await Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
+        await window.hobbes.closeReady({ quit: quitAfterSave.current });
+      } catch (cause) {
+        setError(message(cause, "内容保存失败，窗口仍保持打开。"));
+        closeInFlight.current = false;
+        setClosing(false);
+      }
+    })();
+  }
+
+  async function flushForReading(projectId: string): Promise<void> {
+    const queue = saves.current;
+    if (!queue || dataRef.current?.project.id !== projectId) throw new Error("项目已切换，请重新打开操作。");
+    if (storyDirty.current) throw new Error("请先保存故事信息，或明确放弃修改。");
+    await Promise.all([queue.flushAll(), flushPendingTitle()]);
+    if (saves.current !== queue || dataRef.current?.project.id !== projectId) throw new Error("项目已切换，请重新打开操作。");
   }
 
   async function flushPendingTitle(): Promise<void> {

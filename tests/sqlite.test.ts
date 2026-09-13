@@ -27,7 +27,7 @@ describe("SqliteStore", () => {
     store.close();
 
     const database = new DatabaseSync(path);
-    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
     expect(database.prepare("SELECT COUNT(*) AS count FROM device_preferences").get()).toEqual({ count: 1 });
     database.close();
   });
@@ -391,7 +391,7 @@ describe("SqliteStore", () => {
     store.close();
 
     const migrated = new DatabaseSync(path);
-    expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
     expect(migrated.prepare("SELECT content_json, status, deleted_at FROM documents WHERE id = 'document'").get())
       .toEqual({ content_json: contentJson, status: "active", deleted_at: null });
     expect(migrated.prepare("SELECT anchor_json, status, deleted_at FROM annotations WHERE id = 'annotation'").get())

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { channels } from "../shared/channels";
+import type { ReviewActivityMessage } from "../shared/review";
 import type { HobbesApi } from "../shared/ipc";
 import type { StuckActivityMessage } from "../shared/stuck";
 import type { CruiseStatusView } from "../domain/cruise";
@@ -48,7 +49,7 @@ export function parseDeveloperLogEvent(value: unknown): DeveloperLogEvent {
 
 const activityStatuses = new Set([
   "preparing", "reading-selection", "reading-chapter", "reading-manuscript",
-  "searching-manuscript", "reading-annotations", "reading-memory",
+  "searching-manuscript", "reading-annotations", "reading-memory", "maintaining-memory",
   "organizing-context", "thinking", "preparing-result", "still-working"
 ]);
 
@@ -100,6 +101,24 @@ function parseCruiseStatus(value: unknown): CruiseStatusView {
 }
 
 const api: HobbesApi = {
+  exportManuscript: (input) => ipcRenderer.invoke(channels.exportManuscript, input),
+  listReviewReports: (input) => ipcRenderer.invoke(channels.listReviewReports, input),
+  saveReviewReport: (input) => ipcRenderer.invoke(channels.saveReviewReport, input),
+  deleteReviewReport: (input) => ipcRenderer.invoke(channels.deleteReviewReport, input),
+  startReview: (input) => ipcRenderer.invoke(channels.startReview, input),
+  cancelReview: (input) => ipcRenderer.invoke(channels.cancelReview, input),
+  onReviewActivity: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+      if (!value || typeof value !== "object") return;
+      const message = value as ReviewActivityMessage;
+      if (typeof message.requestId !== "string" || (message.label !== null && (typeof message.label !== "string" || message.label.length > 80))
+        || (message.pose !== undefined && message.pose !== null && !["writing", "reading", "thinking", "sleeping"].includes(message.pose))
+        || Object.keys(message).some((key) => key !== "requestId" && key !== "label" && key !== "pose")) return;
+      callback({ requestId: message.requestId, label: message.label, pose: message.pose ?? null });
+    };
+    ipcRenderer.on(channels.reviewActivity, listener);
+    return () => ipcRenderer.removeListener(channels.reviewActivity, listener);
+  },
   listProjects: () => ipcRenderer.invoke(channels.listProjects),
   lastOpenedProject: () => ipcRenderer.invoke(channels.lastOpenedProject),
   openProject: (input) => ipcRenderer.invoke(channels.openProject, input),
@@ -120,7 +139,7 @@ const api: HobbesApi = {
     ipcRenderer.on(channels.closeRequested, listener);
     return () => ipcRenderer.removeListener(channels.closeRequested, listener);
   },
-  closeReady: () => ipcRenderer.invoke(channels.closeReady),
+  closeReady: (input) => ipcRenderer.invoke(channels.closeReady, input),
   addTag: (input) => ipcRenderer.invoke(channels.addTag, input),
   deleteTag: (input) => ipcRenderer.invoke(channels.deleteTag, input),
   listTrashedTags: (input) => ipcRenderer.invoke(channels.listTrashedTags, input),

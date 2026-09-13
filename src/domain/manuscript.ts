@@ -20,6 +20,42 @@ export type ManuscriptProjection = {
 
 type NodeValue = Record<string, JsonValue>;
 
+export type ManuscriptParagraph = {
+  number: number;
+  text: string;
+  startChar: number;
+  endChar: number;
+};
+
+export function isNumberedManuscriptParagraph(type: string, text: string): boolean {
+  return (type === "paragraph" || type === "codeBlock") && text.trim().length > 0;
+}
+
+/** Natural paragraphs in reading order. Headings and empty paragraphs keep their
+ * place in the canonical text, but do not consume a paragraph number. */
+export function projectManuscriptParagraphs(content: DocumentContent): ManuscriptParagraph[] {
+  const root = objectValue(content.value);
+  const paragraphs: ManuscriptParagraph[] = [];
+  function visit(node: NodeValue | undefined, startChar: number): void {
+    if (!node) return;
+    const text = renderNode(node);
+    if (node.type === "paragraph" || node.type === "codeBlock") {
+      if (isNumberedManuscriptParagraph(String(node.type), text)) paragraphs.push({ number: paragraphs.length + 1, text, startChar, endChar: startChar + [...text].length });
+      return;
+    }
+    if (node.type === "heading") return;
+    const children = childNodes(node);
+    let offset = startChar;
+    children.forEach((child, index) => {
+      if (index > 0 && separates(children[index - 1], child)) offset += 1;
+      visit(child, offset);
+      offset += [...renderNode(child)].length;
+    });
+  }
+  visit(root, 0);
+  return paragraphs;
+}
+
 export function projectManuscript(content: DocumentContent): ManuscriptProjection {
   const root = objectValue(content.value);
   const text = renderNode(root);

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getDocumentText, type Document } from "../../domain/document";
+import { projectManuscriptParagraphs } from "../../domain/manuscript";
 import type { ProjectData } from "../../domain/project";
 import { countManuscriptWords } from "../../domain/wordCount";
 import { defineSchema } from "../schema";
@@ -7,9 +8,7 @@ import type { SourceVersion, ToolContext, ToolDefinition } from "../types";
 import {
   annotationSnapshotSignature,
   annotationVersion,
-  blockIndex,
   chapterItem,
-  documentBlocks,
   documentVersion,
   estimateTokens,
   findMatches,
@@ -21,33 +20,22 @@ import {
   readProject,
   safeRead,
   selectDocuments,
-  sliceCodePoints,
   structureFingerprint,
   structureVersion,
   type ProjectContextReader
 } from "./data";
 
-const DEFAULT_TARGET_CHARS = 50_000;
-const MAX_TARGET_CHARS = 5_000_000;
 const DEFAULT_PAGE_SIZE = 100;
 const CHARS_PER_TOKEN = 3;
 
 const emptyInput = defineSchema("1", z.object({}).strict());
-const targetInput = defineSchema("1", z.object({
-  targetChars: z.number().int().positive().max(MAX_TARGET_CHARS).optional(),
-  cursor: z.string().min(1).optional()
+const chapterInput = defineSchema("2", z.object({
+  documentId: z.string().min(1)
 }).strict());
-const chapterInput = defineSchema("1", z.object({
-  documentId: z.string().min(1),
-  targetChars: z.number().int().positive().max(MAX_TARGET_CHARS).optional(),
-  cursor: z.string().min(1).optional()
-}).strict());
-const rangeInput = defineSchema("1", z.object({
-  documentId: z.string().min(1),
-  startBlockId: z.string().min(1).optional(),
-  endBlockId: z.string().min(1).optional(),
-  cursor: z.string().min(1).optional(),
-  targetChars: z.number().int().positive().max(MAX_TARGET_CHARS).optional()
+const rangeInput = defineSchema("2", z.object({
+  documentId: z.string().min(1).optional(),
+  startParagraph: z.number().int().positive(),
+  endParagraph: z.number().int().positive()
 }).strict());
 const searchInput = defineSchema("1", z.object({
   query: z.string().min(1).max(5_000),
@@ -75,6 +63,7 @@ const pageOutput = defineSchema("1", z.object({
 export function createProjectReadTools(reader: ProjectContextReader): ToolDefinition<unknown, unknown>[] {
   return [
     manuscriptStatsTool(reader),
+    chapterStatsTool(reader),
     fullManuscriptTool(reader),
     chapterTool(reader),
     rangeTool(reader),
@@ -89,24 +78,14 @@ function manuscriptStatsTool(reader: ProjectContextReader): ToolDefinition<unkno
     const data = readProject(reader, context.project);
     const documents = orderedDocuments(data);
     const annotations = data.annotations.filter((item) => item.projectId === context.project.projectId);
-    const chapters = documents.map((document) => {
-      const text = getDocumentText(document.content);
-      const chapterAnnotations = annotations.filter((item) => item.documentId === document.id);
-      return {
-        documentId: document.id,
-        title: document.title,
-        order: document.order,
-        revision: document.revision,
-        characterCount: [...text].length,
-        wordCount: countManuscriptWords(text),
-        annotationCount: chapterAnnotations.length,
-        annotationCounts: countAnnotations(chapterAnnotations)
-      };
-    });
+    const chapters = documents.map((document) => chapterStats(data, document));
     const project = {
       scope: "project",
       projectId: data.project.id,
-      chapterCount: chapters.length,
+      manuscriptMode: data.project.manuscriptMode,
+      structureRevision: data.project.structureRevision,
+      chapterCount: data.project.manuscriptMode === "chapters" ? chapters.length : 0,
+      paragraphCount: chapters.reduce((total, chapter) => total + chapter.paragraphCount, 0),
       characterCount: chapters.reduce((total, chapter) => total + chapter.characterCount, 0),
       wordCount: chapters.reduce((total, chapter) => total + chapter.wordCount, 0),
       annotationCount: annotations.length,
@@ -114,7 +93,7 @@ function manuscriptStatsTool(reader: ProjectContextReader): ToolDefinition<unkno
       estimatedTokens: chapters.reduce((total, chapter) => total + Math.ceil(chapter.characterCount / CHARS_PER_TOKEN), 0)
     };
     return page(
-      [project, ...chapters.map((chapter) => ({ scope: "chapter", ...chapter }))],
+      [project, ...chapters.map((chapter) => ({ scope: data.project.manuscriptMode === "chapters" ? "chapter" : "manuscript", ...chapter }))],
       undefined,
       [structureVersion(data), ...documents.map(documentVersion), annotationVersion(data, context.project.projectId)]
     );
@@ -129,96 +108,109 @@ function countAnnotations(annotations: readonly ProjectData["annotations"][numbe
   }, { authorNote: 0, authorIntent: 0 });
 }
 
+function chapterStats(data: ProjectData, document: Document) {
+  const text = getDocumentText(document.content);
+  const annotations = data.annotations.filter((item) => item.projectId === data.project.id && item.documentId === document.id);
+  return {
+    documentId: document.id,
+    title: document.title,
+    order: document.order,
+    revision: document.revision,
+    ...chapterPosition(data, document),
+    characterCount: [...text].length,
+    wordCount: countManuscriptWords(text),
+    paragraphCount: projectManuscriptParagraphs(document.content).length,
+    annotationCount: annotations.length,
+    annotationCounts: countAnnotations(annotations)
+  };
+}
+
+function chapterPosition(data: ProjectData, document: Document) {
+  const documents = orderedDocuments(data);
+  return data.project.manuscriptMode === "chapters"
+    ? { chapterNumber: documents.findIndex((item) => item.id === document.id) + 1, chapterCount: documents.length }
+    : { manuscriptMode: "single" };
+}
+
+function chapterStatsTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
+  return readTool("get_chapter_stats", "读取指定章节的标题、顺序、版本、字数、字符数、自然段总数和批注数量；仅用于章节模式。", chapterInput, async (raw, context) => {
+    const input = chapterInput.parse(raw);
+    const data = readProject(reader, context.project);
+    const document = chapterDocument(data, input.documentId);
+    return page([chapterStats(data, document)], undefined, [structureVersion(data), documentVersion(document), annotationVersion(data, data.project.id)]);
+  }, chapterValidator(reader));
+}
+
+function manuscriptItem(data: ProjectData, document: Document, startParagraph?: number, endParagraph?: number) {
+  const all = projectManuscriptParagraphs(document.content);
+  const paragraphs = startParagraph === undefined ? all : all.slice(startParagraph - 1, endParagraph);
+  const fullText = getDocumentText(document.content);
+  const startChar = startParagraph === undefined ? 0 : paragraphs[0].startChar;
+  const endChar = startParagraph === undefined ? [...fullText].length : paragraphs[paragraphs.length - 1].endChar;
+  const characters = [...fullText];
+  const parts: string[] = [];
+  let offset = startChar;
+  for (const paragraph of paragraphs) {
+    parts.push(characters.slice(offset, paragraph.startChar).join(""), `〔第 ${paragraph.number} 段〕`, paragraph.text);
+    offset = paragraph.endChar;
+  }
+  parts.push(characters.slice(offset, endChar).join(""));
+  return {
+    ...chapterItem(document, parts.join(""), startChar),
+    endChar,
+    textFormat: "paragraph-numbered",
+    ...chapterPosition(data, document),
+    paragraphCount: all.length,
+    startParagraph: paragraphs[0]?.number ?? null,
+    endParagraph: paragraphs[paragraphs.length - 1]?.number ?? null,
+    completeDocument: startParagraph === undefined
+  };
+}
+
 function fullManuscriptTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("read_full_manuscript", "按章节顺序读取当前项目的正文。", targetInput, async (raw, context) => {
-    const input = targetInput.parse(raw);
+  return readTool("read_full_manuscript", "一次读取全部活动正文，按章节顺序返回完整文字和自然段编号；不截取、不分页。段号标记仅供定位，不属于正文；同一次互动使用同一份已保存快照。", emptyInput, async (_raw, context) => {
     const data = readProject(reader, context.project);
     const documents = orderedDocuments(data);
-    const fingerprint = structureFingerprint(data, documents);
-    const cursor = parseCursor(input.cursor, "read_full_manuscript", context.project.projectId, fingerprint);
-    let documentIndex = cursor?.documentIndex ?? 0;
-    let offset = cursor?.offset ?? 0;
-    let remaining = input.targetChars ?? MAX_TARGET_CHARS;
-    const items: unknown[] = [];
-    while (documentIndex < documents.length && remaining > 0) {
-      const document = documents[documentIndex];
-      const text = getDocumentText(document.content);
-      const excerpt = sliceCodePoints(text, offset, offset + remaining);
-      items.push(chapterItem(document, excerpt, offset));
-      const excerptLength = [...excerpt].length;
-      remaining -= excerptLength;
-      offset += excerptLength;
-      if (offset >= [...text].length) {
-        documentIndex += 1;
-        offset = 0;
-      }
-    }
-    const complete = documentIndex >= documents.length;
-    return page(items, complete ? undefined : makeCursor({
-      version: 1, tool: "read_full_manuscript", projectId: context.project.projectId,
-      fingerprint, documentIndex, offset
-    }), [structureVersion(data), ...documents.map(documentVersion)], !complete);
-  }, cursorValidator(reader, "read_full_manuscript", (data) => structureFingerprint(data, orderedDocuments(data))));
+    return page(documents.map((document) => manuscriptItem(data, document)), undefined, [structureVersion(data), ...documents.map(documentVersion)]);
+  }, projectValidator(reader));
 }
 
 function chapterTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("read_chapter", "读取一个章节，或继续读取较长章节。", chapterInput, async (raw, context) => {
+  return readTool("read_chapter", "一次读取指定章节的全部正文，附章节位置和自然段编号；仅用于章节模式，不截取、不分页；段号标记仅供定位，不属于正文。", chapterInput, async (raw, context) => {
     const input = chapterInput.parse(raw);
     const data = readProject(reader, context.project);
-    const document = projectDocument(data, input.documentId);
-    const fingerprint = `${data.project.structureRevision}:${document.id}:${document.revision}:${document.title}:${document.order}`;
-    const offset = parseCursor(input.cursor, "read_chapter", context.project.projectId, fingerprint)?.offset ?? 0;
-    const text = getDocumentText(document.content);
-    const excerpt = sliceCodePoints(text, offset, offset + (input.targetChars ?? DEFAULT_TARGET_CHARS));
-    const end = offset + [...excerpt].length;
-    const complete = end >= [...text].length;
-    return page([chapterItem(document, excerpt, offset)], complete ? undefined : makeCursor({
-      version: 1, tool: "read_chapter", projectId: context.project.projectId, fingerprint, offset: end
-    }), [structureVersion(data), documentVersion(document)], !complete);
-  }, documentCursorValidator(reader, "read_chapter", chapterInput));
+    const document = chapterDocument(data, input.documentId);
+    return page([manuscriptItem(data, document)], undefined, [structureVersion(data), documentVersion(document)]);
+  }, chapterValidator(reader));
+}
+
+function rangeDocument(data: ProjectData, documentId?: string): Document {
+  if (documentId) return projectDocument(data, documentId);
+  if (data.project.manuscriptMode === "chapters") throw new Error("章节模式请提供 documentId");
+  return orderedDocuments(data)[0];
+}
+
+function assertParagraphRange(document: Document, start: number, end: number): void {
+  const total = projectManuscriptParagraphs(document.content).length;
+  if (start > end || end > total) throw new Error(`自然段范围无效；本篇共有 ${total} 段，起止段号从 1 开始且包含两端`);
 }
 
 function rangeTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("read_manuscript_range", "读取项目章节中由段落边界限定的正文范围。", rangeInput, async (raw, context) => {
+  return readTool("read_manuscript_range", "读取自然段范围，起止段号从 1 开始且包含两端。章节模式需章节标识，每章独立编号；单篇模式可省略。空段和标题不编号，引用及列表中的文字段落计入，段内硬换行不另起段；段号标记仅供定位，不属于正文。", rangeInput, async (raw, context) => {
     const input = rangeInput.parse(raw);
     const data = readProject(reader, context.project);
-    const document = projectDocument(data, input.documentId);
-    const blocks = documentBlocks(document);
-    const start = blockIndex(input.startBlockId, 0, blocks.length);
-    const end = blockIndex(input.endBlockId, Math.max(0, blocks.length - 1), blocks.length);
-    if (start > end) throw new Error("正文范围无效");
-    const manuscriptText = getDocumentText(document.content);
-    const rangeStart = blocks[start]?.startChar ?? 0;
-    const rangeEnd = blocks[end]?.endChar ?? rangeStart;
-    const rangeText = sliceCodePoints(manuscriptText, rangeStart, rangeEnd);
-    const fingerprint = `${data.project.structureRevision}:${document.id}:${document.revision}:${document.title}:${document.order}:${start}:${end}`;
-    const offset = parseCursor(input.cursor, "read_manuscript_range", context.project.projectId, fingerprint)?.offset ?? 0;
-    const excerpt = sliceCodePoints(rangeText, offset, offset + (input.targetChars ?? DEFAULT_TARGET_CHARS));
-    const nextOffset = offset + [...excerpt].length;
-    const complete = nextOffset >= [...rangeText].length;
-    return page([{
-      ...chapterItem(document, excerpt, rangeStart + offset),
-      startBlockId: `block-${start}`,
-      endBlockId: `block-${end}`
-    }], complete ? undefined : makeCursor({
-      version: 1, tool: "read_manuscript_range", projectId: context.project.projectId, fingerprint, offset: nextOffset
-    }), [structureVersion(data), documentVersion(document)], !complete);
+    const document = rangeDocument(data, input.documentId);
+    assertParagraphRange(document, input.startParagraph, input.endParagraph);
+    return page([manuscriptItem(data, document, input.startParagraph, input.endParagraph)], undefined, [structureVersion(data), documentVersion(document)]);
   }, async (raw, context) => {
     const input = rangeInput.parse(raw);
     const data = safeRead(reader, context.project);
     if (!data.ok) return data.error;
-    const document = data.value.documents.find((item) => item.id === input.documentId && item.projectId === context.project.projectId);
-    if (!document) return invalid("document-not-in-project", "文档不属于当前项目");
-    const blocks = documentBlocks(document);
-    let start: number;
-    let end: number;
-    try {
-      start = blockIndex(input.startBlockId, 0, blocks.length);
-      end = blockIndex(input.endBlockId, Math.max(0, blocks.length - 1), blocks.length);
-    } catch (cause) { return invalid("invalid-range", cause instanceof Error ? cause.message : "正文范围无效"); }
-    if (start > end) return invalid("invalid-range", "范围起点不能位于终点之后");
-    try { parseCursor(input.cursor, "read_manuscript_range", context.project.projectId, `${data.value.project.structureRevision}:${document.id}:${document.revision}:${document.title}:${document.order}:${start}:${end}`); }
-    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "游标无效"); }
+    let document: Document;
+    try { document = rangeDocument(data.value, input.documentId); }
+    catch (cause) { return invalid("document-not-in-project", cause instanceof Error ? cause.message : "文档不属于当前项目"); }
+    try { assertParagraphRange(document, input.startParagraph, input.endParagraph); }
+    catch (cause) { return invalid("invalid-range", cause instanceof Error ? cause.message : "正文范围无效"); }
     return { ok: true };
   });
 }
@@ -233,7 +225,8 @@ function searchTool(reader: ProjectContextReader): ToolDefinition<unknown, unkno
     const offset = parseCursor(input.cursor, "search_manuscript", context.project.projectId, fingerprint)?.offset ?? 0;
     const before = input.contextBeforeChars ?? 300;
     const after = input.contextAfterChars ?? 300;
-    const matches = selected.flatMap((document) => findMatches(document, query, before, after));
+    const matches = selected.flatMap((document) => findMatches(document, query, before, after)
+      .map((match) => ({ ...match, ...chapterPosition(data, document) })));
     const limit = input.limit ?? DEFAULT_PAGE_SIZE;
     const items = matches.slice(offset, offset + limit);
     const nextOffset = offset + items.length;
@@ -311,7 +304,7 @@ function readTool(
 ): ToolDefinition<unknown, unknown> {
   return {
     name,
-    version: "1",
+    version: "2",
     description,
     input,
     output: pageOutput,
@@ -323,7 +316,7 @@ function readTool(
     approval: "never",
     parallelSafety: "parallel-safe",
     idempotency: "idempotent",
-    repeatability: name.includes("stats") ? "repeatable" : "cursor-repeatable",
+    repeatability: name === "search_manuscript" || name === "read_annotations" ? "cursor-repeatable" : "repeatable",
     evidenceAuthority: () => name === "read_annotations"
       ? "author-annotation"
       : name === "read_story_info"
@@ -333,7 +326,7 @@ function readTool(
       key: name === "search_manuscript" ? "manuscript.search"
         : name === "read_annotations" ? "author-annotations.read"
           : name === "read_story_info" ? "story-info.read"
-              : name === "get_manuscript_stats" ? "manuscript.stats"
+              : name.includes("stats") ? "manuscript.stats"
                 : "manuscript.read",
       resourceType: name
     },
@@ -353,21 +346,6 @@ function page(items: unknown[], nextCursor: string | undefined, sourceVersions: 
   };
 }
 
-function cursorValidator(
-  reader: ProjectContextReader,
-  tool: string,
-  fingerprint: (data: ProjectData, raw: unknown) => string
-): ToolDefinition<unknown, unknown>["validate"] {
-  return async (raw, context) => {
-    const data = safeRead(reader, context.project);
-    if (!data.ok) return data.error;
-    const cursor = raw && typeof raw === "object" && "cursor" in raw ? (raw as { cursor?: unknown }).cursor : undefined;
-    try { parseCursor(typeof cursor === "string" ? cursor : undefined, tool, context.project.projectId, fingerprint(data.value, raw)); }
-    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "游标无效"); }
-    return { ok: true };
-  };
-}
-
 function projectValidator(reader: ProjectContextReader): ToolDefinition<unknown, unknown>["validate"] {
   return async (_raw, context) => {
     const data = safeRead(reader, context.project);
@@ -375,19 +353,19 @@ function projectValidator(reader: ProjectContextReader): ToolDefinition<unknown,
   };
 }
 
-function documentCursorValidator(
-  reader: ProjectContextReader,
-  tool: string,
-  schema: typeof chapterInput
-): ToolDefinition<unknown, unknown>["validate"] {
+function chapterDocument(data: ProjectData, documentId: string): Document {
+  if (data.project.manuscriptMode !== "chapters") throw new Error("单篇模式请使用全文读取或自然段范围读取");
+  return projectDocument(data, documentId);
+}
+
+function chapterValidator(reader: ProjectContextReader): ToolDefinition<unknown, unknown>["validate"] {
   return async (raw, context) => {
-    const input = schema.parse(raw);
+    const input = chapterInput.parse(raw);
     const data = safeRead(reader, context.project);
     if (!data.ok) return data.error;
-    const document = data.value.documents.find((item) => item.id === input.documentId && item.projectId === context.project.projectId);
-    if (!document) return invalid("document-not-in-project", "文档不属于当前项目");
-    try { parseCursor(input.cursor, tool, context.project.projectId, `${data.value.project.structureRevision}:${document.id}:${document.revision}:${document.title}:${document.order}`); }
-    catch (cause) { return invalid("stale-cursor", cause instanceof Error ? cause.message : "游标无效"); }
+    if (data.value.project.manuscriptMode !== "chapters") return invalid("chapter-mode-required", "单篇模式请使用全文读取或自然段范围读取");
+    try { projectDocument(data.value, input.documentId); }
+    catch { return invalid("document-not-in-project", "文档不属于当前项目"); }
     return { ok: true };
   };
 }

@@ -28,6 +28,7 @@ export type StuckActivity = {
     | "searching-manuscript"
     | "reading-annotations"
     | "reading-memory"
+    | "maintaining-memory"
     | "organizing-context"
     | "thinking"
     | "preparing-result"

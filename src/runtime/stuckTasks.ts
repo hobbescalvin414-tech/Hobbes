@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PROJECT_CONTEXT_CONTRIBUTOR_IDS } from "./projectContext";
 import { memoryInstructions, memoryToolGrants, stuckMemoryInstructions } from "./memoryInstructions";
+import { manuscriptReadingInstructions } from "./manuscriptInstructions";
 import { defineSchema } from "./schema";
 import type { ContextContributor, TaskProfile, ToolGrant } from "./types";
 
@@ -77,6 +78,7 @@ export const stuckSessionContextContributor: ContextContributor = {
 
 const questionReadGrants: readonly ToolGrant[] = [
   grant("get_manuscript_stats", "manuscript:read"),
+  grant("get_chapter_stats", "manuscript:read"),
   grant("read_full_manuscript", "manuscript:read"),
   grant("read_chapter", "manuscript:read"),
   grant("read_manuscript_range", "manuscript:read"),
@@ -94,14 +96,15 @@ const commonContributors = [
 
 export const stuckQuestionTask: TaskProfile<StuckQuestionTaskInput, StuckQuestionResult> = {
   id: "stuck-question",
-  version: "4",
+  version: "5",
   input: questionInputSchema,
   objective: "你是作者的写作伙伴。请针对当前选中的正文提供具体、清晰、容易回应的反馈，帮助作者获得灵感并重新回到写作。",
   instructions: [
     { id: "grounding", text: "反馈必须贴近正文中明确可见的人物、动作、情绪、意象或叙事效果。当前作者输入权威最高；已保存的故事信息和作者批注高于正文效果，Memory 只是可修订假设。如果故事信息与正文效果不一致，指出差异，不要自行改写任何一方。使用平实直接的语言，不要编造事实或提前泄露作者尚未揭示的信息。" },
     { id: "question", text: "只提出一个重要、开放且容易回答的问题。不要空泛鼓励、泛泛表扬、制造虚假的二选一、把建议伪装成问题，也不要改写正文。" },
-    { id: "scope", text: "先使用当前选区、附近正文和预载的作者批注。如果既有 Memory 对当前问题有帮助，只列出并读取相关记忆文件。如果正文仍不足，至多调用一次规模统计、一次正文读取（相关章节、范围或全文三选一）以及一次相关批注读取。完成必要读取后必须停止探索；仅在发现值得跨任务保留的信息时更新记忆，然后立即调用主要结束工具。不得穷举人物、意象或关键词，不得让作者长时间等待。" },
-    { id: "completion", text: "控制分析深度，只处理与当前困难直接相关的最少证据；不要复述上下文、枚举所有可能性或追求穷尽分析。一旦能够形成合格结果，立即调用主要结束工具，确保在本次响应内完成。" },
+    { id: "scope", text: "从当前选区、附近正文和预载的作者批注出发，按需要阅读相关章节、全文、自然段范围和作者批注，核实前后关联。如果既有 Memory 对当前问题有帮助，列出并读取相关记忆文件。阅读服务于作者当前的困难，不必穷举人物、意象或所有可能性。" },
+    { id: "completion", text: "形成具体而有依据的识别和问题后，立即调用主要结束工具。不复述全部上下文；仅在自然发现值得跨任务保留的信息时简短维护 Memory。" },
+    manuscriptReadingInstructions,
     memoryInstructions,
     stuckMemoryInstructions
   ],

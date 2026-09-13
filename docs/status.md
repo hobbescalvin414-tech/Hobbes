@@ -4,7 +4,7 @@ This file records the current candidate state. Protected long-term direction liv
 
 ## Status
 
-The current candidate combines Agent Runtime V1, project-scoped Agent Memory, the writing-experience, StoryInfo, recoverable wastebasket, architecture-health increments, the quiet-cruising foundation, Chinese model-facing prompts, and threshold-based semantic context compression. Automated verification currently passes 302 tests with 6 intentionally skipped manual tests; TypeScript, lint, production build, and diff checks pass. The previously recorded six real DeepSeek smoke cases remain the latest Provider validation; quiet cruising and semantic compaction still need real-manuscript and real-Provider acceptance.
+The current candidate combines Agent Runtime V1, project-scoped Agent Memory, the writing-experience, StoryInfo, recoverable wastebasket, architecture-health increments, the quiet-cruising foundation, Chinese model-facing prompts, threshold-based semantic context compression, simple paragraph-based reading tools, the function sidebar, sharp review interactions, and manuscript export. Automated verification currently passes 366 tests with 6 intentionally skipped manual tests; TypeScript, lint, production build, and diff checks pass. The previously recorded six real DeepSeek smoke cases remain the latest Provider validation; quiet cruising and semantic compaction still need real-manuscript and real-Provider acceptance.
 
 Agent Memory and the DeepSeek V4 long-running interaction have received author-run behavioral verification. The quiet-cruising foundation is automated-test complete but has not yet received real-manuscript or real-Provider acceptance. Broader writing, recovery, privacy, performance, and cross-platform acceptance are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
 
@@ -31,7 +31,7 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 - Durable recovery snapshots for genuine content divergence; overwrite requires explicit author choice.
 - Edits made while a recovery snapshot is being preserved remain queued and are not replaced by the recovered version.
 - Pending chapter-title edits flush before project switching, window close, Stuck start, and structural operations; late title responses cannot roll back manuscript state.
-- One fully collapsible, resizable right sidebar with annotation, Hobbes, and Memory tabs.
+- One fully collapsible, resizable function sidebar for author tools, Hobbes interactions, Memory, export, cruising, and display settings.
 - Paragraph-end bookmark entrances that open and focus the relevant annotation.
 - Recoverable removal and restoration of individual author annotations.
 - Borderless controls and a lightweight display toolbar with hover, selected, destructive, disabled, and keyboard-focus feedback.
@@ -55,7 +55,7 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 - The flow cannot use manuscript search.
 - Both interactive phases may selectively recall and maintain project-scoped virtual Markdown Memory without delaying or invalidating their primary result.
 - Packaged Renderer DTOs and author-facing panels do not expose model, Provider, token, invocation, tool, or loop diagnostics. Unpackaged builds provide an explicit local developer panel for current-session Runtime, scheduling, and reasoning diagnostics.
-- Provider-aware manuscript admission sends at most 200,000 Unicode code points and records exact fragment ranges.
+- Provider-aware Stuck initial nearby-manuscript admission sends at most 200,000 Unicode code points and records exact fragment ranges.
 - DeepSeek native SSE, retries, cancellation, schema repair, terminal preparation, evidence, journaling, ContentRefs, and content-free audit.
 - DeepSeek V4 Pro keeps Thinking enabled while adapter-declared `required` and terminal-specific semantics use Provider `auto`, Runtime protocol repair, a terminal-only tool surface, and bounded finalization attempts. Multi-round `reasoning_content` is returned only through the DeepSeek continuation boundary and remains outside Renderer activity and durable Audit.
 - Provider liveness uses a 60-second response-start timeout and a separately reset 60-second chunk-idle timeout, so active long-running reasoning is not capped by an absolute response deadline. Transparent retries are limited to transport failures before any response headers arrive; HTTP responses and started streams are never retried transparently, and incomplete attempts cannot commit partial reasoning or tool calls.
@@ -65,6 +65,29 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 - Invalid or mixed terminal calls consume the same bounded eight-attempt repair budget as other terminal-finalization failures.
 - Production model-facing objectives, instructions, tool descriptions, repair/finalization text, Memory guidance, tool-result guidance, and compaction prompts are Chinese; protocol identifiers and schema fields remain stable. A regression test covers the production prompt and tool-description surface.
 - Context pressure is measured against the configured or Provider-profile window with output capacity reserved. Successful Provider usage anchors subsequent measurements; at 90% of effective input capacity, the Runtime externalizes large tool results and may run one dedicated semantic compaction request over older complete tool rounds. A deterministic manifest preserves source versions, authority, tool-call/result identity, hashes, ContentRefs, Evidence IDs, remaining work, and terminal requirements. The summary is low-authority user context and explicitly requires rereading exact or current sources.
+
+### Reading, sharp review, and export (2026-09-13)
+
+- Five simple manuscript tools: full metadata, chapter metadata, complete full manuscript, complete chapter, and inclusive natural-paragraph range reading. No manuscript cursors, target-character truncation, coverage gate, or review-specific budget fallback.
+- Nonempty paragraphs are numbered independently per chapter; single mode numbers the whole manuscript. Headings and empty paragraphs keep their text position but do not consume paragraph numbers. Number labels are explicitly tool metadata, not author prose. Full reads send only one copy of the manuscript.
+- Shared prompt guidance encourages sufficient reading and rereading. Stuck first-turn one-read restrictions are removed; second-turn manuscript exploration remains unchanged.
+- Explicit sharp review for full/current/selected scope with optional author focus, free prose, and only an example prompt structure. Same Hobbes, read-only Memory, immutable snapshot, no manuscript writes. The author subsequently requested titled, persistent, collapsible report history, implemented through V12.
+- Review cancellation during save flush or cruise preemption cannot start late work. Closing the sidebar preserves interaction state; regeneration failure preserves the previous result. Cruise status failures do not retain interactive admission.
+- DOCX, Markdown, and UTF-8 text exports preserve active manuscript order; title, story description, and annotation appendix are optional. Saved snapshot and Recovery checks precede serialization; atomic file publishing is independent of project persistence.
+- macOS Electron smoke verification used an isolated synthetic database and local simulated Provider: sidebar navigation, paragraph-numbered full reads, review result, close/reopen preservation, continued editing/saving, and latest-text export passed with no renderer errors. Follow-up checks confirmed visible per-chapter paragraph numbers, ending an interaction retains its collapsible report, and titles/content reload from saved history without another model request. This is integration verification, not real-model literary-quality acceptance.
+- Tests cover exports and excluded content, natural paragraph/search positions, read-only review, workspace cleanup, cancellation, project switching, and IPC preemption. Real-author review quality, Windows export dialogs, and long-manuscript performance remain manual acceptance items.
+
+### Report history and visible paragraph numbers
+
+- Synthetic Electron verification confirmed feedback-driven revision carries the original report, flushes and reads newly edited manuscript text, persists both reports after reload, and lets history reopen the revision form without a Provider request.
+- “按意见修订报告” passes the current report and new author feedback to Hobbes, with original scope and a fresh saved project snapshot. It returns a complete revised report, retains old history, and also works from a selected historical report. Failure/cancellation preserves the prior report and feedback; no new edit tool or migration is introduced.
+- AI-written report titles and freely structured bodies are saved automatically. Ending an interaction only collapses its report; project history persists across project switches and restart. Save failures retain the generated report for retry.
+- SQLite V12 additive tables store report/source/provenance independently of Journal retention. The existing pre-upgrade backup, transaction, and integrity checks remain; Memory limits now match runtime constants.
+- Successfully completed V1 sharp reviews still present in Journals are recovered once with dated titles and only known source versions. Raw requests/reasoning are excluded, and removed reports are not reimported.
+- Every nonempty natural paragraph displays a small paper-yellow number at its upper-left edge. Numbering matches read tools and is implemented through view decorations; it does not enter saved manuscript JSON or exports.
+- The sidebar provides “保存并退出”: flush manuscript/titles and pending reports, clean up active AI work, then quit the application. Save errors retain the window. An Electron smoke check entered a final sentence and immediately quit, then verified that sentence in SQLite.
+- The author’s existing V11 database was upgraded to V12 after the prior instance exited. Its retained completed review was imported with matching content hash; project, Document, annotation, StoryInfo, and Memory rows matched their pre-upgrade hashes. The original database remains the running application’s store.
+- Review controls use the same seven-pixel rounded styling as Stuck. Tests cover report persistence/isolation, migration rollback, old-report import, ending/reloading history, and decoration parity.
 
 ### Agent Memory
 
@@ -85,7 +108,7 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 - One bounded Memory-maintenance Invocation at a time, rebuilt from the latest saved project state with a private workspace and atomic multi-file commit.
 - Stuck preemption waits for cancellation and cleanup; committed change sets remain and uncommitted staging is discarded without late submission.
 - Continuing to write and save does not cancel an active cruise snapshot; recovery and failed saves prevent new admission.
-- Left navigation contains a stable Hobbes image resource slot with fallback and one-line event-driven activity text.
+- Left navigation uses four supplied portraits for reading, thinking, writing/organizing, and sleeping, driven by interactive and cruise events. Original images are preserved; display derivatives remove the baked checkerboard and blend into the sidebar paper.
 - Memory guidance rejects pending confirmation, follow-up questions, and task TODO placeholders while retaining evidence-based qualified observations.
 
 ### Persistence and security
@@ -99,7 +122,7 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 
 ## Verification recorded
 
-- Unit and integration tests: 302 passed, 6 skipped.
+- Unit and integration tests: 360 passed, 6 skipped.
 - Real DeepSeek smoke suite: 6 passed.
 - Production-shaped DeepSeek V4 interaction: completed successfully in 66.5 seconds across two requests with 3,366 output tokens.
 - Author-run Agent Memory interaction: behavior accepted.
@@ -130,8 +153,10 @@ The immediate product phase is sustained author dogfood on *The Lake*, including
 
 ## Known limits
 
+- V12 aligns migration Memory checks with current limits and adds report history; report bodies preserve their quoted evidence and known source versions, without retaining full manuscript snapshots.
+
 - Permanent chapter/annotation deletion, chapter reordering, and manuscript-mode conversion are not implemented.
-- Project deletion, archive, folders, search, import/export, backup UI, and project bundles are not implemented.
+- Project deletion, archive, folders, project-library search, import, backup UI, and project bundles are not implemented.
 - Text anchors still use Document revision, positions, and quote; durable recovery after unrelated large edits is not implemented.
 - Active exchange sessions do not resume after restart.
 - StoryInfo contains only title and one free-form description; there are no character, setting, timeline, or relationship models.
@@ -144,7 +169,9 @@ The immediate product phase is sustained author dogfood on *The Lake*, including
 - Permanent deletion, author-controlled ordering, volume hierarchy, and structural conversion.
 - AI-generated or AI-maintained StoryInfo.
 - Companion cruising, AI comments, and relationship/clue/reader-mind cruising tasks.
-- AI comments, inboxes, reader-mind views, relationship/clue views, and broad review modes.
+- AI comments, inboxes, reader-mind views, relationship/clue views, and expanded expert-report views beyond the current sharp-review history.
 - Automated memory extraction, consolidation, embeddings, and knowledge graphs.
 - Generated manuscript writes or automatic acceptance of generated prose.
 - Cloud sync, collaboration, mobile, voice, MCP, sub-agents, and plugins.
+
+The UI labels sharp review as “评稿” with “听Hobbes谈谈作品面对的问题”, quiet cruising as “唤醒 Hobbes”, and display preferences as “阅读与排版”. A page-styled switch controls waking; scope, export, and typography choices use the shared keyboard-accessible in-page menu instead of native selects.

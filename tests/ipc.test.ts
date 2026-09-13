@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addTagSchema,
+  closeReadySchema,
   clearMemorySchema,
   createDocumentSchema,
   createProjectSchema,
@@ -26,6 +27,11 @@ import {
 } from "../src/shared/ipc";
 
 describe("IPC schemas", () => {
+  it("accepts explicit quit only after the renderer save handshake", () => {
+    expect(closeReadySchema.parse({ quit: true })).toEqual({ quit: true });
+    expect(closeReadySchema.parse(undefined)).toBeUndefined();
+    expect(closeReadySchema.safeParse({ quit: true, force: true }).success).toBe(false);
+  });
   it("rejects an empty selection", () => {
     const result = startStuckSchema.safeParse({
       documentId: "chapter-1",

@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getDocumentText, type Document } from "../../domain/document";
-import { projectManuscript, proseMirrorPositionToUtf16Offset, utf16OffsetToCodePointOffset } from "../../domain/manuscript";
+import { projectManuscriptParagraphs, proseMirrorPositionToUtf16Offset, utf16OffsetToCodePointOffset } from "../../domain/manuscript";
 import type { ProjectData } from "../../domain/project";
 import type { Store } from "../../storage/Store";
 import type { ProjectContext, SourceVersion } from "../types";
@@ -62,7 +62,7 @@ export function projectDocument(data: ProjectData, documentId: string): Document
 }
 
 export function orderedDocuments(data: ProjectData): Document[] {
-  return [...data.documents].filter((item) => item.projectId === data.project.id).sort((left, right) => left.order - right.order);
+  return [...data.documents].filter((item) => item.projectId === data.project.id).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
 }
 
 export function selectDocuments(data: ProjectData, documentIds?: string[]): Document[] {
@@ -206,34 +206,17 @@ function fragment(document: Document, characters: string[], start: number, end: 
   };
 }
 
-export function documentBlocks(document: Document): { id: string; text: string; startChar: number; endChar: number }[] {
-  return projectManuscript(document.content).blocks.map((block) => ({
-    id: block.id,
-    text: block.text,
-    startChar: block.startCodePoint,
-    endChar: block.endCodePoint
-  }));
-}
-
-export function blockIndex(value: string | undefined, fallback: number, length: number): number {
-  if (!value) return fallback;
-  const match = /^block-(\d+)$/.exec(value);
-  const index = match ? Number(match[1]) : -1;
-  if (!Number.isInteger(index) || index < 0 || index >= length) throw new Error(`未知段落 ID：${value}`);
-  return index;
-}
-
 export function findMatches(document: Document, query: string, before: number, after: number) {
   const text = getDocumentText(document.content);
-  const lowered = text.toLocaleLowerCase();
-  const needle = query.toLocaleLowerCase();
-  const results: unknown[] = [];
-  let offset = 0;
-  while (needle && offset <= lowered.length) {
-    const index = lowered.indexOf(needle, offset);
-    if (index < 0) break;
+  const paragraphs = projectManuscriptParagraphs(document.content);
+  const results: Record<string, unknown>[] = [];
+  if (!query) return results;
+  // Match against the original string: lowercasing can expand a Unicode
+  // character (for example İ) and shift all subsequent source coordinates.
+  for (const match of text.matchAll(new RegExp(escapeRegExp(query), "giu"))) {
+    const index = match.index;
     const matchStart = utf16OffsetToCodePointOffset(text, index);
-    const matchEnd = utf16OffsetToCodePointOffset(text, index + query.length);
+    const matchEnd = utf16OffsetToCodePointOffset(text, index + match[0].length);
     const start = Math.max(0, matchStart - before);
     const end = Math.min([...text].length, matchEnd + after);
     results.push({
@@ -242,11 +225,13 @@ export function findMatches(document: Document, query: string, before: number, a
       revision: document.revision,
       matchStart,
       matchEnd,
+      startParagraph: paragraphs.find((paragraph) => paragraph.endChar > matchStart && paragraph.startChar < matchEnd)?.number ?? null,
+      endParagraph: paragraphs.findLast((paragraph) => paragraph.endChar > matchStart && paragraph.startChar < matchEnd)?.number ?? null,
+      paragraphCount: paragraphs.length,
       excerptStart: start,
       excerptEnd: end,
       excerpt: sliceCodePoints(text, start, end)
     });
-    offset = index + Math.max(1, needle.length);
   }
   return results;
 }

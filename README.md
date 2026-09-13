@@ -13,8 +13,11 @@ The current candidate build includes Agent Runtime V1, project-scoped virtual Ma
 - Device-level font, size, line-height, and manuscript-width presets.
 - Serialized autosave with optimistic revisions and durable conflict-recovery snapshots.
 - Author-owned novel title and overall story description, separate from Project Memory.
-- One resizable right sidebar for annotations, Hobbes, and Memory; closing it returns all width to the manuscript.
+- One function button opens the resizable sidebar for annotations, Hobbes, Memory, export, cruising, and display settings; closing it returns all width to the manuscript.
 - Anchored author notes with paragraph-end bookmark entrances.
+- Explicit sharp-review interactions with titled, collapsible report history, free-form critique, and read-only Memory.
+- DOCX, Markdown, and text export of active manuscript content.
+- Full/chapter metadata, complete manuscript reads, and natural-paragraph range tools with shared reading guidance.
 - A two-turn “卡住了？” flow whose draft and running state survive sidebar closing and tab switching.
 - Task-neutral Agent Runtime with DeepSeek SSE, read-only project-source tools, scoped virtual-Memory tools, immutable task snapshots, bounded context, evidence, journaling, and content-free audit.
 - Project-scoped virtual Markdown Memory that interactive Hobbes Tasks may maintain without blocking the primary writing task.
@@ -73,3 +76,5 @@ npm run build
 - [Documentation map](docs/README.md): document authority and archive policy.
 
 Historical designs, implementation plans, and acceptance snapshots are retained under [`docs/archive/`](docs/archive/) and are not current instructions.
+
+The UI labels sharp review as “评稿” with “听Hobbes谈谈作品面对的问题”, quiet cruising as “唤醒 Hobbes”, and display preferences as “阅读与排版”. A page-styled switch controls waking; scope, export, and typography choices use the shared keyboard-accessible in-page menu instead of native selects.

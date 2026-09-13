@@ -23,7 +23,7 @@ Read these before changing product behavior or architecture:
 
 ## Approved future design
 
-- `review-and-cruising-design.md` — approved product and technical design. Its cruising foundation and quiet Memory-maintenance increment are implemented; derived-view cruise tasks and sharp review remain future work. Current capability remains defined by `status.md`.
+- `review-and-cruising-design.md` — approved product and technical design. Its cruising foundation and quiet Memory-maintenance increment are implemented. Sections 18–20 record the lightweight sharp-review interaction and the later author-requested persistent, titled report history and author-directed revisions. Derived-view cruise tasks remain future work. Current capability remains defined by `status.md`.
 
 ## Research references
 

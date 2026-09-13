@@ -31,7 +31,8 @@ button:disabled { cursor: default; opacity: 0.45; }
 }
 .chapters h1 { margin: 4px 10px 36px; font-size: 28px; font-weight: 600; line-height: 1.25; }
 .hobbes-home { margin: -18px 0 24px; }
-.hobbes-image-slot { display: grid; width: 100%; aspect-ratio: 4 / 3; place-items: center; border: 1px solid #d8d0c4; border-radius: 10px; background: linear-gradient(145deg, #e7dfd1, #f7f2e9); color: #a49682; font: 600 42px Georgia, serif; }
+.hobbes-image-slot { width: 100%; aspect-ratio: 1; }
+.hobbes-image-slot img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }
 .hobbes-home p { margin: 8px 2px; overflow: hidden; color: #766f64; font-size: 11px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .hobbes-home label { display: flex; align-items: center; gap: 6px; color: #81796d; font-size: 11px; }
 .hobbes-home label > span { margin-right: auto; }
@@ -152,10 +153,10 @@ button:disabled { cursor: default; opacity: 0.45; }
 .writing-meta { display: flex; gap: 16px; color: #81796d; font-size: 12px; }
 .editor-toolbar { display: flex; align-items: center; gap: 14px; padding: 2px 0; }
 .preference-control { position: relative; display: flex; align-items: center; gap: 4px; color: #91897d; font-size: 11px; }
-.preference-trigger { display: inline-flex; min-width: 72px; align-items: center; justify-content: space-between; gap: 9px; padding: 4px 6px; border-radius: 2px; color: #4f4940; font-size: 12px; }
+.preference-trigger { display: inline-flex; min-width: 72px; align-items: center; justify-content: space-between; gap: 9px; padding: 4px 6px; border-radius: 7px; color: #4f4940; font-size: 12px; }
 .preference-trigger[aria-expanded="true"] { background: rgb(98 91 81 / 9%) !important; }
-.preference-menu { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; display: grid; min-width: 112px; padding: 4px; border: 1px solid #d7cfc2; border-radius: 2px; background: #fffdf8; box-shadow: 0 8px 20px rgb(63 55 44 / 14%); }
-.preference-option { width: 100%; padding: 7px 9px; border-radius: 1px; color: #4f4940; text-align: left; }
+.preference-menu { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; display: grid; min-width: 112px; padding: 4px; border: 1px solid #d7cfc2; border-radius: 7px; background: #fffdf8; box-shadow: 0 8px 20px rgb(63 55 44 / 14%); }
+.preference-option { width: 100%; padding: 7px 9px; border-radius: 5px; color: #4f4940; text-align: left; }
 .preference-option.selected { background: #eee7db !important; color: #3f3931; font-weight: 600; }
 .project-list { min-height: 100vh; padding: 10vh 24px; background: #f6f2e9; }
 .project-list section { width: min(620px, 100%); margin: auto; }
@@ -244,3 +245,52 @@ button:active:not(:disabled) { background: rgb(98 91 81 / 15%) !important; }
 .chapter-row.active { background: rgb(255 250 240 / 88%) !important; }
 .error-toast { background: #a33b32 !important; color: white; }
 .stuck-panel button, .text-compose button, .create-project button { color: #514a40; font-weight: 600; }
+
+/* A single quiet entrance keeps tools beside the manuscript. */
+.tools-toggle { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 7px; color: inherit; background: transparent; cursor: pointer; }
+.tools-toggle:hover, .tools-toggle[aria-expanded="true"] { background: rgba(110, 97, 78, .09); }
+.sidebar-heading { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.sidebar-heading button { border: 0; background: transparent; font-size: 24px; cursor: pointer; color: inherit; }
+.workspace-tools { padding: 12px 18px 24px; }
+.workspace-tools section { padding: 8px 0 16px; }
+.workspace-tools h2 { margin: 8px 8px; color: #8b8275; font-size: 11px; font-weight: 500; }
+.workspace-tools section > button { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 10px 12px; text-align: left; color: inherit; background: transparent; border: 0; border-radius: 7px; cursor: pointer; font: inherit; font-size: 14px; }
+.workspace-tools section > button:hover { background: rgba(110, 97, 78, .07); }
+.workspace-tools small { color: #8b8275; font-size: 12px; }
+.workspace-tools details { padding: 10px 8px; font-size: 13px; }
+.workspace-tools summary { cursor: pointer; }
+.workspace-preferences { display: grid; gap: 12px; padding-top: 16px; }
+.workspace-developer { margin: 18px 8px 0; border: 0; background: transparent; color: #8b8275; cursor: pointer; font-size: 12px; }
+.workspace-tools .cruise-controls { margin: 0 8px; }
+.export-dialog { max-height: calc(100vh - 48px); overflow: auto; }
+.export-dialog fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.export-dialog .preference-control, .review-options .preference-control { justify-content: space-between; font-size: 13px; margin-bottom: 10px; }
+.export-dialog .preference-trigger, .review-options .preference-trigger { padding: 8px 10px; border: 1px solid #cfc6b8; background: #fffdf8; }
+.export-dialog .preference-menu, .review-options .preference-menu { left: auto; right: 0; min-width: 180px; }
+.preference-option:hover, .preference-option:focus-visible { background: #f2ecdf; }
+.export-dialog .export-option { display: flex; align-items: center; gap: 8px; }
+.export-dialog .export-option input { width: auto; }
+.export-chapters { max-height: 180px; overflow: auto; }
+.workspace-tools .cruise-controls { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.cruise-switch { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 4px; background: transparent; color: inherit; font: inherit; text-align: left; }
+.switch-track { display: flex; align-items: center; width: 32px; height: 19px; padding: 2px; flex-shrink: 0; border-radius: 20px; background: #c9c1b4; }
+.switch-track > span { width: 15px; height: 15px; border-radius: 50%; background: #fffdf8; box-shadow: 0 1px 3px rgb(63 55 44 / 15%); }
+.cruise-switch[aria-checked="true"] .switch-track { background: #95804f; }
+.cruise-switch[aria-checked="true"] .switch-track > span { margin-left: auto; }
+
+.manuscript [data-paragraph-number] { position: relative; }
+.manuscript [data-paragraph-number]::before {
+  content: attr(data-paragraph-number);
+  position: absolute;
+  left: -25px;
+  top: -2px;
+  width: 20px;
+  text-align: right;
+  color: #c5ad72;
+  font: 10px/1.4 ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  pointer-events: none;
+}
+
+.workspace-exit { margin-top: 12px; border-top: 1px solid #ded7cb; }
