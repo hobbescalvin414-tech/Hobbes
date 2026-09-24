@@ -35,7 +35,7 @@ describe("Stuck task profiles", () => {
   });
 
   it("composes the versioned Memory rules with authority, safety, maintenance, and bounded conflict recovery", () => {
-    expect(MEMORY_INSTRUCTIONS_VERSION).toBe("8");
+    expect(MEMORY_INSTRUCTIONS_VERSION).toBe("9");
     for (const task of [stuckQuestionTask, stuckNoteTask]) {
       const memory = task.instructions.find((section) => section.id === `memory-v${MEMORY_INSTRUCTIONS_VERSION}`);
       const stuckMemory = task.instructions.find((section) => section.id === `stuck-memory-v${MEMORY_INSTRUCTIONS_VERSION}`);
@@ -47,7 +47,9 @@ describe("Stuck task profiles", () => {
       expect(memory?.text).toContain("具体记忆内容一律写入相应主题文件");
       expect(memory?.text).toContain("未改变文件集合或导航含义时，不要改写 MEMORY.md");
       expect(memory?.text).not.toContain("在调用主要结束工具前，先判断 Memory 是否为空");
-      expect(memory?.text).toContain("表示整个 Memory 确实为空");
+      expect(memory?.text).toContain("表示没有既有主题记忆");
+      expect(memory?.text).toContain("仍可读取 MEMORY.md 和必要的目标路径");
+      expect(memory?.text).toContain("空 Memory 不免除修改现有索引前的读取要求");
       expect(memory?.text).toContain("普通正文事实");
       expect(memory?.text).toContain("待确认");
       expect(memory?.text).toContain("任务 TODO");

@@ -113,7 +113,7 @@ describe("production model language", () => {
     expectChineseNaturalLanguage(rejectionMessage);
   });
 
-  it("keeps ContentRef, continuation, and Memory failure guidance in Chinese", async () => {
+  it("keeps context-capacity, continuation, and Memory failure guidance in Chinese", async () => {
     const messages: CanonicalMessage[] = [
       { id: "system", role: "system", content: [{ type: "text", text: "完成任务" }] },
       {
@@ -132,36 +132,26 @@ describe("production model language", () => {
       toolChoice: "required", maxOutputTokens: 100
     };
     const recovery = new ContextRecovery({
-      contentStore: {
-        writeContent: async (invocationId, content, options = {}) => ({
-          id: "ref", invocationId, mediaType: options.mediaType ?? "application/json",
-          byteLength: Buffer.byteLength(content), sha256: "hash", storageClass: options.storageClass ?? "ephemeral"
-        }),
-        readContent: async () => null
-      },
-      countTokens: async (candidate) => ({
-        inputTokens: candidate.messages.some((message) => message.role === "tool"
-          && JSON.stringify(message).includes("contentRef")) ? 100 : 1_000
-      }),
+      countTokens: async () => ({ inputTokens: 1_000 }),
       nextId: () => "summary",
       contextWindow: 1_000,
       outputReserve: 100,
-      externalizeAboveTokens: 100,
       compactContext: async () => ({ summary: "不应调用" })
     });
-    const prepared = await recovery.prepare(request, true);
-    const externalized = prepared.request.messages.find((message) => message.role === "tool");
-    const externalizedBlock = externalized?.content.find((block) => block.type === "json");
-    const retrievalInstruction = externalizedBlock?.type === "json"
-      ? (externalizedBlock.value as { retrievalInstruction?: unknown }).retrievalInstruction
-      : undefined;
-    if (typeof retrievalInstruction !== "string") throw new Error("缺少 ContentRef 重读提示");
-    expectChineseNaturalLanguage(retrievalInstruction);
+    const failure = await recovery.prepare(request, true).catch((error: unknown) => error);
+    if (!(failure instanceof Error)) throw new Error("缺少上下文容量失败提示");
+    expectChineseNaturalLanguage(failure.message);
 
+    messages.push(
+      { id: "new-assistant", role: "assistant", completeness: "complete", stop: "tool_calls",
+        provider: { provider: "fake", model: "fake" }, content: [
+        { type: "tool_call", callId: "new-call", toolName: "read_chapter", rawInput: {}, completeness: "complete" }
+      ] },
+      { id: "new-result", role: "tool", callId: "new-call", toolName: "read_chapter", status: "ok", content: [] }
+    );
     const candidate = buildContextCompactionCandidate({
       messages,
-      primaryTerminal: "finish",
-      includeNewestRound: true
+      primaryTerminal: "finish"
     });
     if (!candidate) throw new Error("缺少压缩候选");
     const compacted = applySemanticCompaction(messages, candidate, "summary", "已保留关键语义。");

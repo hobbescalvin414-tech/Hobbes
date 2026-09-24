@@ -6,6 +6,7 @@ export type RuntimeErrorCode =
   | "provider-network"
   | "provider-contract"
   | "authentication"
+  | "billing"
   | "rate-limit"
   | "provider"
   | "capability"

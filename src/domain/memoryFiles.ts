@@ -1,4 +1,5 @@
 import type { LegacyProjectMemoryItem } from "./legacyMemory";
+import { DomainError } from "../shared/domainError";
 
 export const MEMORY_INDEX_PATH = "MEMORY.md";
 export const EMPTY_MEMORY_INDEX = "# 项目 Memory\n";
@@ -74,10 +75,10 @@ export type MemoryCommitResult =
     };
 
 export function validateMemoryPath(path: string): void {
-  if (path.length > 240) throw new Error("Memory 路径过长");
+  if (path.length > 240) throw new DomainError("memory-path-invalid", "Memory 路径过长；请使用不超过 240 字符的文件名。");
   if (path === MEMORY_INDEX_PATH) return;
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(path)) {
-    throw new Error("Memory 路径必须是 MEMORY.md，或使用小写 kebab-case 的 Markdown 文件名");
+    throw new DomainError("memory-path-invalid", "Memory 路径必须是 MEMORY.md，或使用小写 kebab-case 的 Markdown 文件名，例如 plot.md。");
   }
 }
 
@@ -93,17 +94,17 @@ export function isMemoryDirectoryEmpty(directory: Pick<MemoryDirectorySnapshot, 
 
 export function validateMemoryDirectory(files: readonly Pick<MemoryFile, "path" | "content">[]): void {
   if (files.filter((file) => file.path === MEMORY_INDEX_PATH).length !== 1) {
-    throw new Error("项目 Memory 必须且只能包含一个 MEMORY.md");
+    throw new DomainError("memory-index-required", "项目 Memory 必须且只能包含一个 MEMORY.md；请保留这个索引文件。");
   }
-  if (files.length > MEMORY_LIMITS.files) throw new Error("项目 Memory 文件过多");
+  if (files.length > MEMORY_LIMITS.files) throw new DomainError("memory-directory-full", "项目 Memory 文件过多；请合并相关主题后重试。");
   let total = 0;
   for (const file of files) {
     const bytes = memoryByteLength(file.content);
     const limit = file.path === MEMORY_INDEX_PATH ? MEMORY_LIMITS.indexBytes : MEMORY_LIMITS.topicBytes;
-    if (bytes > limit) throw new Error(`${file.path} 超过 Memory 文件大小限制`);
+    if (bytes > limit) throw new DomainError("memory-file-too-large", `${file.path} 超过 Memory 文件大小限制；请精简内容或拆分主题后重试。`);
     total += bytes;
   }
-  if (total > MEMORY_LIMITS.directoryBytes) throw new Error("项目 Memory 超过目录大小限制");
+  if (total > MEMORY_LIMITS.directoryBytes) throw new DomainError("memory-directory-full", "项目 Memory 超过目录大小限制；请精简重复或陈旧记忆后重试。");
 }
 
 export function memoryMetadata(content: string): Pick<MemoryFile, "name" | "description" | "type"> {

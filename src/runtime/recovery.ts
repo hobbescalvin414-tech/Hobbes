@@ -1,13 +1,11 @@
-import { createHash } from "node:crypto";
-import type { JsonValue } from "../shared/json";
 import {
   applySemanticCompaction,
   buildContextCompactionCandidate,
   CONTEXT_COMPACTION_PROMPT,
   type SemanticCompactor
 } from "./contextCompaction";
-import type { ContentRef, ContentReferenceStore } from "./persistence";
-import type { AuthorityClass, CanonicalMessage, CanonicalRequest, SourceVersion, ToolResultMessage } from "./types";
+import type { ContentRef } from "./persistence";
+import type { AuthorityClass, CanonicalMessage, CanonicalRequest, ToolResultMessage } from "./types";
 
 export type RuntimeLedger = {
   work: { modelTurns: number; successfulToolCalls: number; evidenceTokens: number };
@@ -48,7 +46,6 @@ export class ContextRecoveryError extends Error {
 }
 
 type ContextRecoveryOptions = {
-  contentStore: ContentReferenceStore;
   countTokens(request: CanonicalRequest): Promise<{
     inputTokens: number;
     source?: "provider" | "provider-usage-plus-delta" | "estimate";
@@ -56,8 +53,6 @@ type ContextRecoveryOptions = {
   nextId(): string;
   contextWindow: number;
   outputReserve: number;
-  externalizeAboveTokens?: number;
-  previewCharacters?: number;
   maxCompactionFailures?: number;
   compactionThresholdRatio?: number;
   compactContext?: SemanticCompactor;
@@ -67,18 +62,6 @@ type ContextRecoveryOptions = {
   toolResultAuthority?(message: ToolResultMessage): AuthorityClass | "invocation-local";
 };
 
-type ExternalizedPayload = {
-  contentRef: ContentRef;
-  preview: string;
-  sourceVersions: readonly SourceVersion[];
-  originalEstimatedTokens: number;
-  originalSha256: string;
-  retrievalInstruction: string;
-  authority: AuthorityClass | "invocation-local";
-};
-
-const DEFAULT_EXTERNALIZE_TOKENS = 2_000;
-const DEFAULT_PREVIEW_CHARACTERS = 2_000;
 const DEFAULT_COMPACTION_FAILURES = 3;
 const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.9;
 
@@ -118,23 +101,6 @@ export class ContextRecovery {
       return { request, events, tokens, compacted: false };
     }
 
-    let externalized;
-    try {
-      externalized = await this.externalize(request.invocationId, messages);
-    } catch (cause) {
-      if (tokens <= capacity) return { request, events, tokens, compacted: false };
-      throw new ContextRecoveryError(
-        "context-exhausted",
-        cause instanceof Error ? `Context externalization failed: ${cause.message}` : "Context externalization failed"
-      );
-    }
-    messages = externalized.messages;
-    events.push(...externalized.events);
-    tokens = await this.measure({ ...request, messages });
-    if (!needsRecovery(tokens)) {
-      this.consecutiveCompactionFailures = 0;
-      return { request: { ...request, messages }, events, tokens, compacted: false };
-    }
     if (!completeToolRound) {
       if (tokens <= capacity) return { request: { ...request, messages }, events, tokens, compacted: false };
       throw new ContextRecoveryError("unsafe-compaction-boundary", "Context compaction requires a complete tool round");
@@ -151,14 +117,13 @@ export class ContextRecovery {
     let candidate = buildContextCompactionCandidate({
       messages,
       primaryTerminal: request.primaryTerminal.name,
-      includeNewestRound: tokens > capacity,
       toolResultAuthority: this.options.toolResultAuthority,
       evidenceIds: this.options.evidenceIds
     });
     if (!candidate) {
       if (tokens <= capacity) return { request: { ...request, messages }, events, tokens, compacted: false };
       this.consecutiveCompactionFailures += 1;
-      throw new ContextRecoveryError("context-exhausted", "No complete tool round is available for compaction");
+      throw new ContextRecoveryError("context-exhausted", "当前完整读取结果超过模型输入容量，且没有已送达的旧工具轮次可压缩；未截断正文，请缩小本次读取范围或使用更大上下文窗口");
     }
 
     try {
@@ -166,7 +131,6 @@ export class ContextRecovery {
       candidate = buildContextCompactionCandidate({
         messages,
         primaryTerminal: request.primaryTerminal.name,
-        includeNewestRound: tokens > capacity,
         toolResultAuthority: this.options.toolResultAuthority,
         evidenceIds: this.options.evidenceIds
       }) ?? candidate;
@@ -223,77 +187,4 @@ export class ContextRecovery {
     if (inputTokens < previous) this.ledger.context.reducedTokens += previous - inputTokens;
     if (source) this.ledger.context.measurementSource = source;
   }
-
-  private async externalize(
-    invocationId: string,
-    messages: readonly CanonicalMessage[]
-  ): Promise<{ messages: CanonicalMessage[]; events: ContextRecoveryEvent[] }> {
-    const threshold = this.options.externalizeAboveTokens ?? DEFAULT_EXTERNALIZE_TOKENS;
-    const result: CanonicalMessage[] = [];
-    const events: ContextRecoveryEvent[] = [];
-    for (const message of messages) {
-      if (message.role !== "tool" || message.status !== "ok") {
-        result.push(message);
-        continue;
-      }
-      const serialized = JSON.stringify(message.content);
-      const estimatedTokens = estimateTokens(serialized);
-      if (estimatedTokens <= threshold || isExternalized(message)) {
-        result.push(message);
-        continue;
-      }
-      const ref = await this.options.contentStore.writeContent(invocationId, serialized, {
-        mediaType: "application/json",
-        storageClass: "ephemeral"
-      });
-      const payload: ExternalizedPayload = {
-        contentRef: ref,
-        preview: serialized.slice(0, this.options.previewCharacters ?? DEFAULT_PREVIEW_CHARACTERS),
-        sourceVersions: collectSourceVersions(message),
-        originalEstimatedTokens: estimatedTokens,
-        originalSha256: createHash("sha256").update(serialized).digest("hex"),
-        retrievalInstruction: "使用已授权的项目读取工具，通过更窄的范围或游标重新读取对应来源内容。",
-        authority: this.options.toolResultAuthority?.(message) ?? authorityFor(collectSourceVersions(message))
-      };
-      result.push({ ...message, content: [{ type: "json", value: payload as unknown as JsonValue }] });
-      events.push({ type: "context/externalized", ref, messageId: message.id });
-      events.push({ type: "context/reduced", messageId: message.id, removedTokens: Math.max(0, estimatedTokens - estimateTokens(JSON.stringify(payload))) });
-    }
-    return { messages: result, events };
-  }
-
-}
-
-function estimateTokens(value: string): number {
-  return Math.ceil([...value].length / 2);
-}
-
-function isExternalized(message: ToolResultMessage): boolean {
-  return message.content.some((block) => block.type === "json" && isObject(block.value) && "contentRef" in block.value);
-}
-
-function collectSourceVersions(message: ToolResultMessage): readonly SourceVersion[] {
-  const versions: SourceVersion[] = [];
-  for (const block of message.content) {
-    if (block.type !== "json" || !isObject(block.value)) continue;
-    const candidate = block.value.sourceVersions;
-    if (!Array.isArray(candidate)) continue;
-    for (const item of candidate) {
-      if (!isObject(item) || typeof item.source !== "string" || typeof item.id !== "string" || typeof item.revision !== "number") continue;
-      if (!versions.some((version) => version.source === item.source && version.id === item.id && version.revision === item.revision)) {
-        versions.push({ source: item.source, id: item.id, revision: item.revision });
-      }
-    }
-  }
-  return versions;
-}
-
-function authorityFor(versions: readonly SourceVersion[]): AuthorityClass | "invocation-local" {
-  if (versions.some((item) => item.source === "author-annotations")) return "author-annotation";
-  if (versions.some((item) => item.source.startsWith("project-memory"))) return "project-memory";
-  return versions.length > 0 ? "manuscript" : "invocation-local";
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

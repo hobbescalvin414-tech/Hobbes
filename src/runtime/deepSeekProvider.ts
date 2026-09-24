@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from "../shared/json";
+import { resolveDeepSeekLimits } from "./modelLimits";
 import type {
   CanonicalMessage,
   CanonicalRequest,
@@ -162,9 +163,12 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
     const serializedRequest = JSON.stringify(this.toBody(request));
     const anchor = this.tokenAnchors.get(request.invocationId);
     if (!anchor) return { inputTokens: estimateOpenAICompatibleTokens(serializedRequest), source: "estimate" };
-    const added = changedAddition(anchor.serializedRequest, serializedRequest);
+    const added = addedRequestParts(anchor.serializedRequest, serializedRequest);
     return {
-      inputTokens: Math.max(anchor.inputTokens, anchor.inputTokens + estimateOpenAICompatibleTokens(added)),
+      inputTokens: Math.min(
+        estimateOpenAICompatibleTokens(serializedRequest),
+        anchor.inputTokens + Buffer.byteLength(added, "utf8")
+      ),
       source: "provider-usage-plus-delta"
     };
   }
@@ -392,6 +396,9 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
   }
 
   private httpFailure(response: Response): ProviderFailure {
+    if (response.status === 402) {
+      return new ProviderFailure("billing", "Model provider payment required (402): check account balance and billing", false);
+    }
     if (response.status === 401 || response.status === 403) {
       return new ProviderFailure("authentication", "Model provider rejected the configured API key", false);
     }
@@ -473,15 +480,27 @@ export function estimateOpenAICompatibleTokens(serializedRequest: string): numbe
   return Math.max(1, Buffer.byteLength(serializedRequest, "utf8"));
 }
 
-function changedAddition(previous: string, current: string): string {
-  let prefix = 0;
-  const prefixLimit = Math.min(previous.length, current.length);
-  while (prefix < prefixLimit && previous[prefix] === current[prefix]) prefix += 1;
-  let suffix = 0;
-  const suffixLimit = Math.min(previous.length - prefix, current.length - prefix);
-  while (suffix < suffixLimit
-    && previous[previous.length - 1 - suffix] === current[current.length - 1 - suffix]) suffix += 1;
-  return current.slice(prefix, current.length - suffix);
+function addedRequestParts(previous: string, current: string): string {
+  const before = JSON.parse(previous) as JsonObject;
+  const after = JSON.parse(current) as JsonObject;
+  const oldMessages = new Map<string, number>();
+  for (const message of Array.isArray(before.messages) ? before.messages : []) {
+    const serialized = JSON.stringify(message);
+    oldMessages.set(serialized, (oldMessages.get(serialized) ?? 0) + 1);
+  }
+  let added = "";
+  for (const message of Array.isArray(after.messages) ? after.messages : []) {
+    const serialized = JSON.stringify(message);
+    const remaining = oldMessages.get(serialized) ?? 0;
+    if (remaining > 0) oldMessages.set(serialized, remaining - 1);
+    else added += `${serialized},`;
+  }
+  for (const [key, value] of Object.entries(after)) {
+    if (key !== "messages" && JSON.stringify(value) !== JSON.stringify(before[key])) {
+      added += `${JSON.stringify(key)}:${JSON.stringify(value)},`;
+    }
+  }
+  return added;
 }
 
 export class DeepSeekChatAdapter extends OpenAICompatibleChatAdapter {
@@ -513,12 +532,13 @@ export class DeepSeekChatAdapter extends OpenAICompatibleChatAdapter {
 }
 
 export function deepSeekCapabilities(
-  contextWindow = 128_000,
-  maxOutputTokens = 64_000,
+  contextWindow: number | undefined = undefined,
+  maxOutputTokens: number | undefined = undefined,
   hasPricing = false,
   model = "deepseek-chat",
   contextWindowSource: ProviderCapabilities["contextWindowSource"] = "provider-profile"
 ): ProviderCapabilities {
+  const limits = resolveDeepSeekLimits(model, contextWindow, maxOutputTokens);
   const v4ThinkingTools = model === "deepseek-v4-pro";
   return {
     nativeTools: true,
@@ -537,8 +557,7 @@ export function deepSeekCapabilities(
     reasoningBlocks: true,
     promptCaching: true,
     responseResume: false,
-    contextWindow,
-    maxOutputTokens,
+    ...limits,
     contextWindowSource,
     usage: { input: true, output: true, cacheRead: true, cacheWrite: false, cost: hasPricing }
   };

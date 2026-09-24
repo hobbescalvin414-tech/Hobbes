@@ -5,7 +5,6 @@ import type { ProjectData, ProjectSummary } from "../../domain/project";
 import type { EditorPreferences } from "../../domain/preferences";
 import { defaultEditorPreferences } from "../../domain/preferences";
 import { countManuscriptWords } from "../../domain/wordCount";
-import type { MemoryDirectorySnapshot } from "../../domain/memoryFiles";
 import type { CruiseDisclosure, CruiseMode, CruiseSettings, CruiseStatusView } from "../../domain/cruise";
 import type { Selection } from "./editor/Editor";
 import { ProjectList } from "./project/ProjectList";
@@ -27,6 +26,7 @@ import { ExportDialog } from "./export/ExportDialog";
 import { ReviewPanel } from "./review/ReviewPanel";
 import { useReviewSession } from "./review/useReviewSession";
 import { DeveloperPanel } from "./developer/DeveloperPanel";
+import { MemoryRefresh } from "./memory/MemoryRefresh";
 
 type Screen = "booting" | "project-list" | "opening-project" | "writing" | "switching-project";
 
@@ -76,7 +76,29 @@ export function App(): React.JSX.Element {
   const [closing, setClosing] = useState(false);
   const preferenceRequest = useRef(0);
   const lastSidebarWidth = useRef(sidebarWidth);
+  const memoryRefresh = useRef<MemoryRefresh | null>(null);
   dataRef.current = data;
+
+  const trackMemory = (projectId: string): void => {
+    memoryRefresh.current?.dispose();
+    memoryRefresh.current = new MemoryRefresh(
+      projectId,
+      () => window.hobbes.getMemory({ projectId }),
+      (memory) => window.hobbes.clearMemory({
+        projectId,
+        expectedGeneration: memory.generation,
+        expectedFiles: memory.files.map(({ path, revision }) => ({ path, revision }))
+      }),
+      (memory, isCurrent) => setData((current) => isCurrent() && current?.project.id === projectId
+        ? { ...current, memory } : current)
+    );
+  };
+
+  const receiveCruiseStatus = (status: CruiseStatusView): void => {
+    if (dataRef.current?.project.id !== status.projectId) return;
+    setCruiseStatus(status);
+    void memoryRefresh.current?.cruiseCompleted(status).catch(() => undefined);
+  };
 
   const openSidebar = (tab: SidebarTab, annotationId: string | null = null): void => {
     setSidebarTab(tab);
@@ -111,6 +133,7 @@ export function App(): React.JSX.Element {
 
   const applyProject = (project: ProjectData): void => {
     const recoveryToken = ++openingToken.current;
+    trackMemory(project.project.id);
     saves.current?.dispose();
     const queue = makeQueue();
     project.documents.forEach((document) => queue.track(document));
@@ -146,10 +169,10 @@ export function App(): React.JSX.Element {
       window.hobbes.getCruiseSettings({ projectId: project.project.id }),
       window.hobbes.getCruiseStatus({ projectId: project.project.id })
     ]).then(([result, status]) => {
-      if (dataRef.current?.project.id !== project.project.id) return;
+      if (recoveryToken !== openingToken.current || dataRef.current?.project.id !== project.project.id) return;
       setCruiseSettings(result.settings);
       setCruiseDisclosure(result.disclosure);
-      setCruiseStatus(status);
+      receiveCruiseStatus(status);
     }).catch(() => undefined);
     void Promise.all(project.documents.map(async (document) => ({
       document,
@@ -162,6 +185,7 @@ export function App(): React.JSX.Element {
 
   const openProject = async (projectId: string): Promise<void> => {
     const token = ++openingToken.current;
+    memoryRefresh.current?.dispose();
     setScreen(data ? "switching-project" : "opening-project");
     setError(null);
     try {
@@ -170,6 +194,10 @@ export function App(): React.JSX.Element {
       if (token === openingToken.current) applyProject(project);
     } catch (cause) {
       if (token !== openingToken.current) return;
+      if (dataRef.current) {
+        trackMemory(dataRef.current.project.id);
+        void memoryRefresh.current?.refresh().catch(() => undefined);
+      }
       setError(message(cause, "无法打开项目"));
       setScreen(data ? "writing" : "project-list");
     }
@@ -192,11 +220,15 @@ export function App(): React.JSX.Element {
       if (!cancelled) { setError(message(cause, "启动失败")); setScreen("project-list"); }
     });
     const stop = window.hobbes.onCloseRequested(() => requestClose());
-    const stopCruise = window.hobbes.onCruiseStatus((status) => {
-      if (dataRef.current?.project.id === status.projectId) setCruiseStatus(status);
-    });
-    return () => { cancelled = true; stop(); stopCruise(); saves.current?.dispose(); };
+    const stopCruise = window.hobbes.onCruiseStatus(receiveCruiseStatus);
+    return () => { cancelled = true; stop(); stopCruise(); saves.current?.dispose(); memoryRefresh.current?.dispose(); };
   }, []);
+
+  useEffect(() => {
+    if (screen === "writing" && sidebarOpen && sidebarTab === "memory") {
+      void memoryRefresh.current?.refresh().catch(() => undefined);
+    }
+  }, [screen, sidebarOpen, sidebarTab, data?.project.id]);
 
   const active = data?.documents.find((document) => document.id === activeId) ?? null;
   const documentIds = data?.documents.map((document) => document.id).join("|") ?? "";
@@ -208,7 +240,7 @@ export function App(): React.JSX.Element {
       total: data.documents.reduce((sum, document) => sum + (wordCounts[document.id] ?? 0), 0)
     };
   }, [activeId, data, wordCounts]);
-  const updateMemory = (memory: MemoryDirectorySnapshot): void => setData((current) => current ? { ...current, memory } : current);
+  const openedMemory = memoryRefresh.current;
 
   const stuck = useStuckSession({
     projectId: data?.project.id ?? null,
@@ -222,8 +254,7 @@ export function App(): React.JSX.Element {
       return window.hobbes.startStuck({ documentId, requestId, sessionId, difficulty, ...currentSelection });
     },
     onMemoryChanged: async () => {
-      if (!data) return;
-      updateMemory(await window.hobbes.getMemory({ projectId: data.project.id }));
+      await openedMemory?.refresh();
     },
     onSaved: (result) => {
       setData((current) => current ? {
@@ -303,6 +334,7 @@ export function App(): React.JSX.Element {
     openingToken.current += 1;
     closeSidebar();
     setProjects(await window.hobbes.listProjects());
+    memoryRefresh.current?.dispose();
     setScreen("project-list");
   };
   const changeContent = (documentId: string, content: DocumentContent): void => {
@@ -413,7 +445,7 @@ export function App(): React.JSX.Element {
     onDeleteAnnotation={async (id) => {
       setTrashConfirm({ kind: "annotation", id });
     }}
-    onMemoryChange={updateMemory}
+    onClearMemory={async () => { await openedMemory?.clear(data.memory); }}
     onQuit={() => requestClose(true)}
     closing={closing}
   >

@@ -10,6 +10,9 @@ export function resolveStuckSessionId(
 
 export function presentStuckError(cause: unknown, fallback: string): string {
   const message = cause instanceof Error ? cause.message : "";
+  if (/payment required|insufficient balance|Model provider rejected the request \(402\)/i.test(message)) {
+    return "模型服务余额不足或计费不可用，请检查模型账户并充值或恢复计费后再试。正文仍可正常编辑和保存。";
+  }
   if (/恢复内容|recovery/i.test(message)) return "正文有待处理的恢复内容，请处理后再开始交流。";
   if (/故事信息/.test(message)) return "请先保存故事信息，或明确放弃修改。";
   if (/项目已切换/.test(message)) return "项目已切换，请重新打开操作。";

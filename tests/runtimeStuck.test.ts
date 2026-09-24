@@ -58,6 +58,34 @@ function multiToolCallEvents(calls: Array<{ callId: string; toolName: string; in
 }
 
 describe("RuntimeStuckService", () => {
+  it("can recover an unread empty index and commit the first real Memory without bypassing read-before-write", async () => {
+    const index = "# 项目 Memory\n\n- [节奏](rhythm.md)\n";
+    const { store, provider, service } = setup([
+      toolCallEvents("list", "list_memory_files", {}),
+      toolCallEvents("unread-index", "write_memory_file", { path: "MEMORY.md", content: index }),
+      toolCallEvents("read-index", "read_memory_file", { path: "MEMORY.md", view: "base" }),
+      toolCallEvents("topic", "write_memory_file", { path: "rhythm.md", content: "作者反复在场景转场处犹豫，关注过渡中的停顿。" }),
+      toolCallEvents("index", "write_memory_file", { path: "MEMORY.md", content: index }),
+      toolCallEvents("commit", "commit_memory_changes", {}),
+      toolCallEvents("finish", "present_stuck_question", { recognition: "这里出现了一个停顿。", question: "你希望这个停顿保护什么？" })
+    ]);
+    const document = store.openProject().documents[0];
+    await service.start({ documentId: document.id, from: 1, to: 6, quote: "从这里开始", difficulty: "我反复在转场处卡住" });
+    const listed = provider.requests[1].messages.find((message) => message.role === "tool" && message.callId === "list");
+    expect(JSON.stringify(listed)).toContain("可读取 MEMORY.md");
+    expect(provider.requests[2].messages).toContainEqual(expect.objectContaining({
+      role: "tool", callId: "unread-index", status: "error",
+      content: [{ type: "json", value: { error: {
+        code: "memory-read-required", retryableByModel: true,
+        message: expect.stringContaining("修改前请先读取 MEMORY.md")
+      } } }]
+    }));
+    expect(store.getMemoryDirectory(document.projectId).files).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "MEMORY.md", content: index }),
+      expect.objectContaining({ path: "rhythm.md", content: expect.stringContaining("场景转场") })
+    ]));
+  });
+
   it("keeps the primary result available when the Memory workspace cannot be prepared", async () => {
     const store = new MemoryStore();
     seedManuscript(store);

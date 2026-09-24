@@ -17,6 +17,36 @@ async function tempPath(): Promise<string> {
 }
 
 describe("FileModelConfigSource", () => {
+  it("uses the current V4 model window without requesting the maximum possible output", async () => {
+    const provider = await createConfiguredRuntimeProvider({
+      async load() { return { provider: "deepseek", baseURL: "https://api.deepseek.com", model: "deepseek-v4-pro", apiKey: "test" }; }
+    });
+    expect(provider.capabilities(provider.model)).toMatchObject({
+      contextWindow: 1_000_000, maxOutputTokens: 64_000, contextWindowSource: "provider-profile"
+    });
+  });
+
+  it("honors configured limits and does not guess the capacity of unknown models", async () => {
+    const configuration = { provider: "deepseek", baseURL: "https://example.invalid", model: "private-model", apiKey: "test" };
+    const unknown = await createConfiguredRuntimeProvider({ async load() { return configuration; } });
+    expect(unknown.id).toBe("unavailable");
+    const configured = await createConfiguredRuntimeProvider({
+      async load() { return { ...configuration, contextWindow: 250_000, maxOutputTokens: 8_000 }; }
+    });
+    expect(configured.capabilities(configured.model)).toMatchObject({
+      contextWindow: 250_000, maxOutputTokens: 8_000, contextWindowSource: "configured"
+    });
+  });
+
+  it("validates V4 output overrides against its own model profile", async () => {
+    const path = await tempPath();
+    const config = { provider: "deepseek", baseURL: "https://api.deepseek.com", model: "deepseek-v4-pro", apiKey: "test" };
+    await writeFile(path, JSON.stringify({ ...config, maxOutputTokens: 128_000 }), { mode: 0o600 });
+    await expect(new FileModelConfigSource(path).load()).resolves.toMatchObject({ maxOutputTokens: 128_000 });
+    await writeFile(path, JSON.stringify({ ...config, maxOutputTokens: 400_000 }), { mode: 0o600 });
+    await expect(new FileModelConfigSource(path).load()).rejects.toThrow("maxOutputTokens");
+  });
+
   it("requires and honors explicit capabilities for non-DeepSeek providers", async () => {
     const unavailable = await createConfiguredRuntimeProvider({
       async load() {

@@ -1,4 +1,5 @@
 import type { JsonValue } from "../shared/json";
+import { DomainError } from "../shared/domainError";
 import { RuntimeError } from "./runtimeError";
 import type {
   CanonicalMessage,
@@ -154,9 +155,12 @@ export class RuntimeToolExecutor {
         }
         const diagnosticMessage = cause instanceof Error ? cause.message : MODEL_TOOL_MESSAGES.executionFailed;
         errors.push({ code: "tool", message: diagnosticMessage });
+        const error: JsonValue = cause instanceof DomainError
+          ? { code: cause.code, message: cause.message, retryableByModel: cause.retryableByModel }
+          : { code: "tool-error", message: MODEL_TOOL_MESSAGES.executionFailed };
         const result: ToolResultMessage = {
           id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "error",
-          content: [{ type: "json", value: { error: { code: "tool-error", message: MODEL_TOOL_MESSAGES.executionFailed } } }]
+          content: [{ type: "json", value: { error } }]
         };
         messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "error" });
         await append("tool/completed", result as unknown as JsonValue);

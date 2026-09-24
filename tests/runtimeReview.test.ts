@@ -141,6 +141,25 @@ describe("sharp review interaction", () => {
     expect(JSON.stringify(provider.requests[0].messages)).toContain('current-author');
   });
 
+  it("explains unavailable latest reads and lets a read-only review use its base snapshot", async () => {
+    const { store, service, projectId, provider } = setup([
+      toolCallEvents("latest", "read_memory_file", { path: "MEMORY.md", view: "latest" }),
+      toolCallEvents("base", "read_memory_file", { path: "MEMORY.md", view: "base" }),
+      toolCallEvents("result", "present_review", { title: "快照中的判断", content: "这里只是一次阅读判断。" })
+    ]);
+    const before = store.getProject(projectId);
+    await service.start({ projectId, scope: "full" });
+    expect(provider.requests[1].messages).toContainEqual(expect.objectContaining({
+      role: "tool", callId: "latest", status: "error",
+      content: [{ type: "json", value: { error: {
+        code: "memory-latest-unavailable", retryableByModel: true,
+        message: expect.stringContaining("请改用 base 或 staged")
+      } } }]
+    }));
+    expect(provider.requests[2].messages).toContainEqual(expect.objectContaining({ role: "tool", callId: "base", status: "ok" }));
+    expect(store.getProject(projectId)).toEqual(before);
+  });
+
   it("does not grant a Memory write even when the model asks for one", async () => {
     const { store, service, projectId, provider } = setup([
       toolCallEvents("write", "write_memory_file", { path: "review.md", content: "Make the review durable" }),

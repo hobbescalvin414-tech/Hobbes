@@ -1,3 +1,4 @@
+import { DomainError } from "../../shared/domainError";
 import {
   MEMORY_INDEX_PATH,
   isMemoryDirectoryEmpty,
@@ -69,7 +70,7 @@ export class MemoryWorkspace {
 
   generation(view: MemoryView = "staged"): number {
     if (view === "latest") {
-      if (!this.latest) throw new Error("latest 视图仅在提交冲突后可用");
+      if (!this.latest) throw latestUnavailable();
       return this.latest.generation;
     }
     return this.base.generation;
@@ -86,7 +87,7 @@ export class MemoryWorkspace {
   isEmpty(view: MemoryView = "staged"): boolean {
     if (view === "base") return isMemoryDirectoryEmpty(this.base);
     if (view === "latest") {
-      if (!this.latest) throw new Error("latest 视图仅在提交冲突后可用");
+      if (!this.latest) throw latestUnavailable();
       return isMemoryDirectoryEmpty(this.latest);
     }
     return isMemoryDirectoryEmpty(this.stagedDirectory());
@@ -95,8 +96,8 @@ export class MemoryWorkspace {
   read(path: string, view: MemoryView = "staged"): MemoryFile | null {
     validateMemoryPath(path);
     if (view === "latest") {
-      if (!this.latest) throw new Error("latest 视图仅在提交冲突后可用");
-      if (!this.conflictedPaths.has(path)) throw new Error("latest 视图只能读取上一次冲突报告的文件");
+      if (!this.latest) throw latestUnavailable();
+      if (!this.conflictedPaths.has(path)) throw new DomainError("memory-latest-path-unavailable", "latest 视图只能读取上一次冲突报告的文件；读取其他文件请使用 base 或 staged 视图。");
       this.latestReadPaths.add(path);
       if (path === MEMORY_INDEX_PATH) this.latestDirectoryRead = true;
       return cloneFile(fileMap(this.latest).get(path));
@@ -131,14 +132,14 @@ export class MemoryWorkspace {
     this.assertWritable();
     validateMemoryPath(path);
     const current = this.currentFile(path);
-    if (!current) throw new Error("Memory 文件不存在");
+    if (!current) throw new DomainError("memory-file-missing", "Memory 文件不存在；请先列出文件确认路径，需要新增时使用 write_memory_file。");
     this.assertReadBeforeWrite(path, true);
     let content = current.content;
     for (const edit of edits) {
-      if (!edit.oldText) throw new Error("Memory 编辑的 oldText 不能为空");
+      if (!edit.oldText) throw new DomainError("memory-edit-empty", "Memory 编辑的 oldText 不能为空；请使用已读取的完整匹配文本。");
       const occurrences = countOccurrences(content, edit.oldText);
-      if (occurrences === 0) throw new Error("未找到 Memory 编辑文本");
-      if (!edit.replaceAll && occurrences !== 1) throw new Error("Memory 编辑文本不唯一；请使用 replaceAll 或更大的精确匹配范围");
+      if (occurrences === 0) throw new DomainError("memory-edit-not-found", "未找到 Memory 编辑文本；请读取 staged 视图，并使用其中的精确原文作为 oldText。");
+      if (!edit.replaceAll && occurrences !== 1) throw new DomainError("memory-edit-ambiguous", "Memory 编辑文本不唯一；请使用更大的精确匹配范围，或仅在确实要替换全部匹配时使用 replaceAll。");
       content = edit.replaceAll ? content.split(edit.oldText).join(edit.newText) : content.replace(edit.oldText, edit.newText);
     }
     this.assertContentSize(path, content);
@@ -157,9 +158,9 @@ export class MemoryWorkspace {
   delete(path: string): void {
     this.assertWritable();
     validateMemoryPath(path);
-    if (path === MEMORY_INDEX_PATH) throw new Error("不得删除 MEMORY.md");
+    if (path === MEMORY_INDEX_PATH) throw new DomainError("memory-index-required", "不得删除 MEMORY.md；删除主题时请保留并更新索引。", false);
     const current = this.currentFile(path);
-    if (!current) throw new Error("Memory 文件不存在");
+    if (!current) throw new DomainError("memory-file-missing", "Memory 文件不存在；请先列出文件确认路径，无需删除不存在的文件。");
     this.assertReadBeforeWrite(path, true);
     this.staged.set(path, { operation: "delete" });
   }
@@ -170,7 +171,7 @@ export class MemoryWorkspace {
     const changes = this.changes();
     if (changes.length === 0) return null;
     if (changes.some((change) => change.operation !== "update") && !changes.some((change) => change.path === MEMORY_INDEX_PATH)) {
-      throw new Error("创建或删除主题文件时，必须在同一次提交中更新 MEMORY.md");
+      throw new DomainError("memory-index-update-required", "创建或删除主题文件时，必须在同一次提交中更新 MEMORY.md；请先读取索引，暂存对应的链接变更后再提交。");
     }
     return {
       projectId: this.projectId,
@@ -182,7 +183,7 @@ export class MemoryWorkspace {
   }
 
   rejectCommit(result: Extract<MemoryCommitResult, { status: "conflict" }>, latest: MemoryDirectorySnapshot): MemoryConflictDecision {
-    if (this.writesDisabled) throw new Error("本次调用已禁用 Memory 写入");
+    if (this.writesDisabled) throw new DomainError("memory-writes-disabled", "本次调用已禁用 Memory 写入；请停止 Memory 工作并完成主要任务。", false);
     this.latest = cloneDirectory(latest);
     this.latestReadPaths.clear();
     this.conflictedPaths.clear();
@@ -234,7 +235,7 @@ export class MemoryWorkspace {
       const expected = this.latestReadPaths.has(path) ? latest?.get(path) : original;
       if (staged.operation === "delete") {
         if (!expected && (!original || this.latestReadPaths.has(path))) return [];
-        if (!expected) throw new Error(`重新尝试删除前，请先读取 latest 视图中的 ${path}`);
+        if (!expected) throw new DomainError("memory-latest-read-required", `重新尝试删除前，请先读取 latest 视图中的 ${path}`);
         return [{ operation: "delete", path, expectedRevision: expected.revision }];
       }
       const metadata = memoryMetadata(staged.content);
@@ -262,16 +263,16 @@ export class MemoryWorkspace {
 
   private assertReadBeforeWrite(path: string, exists: boolean): void {
     if (exists && !this.readPaths.has(path) && !this.latestReadPaths.has(path)) {
-      throw new Error(`修改前请先读取 ${path}`);
+      throw new DomainError("memory-read-required", `修改前请先读取 ${path}；使用 read_memory_file 的 base 或 staged 视图，读取后再修改。`);
     }
     if (!exists && !this.directoryRead && !this.latestDirectoryRead && !this.readPaths.has(path) && !this.latestReadPaths.has(path)) {
-      throw new Error("创建文件前，请先列出 Memory 文件或读取这个尚不存在的路径");
+      throw new DomainError("memory-directory-read-required", "创建文件前，请先列出 Memory 文件或读取这个尚不存在的路径；新增主题还需读取并更新 MEMORY.md。");
     }
   }
 
   private assertContentSize(path: string, content: string): void {
     const limit = path === MEMORY_INDEX_PATH ? MEMORY_LIMITS.indexBytes : MEMORY_LIMITS.topicBytes;
-    if (memoryByteLength(content) > limit) throw new Error(`${path} 超过 Memory 文件大小限制`);
+    if (memoryByteLength(content) > limit) throw new DomainError("memory-file-too-large", `${path} 超过 Memory 文件大小限制（${limit} 字节）；请精简内容或拆分主题后重试。`);
   }
 
   private assertDirectoryLimits(): void {
@@ -279,8 +280,12 @@ export class MemoryWorkspace {
   }
 
   private assertWritable(): void {
-    if (this.writesDisabled) throw new Error("多次冲突后，本次调用已禁用 Memory 写入");
+    if (this.writesDisabled) throw new DomainError("memory-writes-disabled", "本次调用已禁用 Memory 写入；请停止 Memory 工作并完成主要任务。", false);
   }
+}
+
+function latestUnavailable(): DomainError {
+  return new DomainError("memory-latest-unavailable", "latest 视图仅在提交冲突后可用；请改用 base 或 staged 读取本次任务的快照。只读任务无需也不能制造提交冲突。");
 }
 
 export class MemoryWorkspaces {
@@ -295,7 +300,7 @@ export class MemoryWorkspaces {
 
   get(invocationId: string, projectId: string): MemoryWorkspace {
     const workspace = this.entries.get(invocationId);
-    if (!workspace || workspace.projectId !== projectId) throw new Error("本次调用和项目没有可用的 Memory workspace");
+    if (!workspace || workspace.projectId !== projectId) throw new DomainError("memory-workspace-unavailable", "本次调用和项目没有可用的 Memory workspace；Memory 可能已结束或不可用，请停止 Memory 工作并完成主要任务。", false);
     return workspace;
   }
 

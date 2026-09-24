@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { DomainError } from "../src/shared/domainError";
 import {
   AgentRuntime,
   FakeProvider,
@@ -63,6 +64,24 @@ function runtime(provider: FakeProvider, journal: ExecutionJournal = new MemoryE
 const project = { projectId: "project", currentDocumentId: "chapter", currentDocumentRevision: 3 };
 
 describe("AgentRuntime", () => {
+  it.each([
+    { cause: new DomainError("memory-read-required", "请先读取 MEMORY.md。"), expected: { code: "memory-read-required", message: "请先读取 MEMORY.md。", retryableByModel: true } },
+    { cause: new DomainError("memory-workspace-unavailable", "请停止 Memory 工作。", false), expected: { code: "memory-workspace-unavailable", message: "请停止 Memory 工作。", retryableByModel: false } },
+    { cause: new Error("private-database-path-and-secret"), expected: { code: "tool-error", message: "工具执行失败；本次调用没有产生可用结果。" } },
+    { cause: { code: "fake-domain-error", message: "private-database-path-and-secret", retryableByModel: true }, expected: { code: "tool-error", message: "工具执行失败；本次调用没有产生可用结果。" } }
+  ])("returns only explicitly safe domain failures to the model: $expected.code", async ({ cause, expected }) => {
+    const provider = new FakeProvider([
+      toolCallEvents("failed-read", "read_context", { query: "lake" }),
+      toolCallEvents("finish", "finish_test", { answer: "continued" })
+    ]);
+    const run = vi.fn(async () => { throw cause; });
+    const { runtime: agent } = runtime(provider, new MemoryExecutionJournal(), readTool(run));
+    await expect(agent.start(task(), { topic: "failure" }, project).result).resolves.toMatchObject({ value: { answer: "continued" } });
+    const message = provider.requests[1].messages.find((item) => item.role === "tool" && item.callId === "failed-read");
+    expect(message).toMatchObject({ status: "error", content: [{ type: "json", value: { error: expected } }] });
+    expect(JSON.stringify(provider.requests)).not.toContain("private-database-path-and-secret");
+  });
+
   it("derives the Provider declaration and local validation from the same schema", async () => {
     const provider = new FakeProvider([
       toolCallEvents("bad", "read_context", { query: "lake", extra: "not allowed" }),

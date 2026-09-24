@@ -64,7 +64,7 @@ The next product step is sustained writing and *The Lake* acceptance, not broade
 - Unpackaged development builds retain DeepSeek reasoning in a private local NDJSON log for prompt diagnosis, including failed attempts, and surface it with structured Runtime and scheduling events in a development-only panel; packaged builds do not provide either path, and API keys, tool arguments, and raw Provider bodies remain excluded.
 - Invalid or mixed terminal calls consume the same bounded eight-attempt repair budget as other terminal-finalization failures.
 - Production model-facing objectives, instructions, tool descriptions, repair/finalization text, Memory guidance, tool-result guidance, and compaction prompts are Chinese; protocol identifiers and schema fields remain stable. A regression test covers the production prompt and tool-description surface.
-- Context pressure is measured against the configured or Provider-profile window with output capacity reserved. Successful Provider usage anchors subsequent measurements; at 90% of effective input capacity, the Runtime externalizes large tool results and may run one dedicated semantic compaction request over older complete tool rounds. A deterministic manifest preserves source versions, authority, tool-call/result identity, hashes, ContentRefs, Evidence IDs, remaining work, and terminal requirements. The summary is low-authority user context and explicitly requires rereading exact or current sources.
+- Context pressure is measured against the configured or Provider-profile window with output capacity reserved. Successful Provider usage anchors subsequent measurements; at 90% of effective input capacity, the Runtime may run one dedicated semantic compaction request over older complete tool rounds, preserving complete newly read content. A deterministic manifest preserves source versions, authority, tool-call/result identity, hashes, ContentRefs, Evidence IDs, remaining work, and terminal requirements. The summary is low-authority user context and explicitly requires rereading exact or current sources.
 
 ### Reading, sharp review, and export (2026-09-13)
 
@@ -175,3 +175,16 @@ The immediate product phase is sustained author dogfood on *The Lake*, including
 - Cloud sync, collaboration, mobile, voice, MCP, sub-agents, and plugins.
 
 The UI labels sharp review as “评稿” with “听Hobbes谈谈作品面对的问题”, quiet cruising as “唤醒 Hobbes”, and display preferences as “阅读与排版”. A page-styled switch controls waking; scope, export, and typography choices use the shared keyboard-accessible in-page menu instead of native selects.
+
+## Long-context and Memory repair (2026-09-24)
+
+- Removed automatic prefix replacement of tool results. Semantic compression receives full old messages and preserves the newest complete result; an oversized new read fails explicitly instead of claiming a complete read through a preview.
+- Corrected current DeepSeek V4 Pro/Flash profiles to the official 1M context window, keeping requested output allowance separate from the maximum. `/models` does not provide these limits; unknown models require explicit configuration.
+- Fixed token increment accounting across multiple message/request changes and capped it by the complete request byte estimate.
+- Empty-Memory instructions now permit index reads needed to save new observations. Expected domain failures return safe, actionable error codes and instructions.
+- Memory refreshes on panel open and cruising/Stuck completion, with project-lifecycle, request-order, and clear-operation protection.
+- Offline verification: 389 tests passed, 6 manual Provider tests skipped; TypeScript, ESLint and production build passed. Regression coverage checks a two-hundred-thousand-character manuscript at the DeepSeek request serialization boundary, Unicode tail markers, full old-history compaction input, fresh-result preservation, and Memory refresh races. The automated checks do not call a real Provider or mutate the user database. In the author-run 2026-09-24 session, quiet cruising completed with a persisted Memory update and sharp review completed with a saved report. The real review request contained all 40 chapters with content identical to the full-read tool result, without prefix substitution. No semantic compaction was triggered, so real-Provider compaction acceptance remains pending.
+
+### Billing failure feedback (2026-09-24)
+
+The real Stuck start failures returned HTTP 402 after a successful sharp review. The adapter now records a non-retryable billing error, and exchange/review panels explain the account balance or billing issue instead of asking for an unchanged retry. Provider response bodies remain private. The running application is not restarted automatically, preserving the author’s editing session.

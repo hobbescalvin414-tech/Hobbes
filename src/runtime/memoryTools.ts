@@ -100,7 +100,7 @@ export function createMemoryTools(service: MemoryService): ToolDefinition<unknow
         status: "ok",
         memoryState,
         message: memoryState === "empty"
-          ? "项目 Memory 为空，没有可读取的主题记忆。本次调用不要重复列出或读取 Memory。"
+          ? "项目 Memory 为空，没有既有主题记忆，不必反复寻找。若已有值得保存的新信息，可读取 MEMORY.md 和必要的目标路径，再创建主题并同步索引。"
           : "项目 Memory 包含内容。只读取与当前任务相关的主题文件。",
         generation: directory.generation,
         files: directory.files.map((file) => ({
@@ -123,7 +123,7 @@ export function createMemoryTools(service: MemoryService): ToolDefinition<unknow
         ]
       });
     }),
-    tool("read_memory_file", "从 base、latest 冲突视图或 staged 视图读取一个 Memory 文件。empty 状态表示整个 Memory 为空，不应继续尝试其他文件。", pathInput, readOutput, "read", async (raw, context) => {
+    tool("read_memory_file", "读取一个 Memory 文件；默认 staged，base 为本次快照，latest 仅在提交冲突后用于冲突文件。empty 表示没有既有主题记忆；仍可为保存已产生的新信息读取索引或目标路径。", pathInput, readOutput, "read", async (raw, context) => {
       const input = pathInput.parse(raw);
       const view = input.view ?? "staged";
       const file = service.read(context.invocationId, context.project.projectId, input.path, view);
@@ -136,7 +136,7 @@ export function createMemoryTools(service: MemoryService): ToolDefinition<unknow
         status,
         memoryState,
         message: memoryState === "empty"
-          ? "项目 Memory 确实为空，并非尚未读到内容。没有可寻找的主题记忆；本次调用不要重复读取 Memory。"
+          ? "项目 Memory 确实为空，没有可寻找的既有主题记忆。若已有值得保存的新信息，可读取 MEMORY.md 和必要的目标路径后创建主题并同步索引；已经读取的索引无需重复读取。"
           : file ? "已找到 Memory 文件。" : "这个 Memory 文件不存在。",
         path: input.path,
         view,

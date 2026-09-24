@@ -82,7 +82,7 @@ Each project defaults to cruising off. After the author explicitly enables quiet
 
 Starting Stuck preempts current cruising work and waits for its private workspace to be cleaned before the interactive snapshot is created. A fully committed Memory change set remains; an uncommitted workspace is discarded. Continuing to write and save does not cancel an already running cruise Invocation.
 
-Long-running Invocations may compress older completed tool rounds when their model context approaches the configured Provider limit. This maintenance is invisible to the author, preserves the current author input and source identities, and treats the generated summary only as low-authority working continuity. When exact or current source detail matters, Hobbes must reread the author-owned source rather than treat the summary as manuscript fact.
+Long-running Invocations may compress older completed tool rounds when their model context approaches the configured Provider limit. This maintenance is invisible to the author, preserves the current author input, complete newly read content, and source identities, and treats the generated summary only as low-authority working continuity. When exact or current source detail matters, Hobbes must reread the author-owned source rather than treat the summary as manuscript fact.
 
 ### Sharp review
 
@@ -150,3 +150,7 @@ Recognition must be precise and grounded, not a mandatory praise template. One g
 ### 2026-09-13 界面名称与选择控件
 
 功能入口使用“评稿”，说明为“听Hobbes谈谈作品面对的问题”；安静巡航的界面开关称为“唤醒 Hobbes”，显示选项称为“阅读与排版”。这些是界面命名调整，评稿与后台阅读的权限、任务和持久化行为不变。唤醒使用页内开关；评稿范围、导出格式/范围与排版选项使用统一的页内选择控件，支持键盘选择、Esc 和点击外部关闭，不调用系统原生下拉列表。
+
+### Long reads and current Memory
+
+Full manuscript and chapter reads can be large and remain complete when delivered to Hobbes. It may choose chapter or natural-paragraph batches; the Runtime compresses old reading history when needed and never substitutes a prefix for newly requested prose. A result that cannot fit the model window fails explicitly. Memory produced by cruising becomes visible without reopening the project; opening its panel also refreshes it without disturbing unsaved writing.

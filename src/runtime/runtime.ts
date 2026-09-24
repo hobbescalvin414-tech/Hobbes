@@ -169,7 +169,6 @@ export class AgentRuntime {
         throw new RuntimeError("validation", "模型输出上限必须小于上下文窗口，并为输入保留容量");
       }
       const recovery = new ContextRecovery({
-        contentStore: this.contentStore,
         countTokens: (request) => this.components.provider.countTokens(request),
         nextId: () => this.ids.next(),
         contextWindow: capabilities.contextWindow,
@@ -184,8 +183,13 @@ export class AgentRuntime {
             previousSummaryMessageIds: [...compaction.manifest.previousSummaryMessageIds]
           });
           try {
+            const summaryRequest = this.compactionRequest(compaction, requestId, this.components.provider.model, capabilities);
+            const summaryTokens = await this.components.provider.countTokens(summaryRequest);
+            if (summaryTokens.inputTokens > capabilities.contextWindow - summaryRequest.maxOutputTokens) {
+              throw new RuntimeError("context-exhausted", "完整旧历史超过压缩请求的模型容量；未发送超限请求，也未截断历史。");
+            }
             const assembled = await this.assemble(
-              this.compactionRequest(compaction, requestId, this.components.provider.model, capabilities),
+              summaryRequest,
               signal,
               (progress) => emit({ type: "provider/progress", invocationId, requestId, ...progress })
             );
@@ -852,6 +856,7 @@ export class AgentRuntime {
             : event.error.code === "provider-network"
               ? new RuntimeError("provider-network", event.error.message)
               : event.error.code === "authentication" || event.error.code === "rate-limit"
+                || event.error.code === "billing"
                 || event.error.code === "provider" || event.error.code === "capability"
                 || event.error.code === "provider-contract"
                 ? new RuntimeError(event.error.code, event.error.message)

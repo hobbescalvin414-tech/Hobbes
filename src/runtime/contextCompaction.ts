@@ -64,15 +64,14 @@ export type ContextCompactionCandidate = {
 export function buildContextCompactionCandidate(input: {
   messages: readonly CanonicalMessage[];
   primaryTerminal: string;
-  includeNewestRound: boolean;
   toolResultAuthority?: (message: ToolResultMessage) => AuthorityClass | "invocation-local";
   evidenceIds?: (message: CanonicalMessage) => readonly string[];
 }): ContextCompactionCandidate | undefined {
   const rounds = completeToolRounds(input.messages);
   if (rounds.length === 0) return undefined;
-  const selected = rounds.length === 1
-    ? input.includeNewestRound ? rounds : []
-    : rounds.slice(0, -1);
+  // The last round contains results the task model has not received yet.
+  // Even physical overflow must not summarize those results before delivery.
+  const selected = rounds.slice(0, -1);
   if (selected.length === 0) return undefined;
 
   const selectedIndexes = new Set(selected.flatMap((round) => round.indexes));

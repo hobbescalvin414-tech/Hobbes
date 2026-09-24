@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import type { Annotation } from "../../../domain/annotation";
 import type { Document, DocumentContent } from "../../../domain/document";
-import type { MemoryDirectorySnapshot } from "../../../domain/memoryFiles";
 import type { EditorPreferences } from "../../../domain/preferences";
 import type { ProjectData } from "../../../domain/project";
 import type { CruiseMode, CruiseStatusView } from "../../../domain/cruise";
@@ -18,7 +17,7 @@ import { ManuscriptFlow } from "./ManuscriptFlow";
 import { WorkspaceTools } from "../side/WorkspaceTools";
 import { WritingHeader } from "./WritingHeader";
 
-export function WritingScreen({ data, active, annotations, counts, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onDeleteAnnotation, onMemoryChange, onQuit, closing, children }: {
+export function WritingScreen({ data, active, annotations, counts, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
   data: ProjectData;
   active: Document;
   annotations: Annotation[];
@@ -62,7 +61,7 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
   onOpenAnnotation(documentId: string, annotationId: string): void;
   onAnnotationPositions(documentId: string, positions: Record<string, number>): void;
   onDeleteAnnotation(id: string): Promise<void>;
-  onMemoryChange(memory: MemoryDirectorySnapshot): void;
+  onClearMemory(): Promise<void>;
   onQuit(): void;
   closing: boolean;
   children?: ReactNode;
@@ -123,7 +122,7 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
         onDelete={onDeleteAnnotation}
       />,
       hobbes: <StuckPanel session={stuck} />,
-      memory: <ProjectMemoryPanel projectId={data.project.id} memory={data.memory} onChange={onMemoryChange} />
+      memory: <ProjectMemoryPanel memory={data.memory} onClear={onClearMemory} />
     }}</RightSidebar>}
     {children}
   </div>;

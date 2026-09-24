@@ -80,6 +80,84 @@ async function collect(
 }
 
 describe("DeepSeekChatAdapter", () => {
+  it("classifies HTTP 402 as billing and does not retry or expose the response body", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("private billing response", { status: 402 }));
+    const adapter = new DeepSeekChatAdapter({ baseURL: "https://example.invalid", model: "deepseek-v4-pro", apiKey: "secret", maxRetries: 3 }, fetcher);
+    const events = await collect(adapter, context(), { ...request, model: "deepseek-v4-pro" });
+    expect(events).toEqual([{ type: "transport-error", error: {
+      code: "billing", message: "Model provider payment required (402): check account balance and billing", retryable: false
+    } }]);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(JSON.stringify(events)).not.toContain("private billing response");
+  });
+
+  it("does not recount unchanged messages when tools and an earlier message both change", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => sse(
+      { choices: [{ delta: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 20_000, completion_tokens: 1, total_tokens: 20_001 } },
+      "[DONE]"
+    ));
+    const adapter = new DeepSeekChatAdapter({ baseURL: "https://example.invalid", model: "deepseek-chat", apiKey: "test" }, fetcher);
+    const original: CanonicalRequest = {
+      ...request,
+      messages: [
+        { id: "first", role: "user", content: [{ type: "text", text: "旧".repeat(1_000) }] },
+        { id: "middle", role: "user", content: [{ type: "text", text: "文".repeat(14_000) }] }
+      ]
+    };
+    await collect(adapter, context(), original);
+    const shortened: CanonicalRequest = {
+      ...original, tools: [], messages: [
+        { id: "first", role: "user", content: [{ type: "text", text: "摘要" }] },
+        original.messages[1]
+      ]
+    };
+    const measurement = await adapter.countTokens(shortened);
+    expect(measurement.inputTokens).toBeLessThan(21_000);
+    await collect(adapter, context(), shortened);
+    const fullBody = String(fetcher.mock.calls.at(-1)?.[1]?.body);
+    expect(measurement.inputTokens).toBeLessThanOrEqual(Buffer.byteLength(fullBody));
+    const duplicated = await adapter.countTokens({ ...shortened, messages: [...shortened.messages, shortened.messages[1]] });
+    expect(duplicated.inputTokens).toBeGreaterThanOrEqual(62_000);
+  });
+
+  it("delivers a two-hundred-thousand-character manuscript through the actual V4 request boundary", async () => {
+    const manuscript = "纸城合成正文，章节交替。".repeat(17_000) + "全书末尾唯一标记🪶𠀀";
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(sse(
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: "read", function: { name: "read_full_manuscript", arguments: "{}" } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 500, completion_tokens: 30, total_tokens: 530 } },
+        "[DONE]"
+      ))
+      .mockResolvedValueOnce(sse(
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: "done", function: { name: "finish", arguments: '{"answer":"ok"}' } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 100_000, completion_tokens: 30, total_tokens: 100_030 } },
+        "[DONE]"
+      ));
+    const adapter = new DeepSeekChatAdapter({ baseURL: "https://example.invalid", model: "deepseek-v4-pro", apiKey: "test", maxRetries: 0 }, fetcher);
+    const empty = defineSchema("1", z.object({}).strict());
+    const answer = defineSchema("1", z.object({ answer: z.string() }).strict());
+    const runtime = new AgentRuntime({ provider: adapter, tools: [{
+      name: "read_full_manuscript", version: "1", description: "Read complete manuscript", input: empty,
+      output: defineSchema("1", z.object({ text: z.string() }).strict()),
+      access: ["manuscript:read"], effect: "none", authority: "observe", approval: "never",
+      parallelSafety: "parallel-safe", idempotency: "idempotent", repeatability: "repeatable",
+      run: async () => ({ text: manuscript })
+    }], executionJournal: new MemoryExecutionJournal() });
+    const handle = runtime.start({
+      id: "long-manuscript", version: "1", input: empty, objective: "Read before completing.", instructions: [],
+      context: { contributors: [], availableSources: [] },
+      tools: [{ toolName: "read_full_manuscript", access: ["manuscript:read"], allowedEffects: ["none"] }],
+      primaryTerminal: { name: "finish", description: "Finish", input: answer },
+      providerRequirements: ["native-tools"], activityMappingKey: "test",
+      turns: { maxToolTurns: 4, maxTerminalAttempts: 2, proseResponse: "finalize" }
+    }, {}, { projectId: "synthetic", currentDocumentId: "document", currentDocumentRevision: 1 });
+    await handle.result;
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const outbound = JSON.parse(String(fetcher.mock.calls[1][1]?.body));
+    const result = outbound.messages.find((message: { role: string }) => message.role === "tool");
+    expect(result.content).toContain(manuscript);
+    expect(result.content).not.toContain("contentRef");
+    expect(outbound.max_tokens).toBe(64_000);
+  });
+
   it("assembles incremental arguments, multiple tools, text, usage, and finish reason", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(sse(
       { id: "response-1", choices: [{ delta: { content: "Checking." }, finish_reason: null }] },

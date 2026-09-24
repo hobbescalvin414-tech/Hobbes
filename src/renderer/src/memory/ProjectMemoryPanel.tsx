@@ -2,12 +2,11 @@ import { useState } from "react";
 import { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH, type MemoryDirectorySnapshot } from "../../../domain/memoryFiles";
 
 type Props = {
-  projectId: string;
   memory: MemoryDirectorySnapshot;
-  onChange(memory: MemoryDirectorySnapshot): void;
+  onClear(): Promise<void>;
 };
 
-export function ProjectMemoryPanel({ projectId, memory, onChange }: Props): React.JSX.Element {
+export function ProjectMemoryPanel({ memory, onClear }: Props): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const files = [...memory.files].sort((left, right) => {
@@ -24,11 +23,7 @@ export function ProjectMemoryPanel({ projectId, memory, onChange }: Props): Reac
     setError(null);
     setBusy(true);
     try {
-      onChange(await window.hobbes.clearMemory({
-        projectId,
-        expectedGeneration: memory.generation,
-        expectedFiles: memory.files.map(({ path, revision }) => ({ path, revision }))
-      }));
+      await onClear();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "无法清空 Memory");
     } finally {

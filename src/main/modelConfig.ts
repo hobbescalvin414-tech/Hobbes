@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { z } from "zod";
 import { DeepSeekChatAdapter, OpenAICompatibleChatAdapter, deepSeekCapabilities, type ProviderReasoningLog } from "../runtime/deepSeekProvider";
+import { resolveDeepSeekLimits } from "../runtime/modelLimits";
 import type { CanonicalRequest, ProviderAdapter, ProviderCallContext, ProviderCapabilities, ProviderEvent } from "../runtime/types";
 
 const capabilitySchema = z.object({
@@ -36,8 +37,15 @@ const configSchema = z.object({
   runtimeCapabilities: capabilitySchema.optional()
 }).strict().superRefine((value, context) => {
   const isDeepSeek = value.provider.toLocaleLowerCase() === "deepseek";
-  const resolvedContextWindow = isDeepSeek ? (value.contextWindow ?? 128_000) : value.contextWindow;
-  const resolvedMaxOutputTokens = isDeepSeek ? (value.maxOutputTokens ?? 64_000) : value.maxOutputTokens;
+  if (isDeepSeek) {
+    try { resolveDeepSeekLimits(value.model, value.contextWindow, value.maxOutputTokens); }
+    catch {
+      context.addIssue({ code: "custom", message: "Invalid or unknown model limits", path: ["contextWindow", "maxOutputTokens"] });
+    }
+    return;
+  }
+  const resolvedContextWindow = value.contextWindow;
+  const resolvedMaxOutputTokens = value.maxOutputTokens;
   if (resolvedContextWindow !== undefined && resolvedMaxOutputTokens !== undefined
     && resolvedMaxOutputTokens >= resolvedContextWindow) {
     context.addIssue({

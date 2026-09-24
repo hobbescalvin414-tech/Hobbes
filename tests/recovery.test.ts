@@ -76,27 +76,24 @@ function fixture(
   options: {
     compactContext?: SemanticCompactor;
     maxCompactionFailures?: number;
-    externalizeAboveTokens?: number;
     evidenceIds?: (message: CanonicalMessage) => readonly string[];
     shouldAbortCompactionFailure?: (cause: unknown) => boolean;
-    writeContent?: ContentReferenceStore["writeContent"];
   } = {}
 ) {
   let next = 0;
-  const writeContent = vi.fn<ContentReferenceStore["writeContent"]>(options.writeContent ?? (async (invocationId, content, options = {}) => ({
+  const writeContent = vi.fn<ContentReferenceStore["writeContent"]>(async (invocationId, content, options = {}) => ({
     id: `ref-${++next}`,
     invocationId,
     mediaType: options.mediaType ?? "application/octet-stream",
     byteLength: Buffer.byteLength(content),
     sha256: createHash("sha256").update(content).digest("hex"),
     storageClass: options.storageClass ?? "ephemeral"
-  })));
+  }));
   return {
     writeContent,
     recovery: new ContextRecovery({
-      contentStore: { writeContent, readContent: async () => null }, countTokens, nextId: () => `summary-${++next}`,
-      contextWindow: 1_600, outputReserve: 100, externalizeAboveTokens: options.externalizeAboveTokens ?? 100,
-      previewCharacters: 20,
+      countTokens, nextId: () => `summary-${++next}`,
+      contextWindow: 1_600, outputReserve: 100,
       compactContext: options.compactContext ?? (async () => ({ summary: "已压缩旧工具轮次，并保留继续任务所需的信息。" })),
       maxCompactionFailures: options.maxCompactionFailures, evidenceIds: options.evidenceIds,
       shouldAbortCompactionFailure: options.shouldAbortCompactionFailure
@@ -105,25 +102,27 @@ function fixture(
 }
 
 describe("ContextRecovery", () => {
-  it("externalizes a large result while preserving its call pair, revision, hash, and preview", async () => {
-    const { recovery, writeContent } = fixture();
-    const result = await recovery.prepare(request([system, ...round("one", "湖".repeat(1_500))]), true);
+  it("sends a large new result intact when it fits, without a per-result cap", async () => {
+    const compactContext = vi.fn<SemanticCompactor>(async () => ({ summary: "不应调用" }));
+    const { recovery } = fixture(async () => ({ inputTokens: 1_400 }), { compactContext });
+    const messages = [system, ...round("one", "合成正文".repeat(50_000) + "最新末尾哨兵🪶𠮷")];
+    const result = await recovery.prepare(request(messages), true);
 
-    expect(writeContent).toHaveBeenCalledOnce();
-    expect(result.request.messages.map((message) => message.role)).toEqual(["system", "assistant", "tool"]);
-    const tool = result.request.messages[2];
-    expect(tool).toMatchObject({ role: "tool", callId: "call-one" });
-    expect(JSON.stringify(tool)).toContain('"source":"document"');
-    expect(JSON.stringify(tool)).toContain('"contentRef"');
-    expect(JSON.stringify(tool)).toContain("retrievalInstruction");
-    expect(result.events.map((event) => event.type)).toEqual(["context/externalized", "context/reduced"]);
+    expect(result.request.messages).toEqual(messages);
+    expect(JSON.stringify(result.request)).toContain("最新末尾哨兵🪶𠮷");
+    expect(result.compacted).toBe(false);
+    expect(result.events).toEqual([]);
+    expect(compactContext).not.toHaveBeenCalled();
   });
 
   it("compacts only old complete rounds and keeps the newest round intact", async () => {
     const { recovery } = fixture(async (input) => ({
       inputTokens: input.messages.some((message) => message.role === "context-summary") ? 1_000 : 4_000
     }));
-    const result = await recovery.prepare(request([system, ...round("old", "旧".repeat(1_000)), ...round("new", "新".repeat(1_000))]), true);
+    const newest = round("new", "新".repeat(1_000) + "新末尾哨兵🪶𠮷");
+    const result = await recovery.prepare(request([system, ...round("old", "旧".repeat(1_000)), ...newest]), true);
+
+    expect(result.request.messages.filter((message) => message.id.endsWith("-new"))).toEqual(newest);
 
     expect(result.compacted).toBe(true);
     expect(result.request.messages.some((message) => message.id === "assistant-old")).toBe(false);
@@ -140,27 +139,25 @@ describe("ContextRecovery", () => {
     expect(summary?.content[0].text).toContain('"authority":"manuscript"');
   });
 
-  it("compacts a single complete round when it is the only safe recovery boundary", async () => {
-    const { recovery } = fixture(async (input) => ({
-      inputTokens: input.messages.some((message) => message.role === "context-summary") ? 1_000 : 4_000
-    }));
-    const result = await recovery.prepare(request([system, ...round("only", "正文".repeat(1_000))]), true);
+  it("fails explicitly rather than replacing an oversized unread result with a preview or summary", async () => {
+    const compactContext = vi.fn<SemanticCompactor>(async () => ({ summary: "不应调用" }));
+    const { recovery } = fixture(async () => ({ inputTokens: 4_000 }), { compactContext });
+    const messages = [system, ...round("only", "正文".repeat(1_000) + "未读末尾哨兵🪶𠮷")];
+    const original = structuredClone(messages);
 
-    expect(result.compacted).toBe(true);
-    expect(result.request.messages.some((message) => message.id === "assistant-only")).toBe(false);
-    expect(result.request.messages.some((message) => message.id === "tool-only")).toBe(false);
-    expect(result.request.messages.filter((message) => message.role === "context-summary")).toHaveLength(1);
-    expect(result.events.at(-1)).toMatchObject({
-      type: "context/compacted",
-      removedMessageIds: ["assistant-only", "tool-only"]
+    await expect(recovery.prepare(request(messages), true)).rejects.toMatchObject({
+      code: "context-exhausted",
+      message: expect.stringContaining("未截断正文")
     });
+    expect(messages).toEqual(original);
+    expect(compactContext).not.toHaveBeenCalled();
   });
 
   it("preserves project-Memory authority through compaction", async () => {
     const { recovery } = fixture(async (input) => ({
       inputTokens: input.messages.some((message) => message.role === "context-summary") ? 1_000 : 4_000
     }));
-    const result = await recovery.prepare(request([system, ...memoryRound()]), true);
+    const result = await recovery.prepare(request([system, ...memoryRound(), ...round("new", "新正文")]), true);
     const summary = result.request.messages.find((message) => message.role === "context-summary");
 
     expect(summary?.content[0].text).toContain('"authority":"project-memory"');
@@ -172,14 +169,15 @@ describe("ContextRecovery", () => {
     const { recovery } = fixture(async (input) => ({
       inputTokens: input.messages.some((message) => message.role === "context-summary") ? 1_000 : 1_350
     }), { compactContext, evidenceIds: (message) => [`evidence:${message.id}`] });
-    const original = [system, ...round("old", "旧".repeat(1_000)), ...round("new", "新内容")];
+    const original = [system, ...round("old", "旧".repeat(10_000) + "旧末尾哨兵🪶𠮷"), ...round("new", "新".repeat(10_000) + "新末尾哨兵🪶𠮷")];
     const result = await recovery.prepare(request(original), true);
 
     expect(result.compacted).toBe(true);
     expect(compactContext).toHaveBeenCalledOnce();
     const input = compactContext.mock.calls[0][0];
     expect(input.prompt).toBe(CONTEXT_COMPACTION_PROMPT);
-    expect(input.messages.map((message) => message.id)).toEqual(["assistant-old", "tool-old"]);
+    expect(input.messages).toEqual(original.slice(1, 3));
+    expect(result.request.messages.filter((message) => message.id.endsWith("-new"))).toEqual(original.slice(3));
     expect(input.manifest).toMatchObject({
       kind: "hobbes-context-compaction",
       primaryTerminal: "finish",
@@ -188,7 +186,7 @@ describe("ContextRecovery", () => {
         assistantMessageId: "assistant-old",
         toolResults: [{
           callId: "call-old", toolName: "read_chapter", status: "ok", authority: "manuscript",
-          evidenceIds: ["evidence:tool-old"], contentRefs: [{ id: "ref-1" }]
+          evidenceIds: ["evidence:tool-old"], contentRefs: []
         }]
       }]
     });
@@ -215,9 +213,9 @@ describe("ContextRecovery", () => {
     const compactContext = vi.fn<SemanticCompactor>(async () => ({ summary: "并行读取已完成。" }));
     const { recovery } = fixture(async (input) => ({
       inputTokens: input.messages.some((message) => message.role === "context-summary") ? 1_000 : 2_000
-    }), { compactContext, externalizeAboveTokens: 100_000 });
+    }), { compactContext });
 
-    await recovery.prepare(request([system, ...parallel]), true);
+    await recovery.prepare(request([system, ...parallel, ...round("new", "新正文")]), true);
 
     const manifest = compactContext.mock.calls[0][0].manifest;
     expect(manifest.rounds[0].toolResults.map((result) => [result.callId, result.status])).toEqual([
@@ -230,7 +228,7 @@ describe("ContextRecovery", () => {
     const compactContext = vi.fn<SemanticCompactor>(async () => ({ summary: "合并后的连续性摘要。" }));
     const { recovery } = fixture(async (input) => ({
       inputTokens: input.messages.some((message) => message.id.startsWith("summary-")) ? 1_000 : 1_400
-    }), { compactContext, externalizeAboveTokens: 100_000 });
+    }), { compactContext });
     const previous: CanonicalMessage = {
       id: "previous-summary", role: "context-summary", content: [{ type: "text", text: JSON.stringify({
         kind: "hobbes-context-compaction",
@@ -258,7 +256,7 @@ describe("ContextRecovery", () => {
   it("keeps canonical history when proactive semantic compaction fails below physical capacity", async () => {
     const compactContext = vi.fn<SemanticCompactor>(async () => { throw new Error("压缩服务暂时不可用"); });
     const { recovery } = fixture(async () => ({ inputTokens: 1_400 }), {
-      compactContext, maxCompactionFailures: 2, externalizeAboveTokens: 100_000
+      compactContext, maxCompactionFailures: 2
     });
     const messages = [system, ...round("old", "旧内容"), ...round("new", "新内容")];
     const original = structuredClone(messages);
@@ -279,7 +277,6 @@ describe("ContextRecovery", () => {
     const compactContext = vi.fn<SemanticCompactor>(async () => { throw cancelled; });
     const { recovery } = fixture(async () => ({ inputTokens: 1_400 }), {
       compactContext,
-      externalizeAboveTokens: 100_000,
       shouldAbortCompactionFailure: (cause) => cause === cancelled
     });
 
@@ -287,27 +284,12 @@ describe("ContextRecovery", () => {
       .rejects.toBe(cancelled);
   });
 
-  it("continues with the original request when proactive ContentRef externalization fails", async () => {
-    const compactContext = vi.fn<SemanticCompactor>(async () => ({ summary: "不应调用" }));
-    const messages = [system, ...round("old", "旧".repeat(1_000)), ...round("new", "新")];
-    const { recovery } = fixture(async () => ({ inputTokens: 1_400 }), {
-      compactContext,
-      writeContent: async () => { throw new Error("存储不可用"); }
-    });
-
-    const result = await recovery.prepare(request(messages), true);
-
-    expect(result.compacted).toBe(false);
-    expect(result.request.messages).toEqual(messages);
-    expect(compactContext).not.toHaveBeenCalled();
-  });
-
   it("fails safely without replacing canonical history when required compaction fails above capacity", async () => {
     const compactContext = vi.fn<SemanticCompactor>(async () => ({ summary: "" }));
-    const messages = [system, ...round("only", "正文")];
+    const messages = [system, ...round("old", "旧正文"), ...round("new", "新正文")];
     const original = structuredClone(messages);
     const { recovery } = fixture(async () => ({ inputTokens: 2_000 }), {
-      compactContext, externalizeAboveTokens: 100_000
+      compactContext
     });
 
     await expect(recovery.prepare(request(messages), true)).rejects.toMatchObject({ code: "context-exhausted" });
@@ -327,7 +309,7 @@ describe("ContextRecovery", () => {
     if (assistant.role !== "assistant") throw new Error("test setup failed");
     assistant.completeness = "incomplete";
     const { recovery } = fixture(async () => ({ inputTokens: 2_000 }), {
-      compactContext, externalizeAboveTokens: 100_000
+      compactContext
     });
 
     await expect(recovery.prepare(request([system, ...incomplete]), true)).rejects.toMatchObject({ code: "context-exhausted" });
@@ -359,19 +341,20 @@ describe("ContextRecovery", () => {
     });
   });
 
-  it("integrates externalization, safe compaction, journaling, and continuation in AgentRuntime", async () => {
+  it.each([false, true])("checks full compaction input capacity and preserves new results (oversized summary: %s)", async (oversizedSummary) => {
     const provider = new FakeProvider([
       toolCallEvents("read-one", "read_large", { key: "one" }),
+      toolCallEvents("read-two", "read_large", { key: "two" }),
       toolCallEvents("compact", "return_context_summary", { summary: "旧工具轮次已经读取并核验了正文来源。" }),
       toolCallEvents("finish", "finish_recovery", { answer: "done" })
     ]);
     provider.capabilities = () => ({ ...FakeProvider.prototype.capabilities(), contextWindow: 2_000, maxOutputTokens: 200 });
     provider.countTokens = async (input) => {
+      if (oversizedSummary && input.primaryTerminal.name === "return_context_summary") return { inputTokens: 2_001 };
       const serialized = JSON.stringify(input.messages);
       if (serialized.includes('"role":"context-summary"')) return { inputTokens: 1_000 };
-      const refs = input.messages.filter((message) => message.role === "tool" && JSON.stringify(message).includes("contentRef")).length;
-      const raw = input.messages.some((message) => message.role === "tool" && !JSON.stringify(message).includes("contentRef"));
-      if (raw || refs > 0) return { inputTokens: 5_000 };
+      const results = input.messages.filter((message) => message.role === "tool").length;
+      if (results > 1) return { inputTokens: 5_000 };
       return { inputTokens: 1_000 };
     };
     const input = defineSchema("1", z.object({ topic: z.string() }).strict());
@@ -390,7 +373,7 @@ describe("ContextRecovery", () => {
       name: "read_large", version: "1", description: "read", input: toolInput, output: toolOutput,
       access: ["manuscript:read"], effect: "none", authority: "observe", approval: "never",
       parallelSafety: "parallel-safe", idempotency: "idempotent", repeatability: "repeatable",
-      run: async ({ key }) => ({ text: key.repeat(3_000), sourceVersions: [{ source: "document", id: key, revision: 1 }] })
+      run: async ({ key }) => ({ text: key.repeat(3_000) + `${key}-末尾哨兵🪶𠮷`, sourceVersions: [{ source: "document", id: key, revision: 1 }] })
     };
     const journal = new MemoryExecutionJournal();
     const { writeContent } = fixture();
@@ -399,21 +382,34 @@ describe("ContextRecovery", () => {
       contentReferenceStore: { writeContent, readContent: async () => null }
     });
 
-    const outcome = await runtime.start(task, { topic: "lake" }, { projectId: "p", currentDocumentId: "d", currentDocumentRevision: 1 }).result;
+    const handle = runtime.start(task, { topic: "lake" }, { projectId: "p", currentDocumentId: "d", currentDocumentRevision: 1 });
+    if (oversizedSummary) {
+      await expect(handle.result).rejects.toMatchObject({ code: "context-exhausted" });
+      expect(provider.requests).toHaveLength(2);
+      const events = await journal.read(provider.requests[0].invocationId);
+      expect(events.some((event) => event.type === "context/compaction-failed")).toBe(true);
+      expect(events.some((event) => event.type === "context/compacted")).toBe(false);
+      return;
+    }
+    const outcome = await handle.result;
     expect(outcome).toMatchObject({ value: { answer: "done" } });
-    expect(provider.requests[1].primaryTerminal.name).toBe("return_context_summary");
-    expect(provider.requests[1].tools).toEqual([]);
-    expect(JSON.stringify(provider.requests[1].messages)).toContain("必须使用已授权的读取工具重新读取");
-    const compactionBlock = provider.requests[1].messages[1].content[0];
+    expect(JSON.stringify(provider.requests[1].messages)).toContain("one-末尾哨兵🪶𠮷");
+    expect(provider.requests[2].primaryTerminal.name).toBe("return_context_summary");
+    expect(provider.requests[2].tools).toEqual([]);
+    expect(JSON.stringify(provider.requests[2].messages)).toContain("必须使用已授权的读取工具重新读取");
+    const compactionBlock = provider.requests[2].messages[1].content[0];
     if (!compactionBlock || compactionBlock.type !== "text") throw new Error("test setup failed");
     const compactionPayload = JSON.parse(compactionBlock.text) as {
       manifest: { evidenceIds: string[] };
     };
     expect(compactionPayload.manifest.evidenceIds).toHaveLength(1);
-    expect(provider.requests[2].messages.some((message) => message.role === "context-summary")).toBe(true);
-    expect(outcome.diagnostics.usage.providerRequests).toBe(3);
+    expect(compactionBlock.text).toContain("one-末尾哨兵🪶𠮷");
+    expect(compactionBlock.text).not.toContain("two-末尾哨兵🪶𠮷");
+    expect(JSON.stringify(provider.requests[3].messages)).toContain("two-末尾哨兵🪶𠮷");
+    expect(provider.requests[3].messages.some((message) => message.role === "context-summary")).toBe(true);
+    expect(outcome.diagnostics.usage.providerRequests).toBe(4);
     const events = await journal.read(provider.requests[0].invocationId);
-    expect(events.some((event) => event.type === "context/externalized")).toBe(true);
+    expect(events.some((event) => event.type === "context/externalized")).toBe(false);
     expect(events.some((event) => event.type === "context/compaction-requested")).toBe(true);
     expect(events.some((event) => event.type === "context/compaction-completed")).toBe(true);
     expect(events.some((event) => event.type === "context/compacted")).toBe(true);
