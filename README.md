@@ -1,50 +1,55 @@
 # Hobbes
 
-Hobbes is an author-first desktop writing environment. It keeps the manuscript at the center, supports sustained local writing, and offers one bounded **和 Hobbes 交换一下意见** interaction without taking authorship away from the novelist.
+Hobbes 是一个以作者为中心的桌面写作环境。它让正文始终处于核心位置，支持持续的本地写作，并通过有边界的 **“和 Hobbes 交换一下意见”** 互动帮助作者继续创作。作品的决定权和表达权始终属于作者。
 
-The current candidate build includes Agent Runtime V1, project-scoped virtual Markdown Memory, the writing-experience and StoryInfo increment, recoverable wastebaskets, and DeepSeek V4 Pro Thinking support. Automated verification, real DeepSeek smoke checks, and a production-shaped long-running interaction pass. Broader author-run product acceptance, cross-platform packaging, and release preparation remain incomplete.
+当前版本已包含 Agent Runtime V1、项目级虚拟 Markdown Memory、故事信息、可恢复的废稿箱、评稿报告历史、安静巡航和多模型配置。自动测试已通过；已有 DeepSeek 实际调用与作者写作体验的验收记录。其他模型的真实账户验证、跨平台打包和正式发布准备仍需继续完成，详见[实现状态](docs/status.md)。
 
-## Current capabilities
+## 当前能力
 
-- Local Electron editor built with React and Tiptap.
-- Multiple local projects with **full manuscript** and **chapters** templates.
-- Continuous chapter writing, chapter creation and renaming, and live chapter/project word counts.
-- Recoverable chapter and annotation removal through a project wastebasket.
-- Device-level font, size, line-height, and manuscript-width presets.
-- Serialized autosave with optimistic revisions and durable conflict-recovery snapshots.
-- Author-owned novel title and overall story description, separate from Project Memory.
-- One function button opens the resizable sidebar for annotations, Hobbes, Memory, export, cruising, and display settings; closing it returns all width to the manuscript.
-- Anchored author notes with paragraph-end bookmark entrances.
-- Explicit sharp-review interactions with titled, collapsible report history, free-form critique, and read-only Memory.
-- DOCX, Markdown, and text export of active manuscript content.
-- Full/chapter metadata, complete manuscript reads, and natural-paragraph range tools with shared reading guidance.
-- A two-turn “卡住了？” flow whose draft and running state survive sidebar closing and tab switching.
-- Task-neutral Agent Runtime with DeepSeek SSE, read-only project-source tools, scoped virtual-Memory tools, immutable task snapshots, bounded context, evidence, journaling, and content-free audit.
-- Project-scoped virtual Markdown Memory that interactive Hobbes Tasks may maintain without blocking the primary writing task.
+- 基于 Electron、React 和 Tiptap 的本地编辑器。
+- 多个本地项目，支持 **全文** 和 **分章** 两种模板。
+- 连续的分章写作、新建与重命名章节，以及章节和全文的实时字数统计。
+- 章节和批注可移入废稿箱，并在之后恢复。
+- 设备级字体、字号、行距和正文宽度设置，入口为 **阅读与排版**。
+- 按文档串行自动保存，通过版本校验与持久化恢复快照保护冲突中的内容。
+- 作者维护的小说标题和整体故事说明，与 Hobbes 的 Memory 分开保存。
+- 一个功能按钮打开可调整宽度的侧边栏，集中提供批注、Hobbes 互动、Memory、导出、巡航和显示设置；关闭后将空间还给正文。
+- 锚定正文的作者批注，可通过段末书签打开。
+- **评稿**：“听Hobbes谈谈作品面对的问题”。报告可自由组织，带标题并保留可折叠的历史记录；支持按作者意见修订，Memory 只读。
+- 将活动正文导出为 DOCX、Markdown 或纯文本。
+- 全文与章节元数据、完整正文读取和自然段范围读取工具，遵循统一的阅读规则。
+- 两轮 **卡住了？** 互动：关闭侧边栏或切换视图不会丢失草稿或中断正在运行的任务。
+- 任务中立的 Agent Runtime：支持原生模型流式协议、只读项目工具、限定范围的 Memory 工具、不可变任务快照、上下文容量管理、证据、短期执行日志和不含正文内容的审计记录。
+- 项目级虚拟 Markdown Memory，由 Hobbes 在互动或巡航中维护；Memory 失败不会阻止编辑与保存。
+- **唤醒 Hobbes** 可开启安静巡航。巡航默认关闭，开启前明确说明数据发送范围与额外费用；它可在后台阅读和整理 Memory，并被作者主动发起的互动抢占。
 
-Hobbes does not currently provide permanent chapter deletion, chapter reordering, cloud sync, collaboration, mobile support, manuscript-mode conversion, a knowledge graph, or AI manuscript writes.
+Hobbes 当前不提供章节永久删除、章节重排、云同步、协作、移动端、全文与分章模式互转、知识图谱或 AI 正文写入。
 
-## Run locally
+## 本地运行
 
-Requirements:
+环境要求：
 
-- Node.js 22.12 or newer
-- npm 11 or newer
+- Node.js 22.12 或更新版本
+- npm 11 或更新版本
 
 ```bash
 npm install
 npm run dev
 ```
 
-The database lives in Electron's application data directory. A new installation opens the project entry flow and offers the two manuscript templates.
+数据库保存在 Electron 的应用数据目录中。首次安装会进入项目选择页面，可以创建全文或分章项目。
 
-## Configure AI models
+## 配置 AI 模型
 
-Open **模型与隐私** from the project entry page or the function sidebar. Choose DeepSeek, OpenAI, Qwen, Doubao or Anthropic, enter the key, confirm and run the synthetic capability test, then save the same configuration. No manual JSON editing or restart is required. Unknown models remain unavailable until a maintained capability profile exists.
+从项目选择页面或功能侧边栏打开 **模型与隐私**。选择 DeepSeek、OpenAI、Qwen、Doubao 或 Anthropic 接口及已适配模型，填写服务地址和对应凭据，确认数据与费用说明后点击 **检测并保存**。该操作使用合成内容检测能力，成功后保存并启用同一份配置；单独 **保存配置** 不代表模型已通过验证。无需手动编辑 JSON，也无需重启应用。尚无能力配置的未知模型不能用于项目任务。
 
-Keys are encrypted through Electron safeStorage in the device-only settings directory. The existing owner-only `config.json` is migrated by the application, without reading or modifying project content. Migrated configurations require testing through the new page. Writing and saving remain available when model configuration or encryption fails. See [model settings](docs/model-settings.md) for migration, privacy, supported candidates and outstanding real-account/platform acceptance.
+支持经过明确确认的 HTTPS 中转地址；中转服务必须兼容所选模型接口。无密钥网关可以明确选择 **无需 API key**，不会自动借用其他服务的凭据。
 
-## Verify
+API key 通过 Electron safeStorage 加密，保存在设备专用的设置目录中，不会返回给编辑器页面。应用会迁移旧的 `config.json` 模型配置，该过程不读取或修改项目正文；迁移后的配置需要在新页面完成检测。模型配置或加密失败时，仍可正常写作和保存。
+
+迁移机制、隐私边界、已适配模型和待完成的真实账户及平台验收，见[模型设置说明](docs/model-settings.md)。
+
+## 验证
 
 ```bash
 npm run lint
@@ -53,15 +58,14 @@ npm test
 npm run build
 ```
 
-## Current documents
+## 项目文档
 
-- [Long-term vision](docs/vision.md): protected product direction that Hobbes should implement step by step; it is not limited to the current release scope.
-- [Product](docs/product.md): product promise, principles, and interaction boundaries.
-- [Architecture](docs/architecture.md): current data model, desktop boundaries, persistence, and Agent Runtime.
-- [Agent Runtime](docs/agent-runtime.md): current Runtime invariants, boundaries, and extension rules.
-- [Implementation status](docs/status.md): current candidate scope, verification, known limits, and pending acceptance.
-- [Documentation map](docs/README.md): document authority and archive policy.
+- [长期愿景](docs/vision.md)：受保护的产品方向，记录 Hobbes 要逐步实现的目标，不局限于当前版本范围。
+- [产品说明](docs/product.md)：产品承诺、原则和交互边界。
+- [架构说明](docs/architecture.md)：当前数据模型、桌面权限边界、持久化与 Agent Runtime。
+- [Agent Runtime](docs/agent-runtime.md)：运行时的核心约束、职责边界和扩展规则。
+- [实现状态](docs/status.md)：当前能力、验证结果、已知限制和待验收事项。
+- [架构健康审计](docs/architecture-audit.md)：审计发现、修复证据、验证范围和残余风险。
+- [文档索引](docs/README.md)：各文档的职责、优先级与归档规则。
 
-Historical designs, implementation plans, and acceptance snapshots are retained under [`docs/archive/`](docs/archive/) and are not current instructions.
-
-The UI labels sharp review as “评稿” with “听Hobbes谈谈作品面对的问题”, quiet cruising as “唤醒 Hobbes”, and display preferences as “阅读与排版”. A page-styled switch controls waking; scope, export, and typography choices use the shared keyboard-accessible in-page menu instead of native selects.
+历史设计、实施计划和阶段验收记录保留在 [`docs/archive/`](docs/archive/)，不作为当前实现要求。
