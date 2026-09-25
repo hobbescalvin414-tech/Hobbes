@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Document, DocumentContent, SaveDocumentResult } from "../src/domain/document";
 import { DocumentSaveQueue } from "../src/renderer/src/saveQueue";
+import { DocumentService } from "../src/app/documentService";
+import { MemoryStore } from "../src/storage/MemoryStore";
 
 function content(text: string): DocumentContent {
   return { schemaVersion: 1, value: { type: "doc", content: [{ type: "text", text }] } };
@@ -20,6 +22,58 @@ function document(): Document {
 }
 
 describe("DocumentSaveQueue", () => {
+  it("accepts a compatible conflict retry and uses its canonical revision for later saves", async () => {
+    const store = new MemoryStore();
+    const initial = store.openProject().documents[0];
+    const service = new DocumentService(store);
+    const saved = vi.fn();
+    const queue = new DocumentSaveQueue(async (input) => service.save(input.id, input.content, input.expectedRevision, input.baseContent), saved, () => undefined, 60_000);
+    queue.track(initial);
+    store.saveDocument(initial.id, initial.content, initial.revision);
+    queue.change(initial.id, content("compatible local edit"));
+
+    await expect(queue.flushAll()).resolves.toBeUndefined();
+    expect(saved).toHaveBeenLastCalledWith(expect.objectContaining({ revision: 3 }), content("compatible local edit"));
+    queue.change(initial.id, content("next edit"));
+    await queue.flushAll();
+    expect(store.getDocument(initial.id)).toMatchObject({ revision: 4, content: content("next edit") });
+    queue.dispose();
+  });
+
+  it("accepts an already-persisted identical buffer at a newer canonical revision", async () => {
+    const store = new MemoryStore();
+    const initial = store.openProject().documents[0];
+    const service = new DocumentService(store);
+    const queue = new DocumentSaveQueue(async (input) => service.save(input.id, input.content, input.expectedRevision, input.baseContent), () => undefined, () => undefined, 60_000);
+    queue.track(initial);
+    store.saveDocument(initial.id, content("intermediate"), initial.revision);
+    store.saveDocument(initial.id, content("same edit"), initial.revision + 1);
+    queue.change(initial.id, content("same edit"));
+    await expect(queue.flushAll()).resolves.toBeUndefined();
+    expect(store.getDocument(initial.id)?.revision).toBe(3);
+    queue.dispose();
+  });
+
+  it.each([
+    { id: "another-document" },
+    { projectId: "another-project" },
+    { content: content("different text") },
+    { revision: 0 },
+    { revision: 1.5 }
+  ])("keeps edits pending when a successful response does not identify the saved buffer: %j", async (invalid) => {
+    const saved = vi.fn();
+    const save = vi.fn(async () => ({ ...document(), revision: 2, content: content("local"), ...invalid }));
+    const queue = new DocumentSaveQueue(save, saved, () => undefined, 60_000);
+    queue.track(document());
+    queue.change("chapter-1", content("local"));
+    await expect(queue.flushAll()).rejects.toThrow();
+    expect(saved).not.toHaveBeenCalled();
+    save.mockResolvedValue({ ...document(), revision: 2, content: content("local") });
+    await queue.flushAll();
+    expect(saved).toHaveBeenCalledOnce();
+    queue.dispose();
+  });
+
   it("serializes saves and never lets an older response replace newer content", async () => {
     let releaseFirst: ((value: Document) => void) | undefined;
     const calls: Array<{ content: DocumentContent; expectedRevision: number }> = [];

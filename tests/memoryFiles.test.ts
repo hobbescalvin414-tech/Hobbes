@@ -11,6 +11,120 @@ import { migrations } from "../src/storage/migrations";
 
 const folders: string[] = [];
 
+function groupedLegacyFixture(): string {
+  const folder = mkdtempSync(join(tmpdir(), "hobbes-memory-grouped-"));
+  folders.push(folder);
+  const path = join(folder, "project.sqlite");
+  const database = new DatabaseSync(path);
+  for (const migration of migrations.filter((item) => item.version <= 8)) {
+    database.exec(migration.sql);
+    database.prepare("INSERT INTO migrations VALUES (?, 'now')").run(migration.version);
+    database.exec(`PRAGMA user_version = ${migration.version}`);
+  }
+  database.exec(`INSERT INTO projects VALUES ('project', 'P', '2026-01-01', 'chapters', 1, '2026-01-01');
+    INSERT INTO project_story_info VALUES ('project', '', '', 1, '2026-01-01');
+    INSERT INTO project_memory_state VALUES ('project', 3);`);
+  for (let index = 1; index <= 3; index += 1) {
+    database.prepare(`INSERT INTO project_memory_items
+      (id, project_id, topic_key, kind, statement, certainty, source, status, generation, created_at, updated_at)
+      VALUES (?, 'project', ?, 'constraint', ?, 'confirmed', 'author-correction', 'active', ?, '2026-01-01', '2026-01-01')`)
+      .run(`item-${index}`, `topic-${index}`, `Legacy observation ${index}`, index);
+  }
+  database.close();
+  new SqliteStore(path).close();
+  return path;
+}
+
+function retireLegacyItems(path: string, count: number): void {
+  const database = new DatabaseSync(path);
+  for (let index = 1; index <= count; index += 1) {
+    database.prepare("UPDATE project_memory_items SET status = 'superseded', updated_at = '2026-02-01' WHERE id = ?").run(`item-${index}`);
+  }
+  database.close();
+}
+
+describe("shared legacy Memory rollback reconciliation", () => {
+  it.each([1, 2, 3])("removes %i retired sections without losing active sections or Agent additions", (count) => {
+    const path = groupedLegacyFixture();
+    const initial = new SqliteStore(path);
+    const directory = initial.getMemoryDirectory("project");
+    const file = directory.files.find((item) => item.path === "legacy-memory-0001.md")!;
+    const index = directory.files[0];
+    initial.commitMemoryChanges({ projectId: "project", mode: "interactive", expectedGeneration: directory.generation, changes: [
+      { operation: "update", path: file.path, expectedRevision: file.revision, content: `${file.content}\nAgent addition: keep this.\n` },
+      { operation: "update", path: index.path, expectedRevision: index.revision, content: `${index.content}- [Other](other.md)\n` },
+      { operation: "create", path: "other.md", content: "Independent observation" }
+    ] });
+    const unrelated = initial.getMemoryDirectory("project").files.find((item) => item.path === "other.md");
+    const root = initial.getMemoryDirectory("project").files[0];
+    initial.close();
+    retireLegacyItems(path, count);
+
+    const reopened = new SqliteStore(path);
+    const next = reopened.getMemoryDirectory("project");
+    const retained = next.files.find((item) => item.path === file.path)!;
+    for (let item = 1; item <= count; item += 1) expect(retained.content).not.toContain(`Legacy observation ${item}`);
+    if (count < 3) expect(retained.content).toContain("Legacy observation 3");
+    expect(retained.content).toContain("Agent addition: keep this.");
+    expect(next.files[0]).toEqual(root);
+    expect(next.files.find((item) => item.path === "other.md")).toEqual(unrelated);
+    reopened.close();
+    const again = new SqliteStore(path);
+    expect(again.getMemoryDirectory("project")).toEqual(next);
+    again.close();
+  });
+
+  it("deletes only an unchanged imported shell after all its sections retire", () => {
+    const path = groupedLegacyFixture();
+    retireLegacyItems(path, 3);
+    const reopened = new SqliteStore(path);
+    expect(reopened.getMemoryDirectory("project").files.map((file) => file.path)).toEqual(["MEMORY.md"]);
+    expect(reopened.getMemoryDirectory("project").files[0].content).not.toContain("legacy-memory-0001.md");
+    reopened.close();
+  });
+
+  it("preserves a retired section that has been rewritten by the Agent", () => {
+    const path = groupedLegacyFixture();
+    const initial = new SqliteStore(path);
+    const directory = initial.getMemoryDirectory("project");
+    const file = directory.files[1];
+    initial.commitMemoryChanges({ projectId: "project", mode: "interactive", expectedGeneration: directory.generation, changes: [
+      { operation: "update", path: file.path, expectedRevision: file.revision, content: file.content.replace("Legacy observation 1", "Agent has revised this understanding") }
+    ] });
+    const before = initial.getMemoryDirectory("project");
+    initial.close();
+    retireLegacyItems(path, 1);
+    const reopened = new SqliteStore(path);
+    expect(reopened.getMemoryDirectory("project")).toEqual(before);
+    reopened.close();
+  });
+
+  it("rolls back file changes when import bookkeeping fails and safely retries after restart", () => {
+    const path = groupedLegacyFixture();
+    const initial = new SqliteStore(path);
+    const before = initial.getMemoryDirectory("project");
+    initial.close();
+    retireLegacyItems(path, 2);
+    const fault = new DatabaseSync(path);
+    fault.exec(`CREATE TRIGGER fail_legacy_cleanup BEFORE DELETE ON project_memory_legacy_imports
+      BEGIN SELECT RAISE(ABORT, 'Synthetic legacy cleanup failure'); END;`);
+    fault.close();
+    expect(() => new SqliteStore(path)).toThrow("Synthetic legacy cleanup failure");
+    const inspect = new DatabaseSync(path);
+    expect(inspect.prepare("SELECT content, revision FROM project_memory_files WHERE project_id = 'project' AND path = 'legacy-memory-0001.md'").get())
+      .toEqual({ content: before.files[1].content, revision: before.files[1].revision });
+    expect(inspect.prepare("SELECT COUNT(*) AS count FROM project_memory_legacy_imports").get()).toEqual({ count: 3 });
+    inspect.exec("DROP TRIGGER fail_legacy_cleanup");
+    inspect.close();
+    const reopened = new SqliteStore(path);
+    const text = reopened.getMemoryDirectory("project").files[1].content;
+    expect(text).not.toContain("Legacy observation 1");
+    expect(text).not.toContain("Legacy observation 2");
+    expect(text).toContain("Legacy observation 3");
+    reopened.close();
+  });
+});
+
 afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });

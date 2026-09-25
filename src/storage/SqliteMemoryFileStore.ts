@@ -126,11 +126,14 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
 
   commitMemoryChanges(input: CommitMemoryChangesInput): MemoryCommitResult {
     validateChanges(input);
-    this.database.exec("BEGIN IMMEDIATE;");
+    const nested = this.database.isTransaction;
+    const commit = nested ? "RELEASE memory_changes;" : "COMMIT;";
+    const rollback = nested ? "ROLLBACK TO memory_changes; RELEASE memory_changes;" : "ROLLBACK;";
+    this.database.exec(nested ? "SAVEPOINT memory_changes;" : "BEGIN IMMEDIATE;");
     try {
       const generation = this.generation(input.projectId);
       if (input.changes.length === 0) {
-        this.database.exec("COMMIT;");
+        this.database.exec(commit);
         return { status: "committed", generation, changedFiles: [] };
       }
       const structural = input.changes.some((change) => change.operation !== "update");
@@ -153,7 +156,7 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
         }
       }
       if (conflicts.length > 0) {
-        this.database.exec("ROLLBACK;");
+        this.database.exec(rollback);
         return { status: "conflict", generation, files: dedupeConflicts(conflicts) };
       }
 
@@ -200,10 +203,10 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
           "UPDATE project_memory_state SET generation = generation + 1 WHERE project_id = ?"
         ).run(input.projectId);
       }
-      this.database.exec("COMMIT;");
+      this.database.exec(commit);
       return { status: "committed", generation: resultGeneration, changedFiles: input.changes.map((change) => change.path) };
     } catch (error) {
-      if (this.database.isTransaction) this.database.exec("ROLLBACK;");
+      if (this.database.isTransaction) this.database.exec(rollback);
       throw error;
     }
   }
@@ -307,38 +310,53 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
   }
 
   private removeRollbackItems(projectId: string, entries: readonly { itemId: string; path: string }[]): void {
-    const directory = this.getMemoryDirectory(projectId);
-    const root = directory.files.find((file) => file.path === MEMORY_INDEX_PATH);
-    if (!root) throw new Error("项目 Memory 缺少 MEMORY.md");
-    const paths = new Set(entries.map((entry) => entry.path));
-    const rootContent = `${root.content
-      .split("\n")
-      .filter((line) => ![...paths].some((path) => line.includes(`](${path})`)))
-      .join("\n")
-      .trimEnd()}\n`;
-    const changes: MemoryFileChange[] = [];
-    if (rootContent !== root.content) {
-      changes.push({ operation: "update", path: MEMORY_INDEX_PATH, expectedRevision: root.revision, content: rootContent });
-    }
-    for (const entry of entries) {
-      const current = directory.files.find((file) => file.path === entry.path);
-      if (current) changes.push({ operation: "delete", path: entry.path, expectedRevision: current.revision });
-    }
-    if (changes.length > 0) {
-      const result = this.commitMemoryChanges({
-        projectId,
-        mode: "migration",
-        kind: "migration",
-        summary: "Reconcile Memory removed during code rollback",
-        expectedGeneration: directory.generation,
-        changes
-      });
-      if (result.status === "conflict") throw new Error("回滚数据协调期间，项目 Memory 发生变化");
-    }
     this.database.exec("BEGIN IMMEDIATE;");
     try {
-      for (const entry of entries) {
-        this.database.prepare("DELETE FROM project_memory_legacy_imports WHERE item_id = ?").run(entry.itemId);
+      const directory = this.getMemoryDirectory(projectId);
+      const root = directory.files.find((file) => file.path === MEMORY_INDEX_PATH);
+      if (!root) throw new Error("项目 Memory 缺少 MEMORY.md");
+      const changes: MemoryFileChange[] = [];
+      const removed = new Set<string>();
+      const reconciled: string[] = [];
+      for (const path of new Set(entries.map((entry) => entry.path))) {
+        const current = directory.files.find((file) => file.path === path);
+        let content = current?.content;
+        for (const entry of entries.filter((item) => item.path === path)) {
+          const item = this.database.prepare(
+            "SELECT topic_key, statement FROM project_memory_items WHERE id = ? AND project_id = ? AND status <> 'active'"
+          ).get(entry.itemId, projectId) as { topic_key: string; statement: string } | undefined;
+          if (!item) continue;
+          if (content === undefined) { reconciled.push(entry.itemId); continue; }
+          const next = removeLegacySection(content, entry.itemId, item);
+          // Agent-rewritten or ambiguous sections are retained rather than
+          // treating the original import's whole file as disposable.
+          if (next === undefined) continue;
+          content = next;
+          reconciled.push(entry.itemId);
+        }
+        if (!current || content === undefined || content === current.content) continue;
+        const active = this.database.prepare(`SELECT 1 FROM project_memory_legacy_imports imported
+          JOIN project_memory_items items ON items.id = imported.item_id
+          WHERE imported.project_id = ? AND imported.path = ? AND items.status = 'active' LIMIT 1`).get(projectId, path);
+        const customLink = root.content.split("\n").some((line) => line.includes(`](${path})`) && !isLegacyLink(line, path));
+        if (!active && !customLink && content.trim() === LEGACY_HEADER.trim()) {
+          removed.add(path);
+          changes.push({ operation: "delete", path, expectedRevision: current.revision });
+        } else {
+          changes.push({ operation: "update", path, expectedRevision: current.revision, content });
+        }
+      }
+      if (removed.size > 0) {
+        const content = root.content.split("\n").filter((line) => ![...removed].some((path) => isLegacyLink(line, path))).join("\n");
+        changes.push({ operation: "update", path: MEMORY_INDEX_PATH, expectedRevision: root.revision, content });
+      }
+      if (changes.length > 0) {
+        const result = this.commitMemoryChanges({ projectId, mode: "migration", kind: "migration",
+          summary: "Reconcile Memory removed during code rollback", expectedGeneration: directory.generation, changes });
+        if (result.status === "conflict") throw new Error("回滚数据协调期间，项目 Memory 发生变化");
+      }
+      for (const itemId of reconciled) {
+        this.database.prepare("DELETE FROM project_memory_legacy_imports WHERE item_id = ?").run(itemId);
       }
       this.database.exec("COMMIT;");
     } catch (error) {
@@ -353,6 +371,30 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
        VALUES (?, ?, ?, ?)`
     ).run(itemId, projectId, path, importedAt);
   }
+}
+
+const LEGACY_HEADER = "# 导入的项目 Memory\n\n以下有效观察从 Hobbes 早期基于条目的 Memory 中导入。\n\n";
+
+function isLegacyLink(line: string, path: string): boolean {
+  return line === `- [导入的 Memory](${path})` || line === `- [恢复的 Memory](${path})`;
+}
+
+function removeLegacySection(content: string, itemId: string, item: { topic_key: string; statement: string }): string | undefined {
+  const matches: Array<{ start: number; end: number }> = [];
+  const metadata = /<details><summary>导入的元数据<\/summary>\n\n```json\n([\s\S]*?)\n```\n\n<\/details>/gu;
+  for (const match of content.matchAll(metadata)) {
+    let value: { id?: unknown; topicKey?: unknown } | null;
+    try { value = JSON.parse(match[1]) as typeof value; } catch { continue; }
+    if (value?.id !== itemId) continue;
+    const prefix = `## ${item.topic_key}\n\n${item.statement}\n\n`;
+    const start = match.index - prefix.length;
+    if (value.topicKey !== item.topic_key || start < 0 ||
+        (start > 0 && content[start - 1] !== "\n") || content.slice(start, match.index) !== prefix) return undefined;
+    matches.push({ start, end: match.index + match[0].length });
+  }
+  if (matches.length !== 1) return undefined;
+  const [{ start, end }] = matches;
+  return content.slice(0, start) + content.slice(end);
 }
 
 function fileFromRow(row: MemoryFileRow): MemoryFile {

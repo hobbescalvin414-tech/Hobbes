@@ -18,6 +18,8 @@ Read these before changing product behavior or architecture:
 
 ## Implemented design records
 
+- `architecture-audit.md` — 2026-09-25 audit findings, repair evidence and residual risks; verification record, not new product scope.
+
 - `model-settings.md` — device model configuration, native adapters, safeStorage migration, validation and remaining acceptance.
 
 - `agent-memory.md` — implemented project-level Agent Memory design and verification contract. Current behavior is summarized in `architecture.md`, `agent-runtime.md`, and `status.md`.

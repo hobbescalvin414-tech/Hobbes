@@ -266,11 +266,18 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
           progress.frame();
           const data = frameData(frame);
           if (data === undefined) continue;
+          if (sawDone) throw new ProviderFailure("provider-contract", "Model provider emitted data after stream completion", false);
           if (data === "[DONE]") { sawDone = true; continue; }
           let value: unknown;
           try { value = JSON.parse(data); }
           catch { throw new ProviderFailure("provider-contract", "Model provider returned malformed SSE JSON", false); }
           const chunk = parseChunk(value);
+          if (finishReason && chunk.choices?.some((choice) =>
+            (choice.finish_reason !== undefined && choice.finish_reason !== null)
+            || (choice.delta && Object.keys(choice.delta).length > 0)
+          )) {
+            throw new ProviderFailure("provider-contract", "Model provider emitted content after the finish reason", false);
+          }
           progress.content(chunk);
           responseId ??= chunk.id;
           const reason = normalizeFinishReason(chunk.choices?.[0]?.finish_reason);
@@ -281,7 +288,7 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
       buffer += decoder.decode();
       if (buffer.trim()) {
         const data = frameData(buffer);
-        if (data === "[DONE]") sawDone = true;
+        if (data === "[DONE]" && !sawDone) sawDone = true;
         else if (data !== undefined) throw new ProviderFailure("provider-contract", "Model provider stream ended with a partial SSE frame", false);
       }
     } catch (cause) {

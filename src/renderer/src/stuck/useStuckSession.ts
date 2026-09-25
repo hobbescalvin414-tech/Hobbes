@@ -24,7 +24,7 @@ type Options = {
   projectId: string | null;
   documentId: string | null;
   selection: Selection | null;
-  onStart(documentId: string, selection: Selection, difficulty: string, requestId: string, sessionId: string): Promise<StuckQuestion>;
+  onStart(documentId: string, selection: Selection, difficulty: string, requestId: string, sessionId: string, signal: AbortSignal): Promise<StuckQuestion>;
   onMemoryChanged(): Promise<void>;
   onSaved(result: StuckSaveResult): void;
 };
@@ -38,6 +38,8 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onM
   const [error, setError] = useState<string | null>(null);
   const [activity, setActivity] = useState<StuckActivity | null>(null);
   const session = useRef<string | null>(null);
+  const epoch = useRef(0);
+  const startController = useRef<AbortController | null>(null);
   const activeRequest = useRef<string | null>(null);
   const activityRequest = useRef<string | null>(null);
 
@@ -53,6 +55,9 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onM
   };
 
   const discard = (): void => {
+    epoch.current += 1;
+    startController.current?.abort();
+    startController.current = null;
     if (activeRequest.current) void window.hobbes.cancelStuck({ requestId: activeRequest.current });
     const sessionId = resolveStuckSessionId(draft, question, session.current);
     if (sessionId) void window.hobbes.discardStuck({ sessionId });
@@ -64,6 +69,9 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onM
   useEffect(() => {
     clearLocal();
     return () => {
+      epoch.current += 1;
+      startController.current?.abort();
+      startController.current = null;
       if (activeRequest.current) void window.hobbes.cancelStuck({ requestId: activeRequest.current });
       if (session.current) void window.hobbes.discardStuck({ sessionId: session.current });
       activeRequest.current = null;
@@ -84,11 +92,13 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onM
     setError(null);
     const requestId = crypto.randomUUID();
     const sessionId = crypto.randomUUID();
+    const controller = new AbortController();
+    startController.current = controller;
     activeRequest.current = requestId;
     activityRequest.current = requestId;
     session.current = sessionId;
     try {
-      const started = await onStart(documentId, selection, difficulty.trim(), requestId, sessionId);
+      const started = await onStart(documentId, selection, difficulty.trim(), requestId, sessionId, controller.signal);
       if (activeRequest.current === requestId) {
         setQuestion(started);
         void onMemoryChanged().catch(() => undefined);
@@ -100,6 +110,7 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onM
         setError(presentStuckError(cause, "无法开始交流，请重试。"));
       }
     } finally {
+      if (startController.current === controller) startController.current = null;
       if (activeRequest.current === requestId) {
         activeRequest.current = null;
         setBusy(false);
@@ -132,16 +143,19 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onM
   };
 
   const save = async (): Promise<void> => {
-    if (!draft) return;
+    if (!draft || busy) return;
+    const saveEpoch = epoch.current;
     setBusy(true);
     setError(null);
     try {
       const result = await window.hobbes.saveStuck({ sessionId: draft.sessionId, draftId: draft.draftId });
+      if (epoch.current !== saveEpoch) return;
       session.current = null;
       onSaved(result);
       void onMemoryChanged().catch(() => undefined);
       clearLocal();
     } catch (cause) {
+      if (epoch.current !== saveEpoch) return;
       setError(presentStuckError(cause, "无法保存文边标注，请重试。"));
       setBusy(false);
     }

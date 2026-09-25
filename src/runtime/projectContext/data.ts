@@ -206,34 +206,59 @@ function fragment(document: Document, characters: string[], start: number, end: 
   };
 }
 
-export function findMatches(document: Document, query: string, before: number, after: number) {
+export function findMatches(document: Document, options: {
+  query: string;
+  before: number;
+  after: number;
+  offset: number;
+  limit: number;
+}) {
+  const { query, before, after, offset, limit } = options;
+  const items: Record<string, unknown>[] = [];
+  let skipped = 0;
+  if (!query) return { items, skipped, hasMore: false };
   const text = getDocumentText(document.content);
   const paragraphs = projectManuscriptParagraphs(document.content);
-  const results: Record<string, unknown>[] = [];
-  if (!query) return results;
+  const characters = [...text];
+  const codePointOffsets = new Uint32Array(text.length + 1);
+  let utf16Offset = 0;
+  for (const [index, character] of characters.entries()) {
+    codePointOffsets[utf16Offset] = index;
+    utf16Offset += character.length;
+  }
+  codePointOffsets[text.length] = characters.length;
+  let paragraphStart = 0;
+  let paragraphEnd = 0;
   // Match against the original string: lowercasing can expand a Unicode
   // character (for example İ) and shift all subsequent source coordinates.
   for (const match of text.matchAll(new RegExp(escapeRegExp(query), "giu"))) {
+    if (skipped < offset) { skipped += 1; continue; }
+    if (items.length >= limit) return { items, skipped, hasMore: true };
     const index = match.index;
-    const matchStart = utf16OffsetToCodePointOffset(text, index);
-    const matchEnd = utf16OffsetToCodePointOffset(text, index + match[0].length);
+    const matchStart = codePointOffsets[index];
+    const matchEnd = codePointOffsets[index + match[0].length];
     const start = Math.max(0, matchStart - before);
-    const end = Math.min([...text].length, matchEnd + after);
-    results.push({
+    const end = Math.min(characters.length, matchEnd + after);
+    // Matches advance monotonically, so each paragraph boundary is visited once.
+    while (paragraphStart < paragraphs.length && paragraphs[paragraphStart].endChar <= matchStart) paragraphStart += 1;
+    paragraphEnd = Math.max(paragraphEnd, paragraphStart);
+    while (paragraphEnd < paragraphs.length && paragraphs[paragraphEnd].startChar < matchEnd) paragraphEnd += 1;
+    const overlapsParagraph = paragraphStart < paragraphEnd;
+    items.push({
       documentId: document.id,
       title: document.title,
       revision: document.revision,
       matchStart,
       matchEnd,
-      startParagraph: paragraphs.find((paragraph) => paragraph.endChar > matchStart && paragraph.startChar < matchEnd)?.number ?? null,
-      endParagraph: paragraphs.findLast((paragraph) => paragraph.endChar > matchStart && paragraph.startChar < matchEnd)?.number ?? null,
+      startParagraph: overlapsParagraph ? paragraphs[paragraphStart].number : null,
+      endParagraph: overlapsParagraph ? paragraphs[paragraphEnd - 1].number : null,
       paragraphCount: paragraphs.length,
       excerptStart: start,
       excerptEnd: end,
-      excerpt: sliceCodePoints(text, start, end)
+      excerpt: characters.slice(start, end).join("")
     });
   }
-  return results;
+  return { items, skipped, hasMore: false };
 }
 
 export function sliceCodePoints(text: string, start: number, end: number): string {

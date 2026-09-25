@@ -4,6 +4,7 @@ export type SaveState = "saved" | "saving" | "error";
 export type SaveStatus = { state: SaveState; error?: string };
 
 type Entry = {
+  projectId: string;
   revision: number;
   baseContent: DocumentContent;
   content: DocumentContent;
@@ -34,6 +35,7 @@ export class DocumentSaveQueue {
     const existing = this.entries.get(document.id);
     if (existing?.running || existing?.dirty) return;
     this.entries.set(document.id, {
+      projectId: document.projectId,
       revision: document.revision,
       baseContent: document.content,
       content: document.content,
@@ -101,10 +103,12 @@ export class DocumentSaveQueue {
           return;
         }
         const saved = result.document;
-        if (saved.revision !== expectedRevision + 1 && saved.revision !== expectedRevision) {
-          throw new Error(
-            `Invalid saved revision for ${id}: expected ${expectedRevision + 1}, received ${saved.revision}`
-          );
+        // A compatible conflict can advance by more than one revision. The
+        // service's success must still identify this exact submitted buffer.
+        if (saved.id !== id || saved.projectId !== entry.projectId ||
+            !Number.isInteger(saved.revision) || saved.revision < expectedRevision ||
+            JSON.stringify(saved.content) !== JSON.stringify(content)) {
+          throw new Error(`Invalid saved document response for ${id}`);
         }
         entry.revision = saved.revision;
         entry.baseContent = saved.content;

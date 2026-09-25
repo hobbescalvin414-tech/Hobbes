@@ -139,6 +139,9 @@ export class RuntimeToolExecutor {
         await append("tool/completed", result as unknown as JsonValue);
         emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "ok" });
       } catch (cause) {
+        // The call already has a canonical result. A Journal/publication failure
+        // must fail the Invocation, not turn a completed effect into a second result.
+        if (trace.some((entry) => entry.callId === call.callId) && !signal.aborted) throw cause;
         if (signal.aborted) {
           if (trace.some((entry) => entry.callId === call.callId)) {
             throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");

@@ -80,6 +80,28 @@ async function collect(
 }
 
 describe("DeepSeekChatAdapter", () => {
+  it.each([
+    { name: "tool after DONE", afterDone: true, tail: { choices: [{ delta: { tool_calls: [{ index: 1, id: "late", function: { name: "read_context", arguments: "{}" } }] } }] } },
+    { name: "text after finish", afterDone: false, tail: { choices: [{ delta: { content: "late" } }] } },
+    { name: "arguments after finish", afterDone: false, tail: { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: "{}" } }] } }] } },
+    { name: "duplicate finish", afterDone: false, tail: { choices: [{ delta: {}, finish_reason: "tool_calls" }] } },
+    { name: "duplicate DONE", afterDone: true, tail: "[DONE]" }
+  ].flatMap((sample) => [true, false].map((splitChunks) => ({ ...sample, splitChunks }))))("rejects $name atomically (split chunks: $splitChunks)", async ({ afterDone, tail, splitChunks }) => {
+    const first = { choices: [{ delta: { tool_calls: [{ index: 0, id: "read", function: { name: "read_context", arguments: "{}" } }] }, finish_reason: "tool_calls" }] };
+    const frames = [first, ...(afterDone ? ["[DONE]"] : []), tail, ...(!afterDone ? ["[DONE]"] : [])];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(new ReadableStream({
+      start(controller) {
+        const encoded = frames.map((frame) => `data: ${typeof frame === "string" ? frame : JSON.stringify(frame)}\n\n`);
+        for (const chunk of splitChunks ? encoded : [encoded.join("")]) controller.enqueue(new TextEncoder().encode(chunk));
+        controller.close();
+      }
+    }), { headers: { "content-type": "text/event-stream" } }));
+    const adapter = new DeepSeekChatAdapter({ baseURL: "https://example.invalid", model: "deepseek-chat", apiKey: "synthetic" }, fetcher);
+    const events = await collect(adapter);
+    expect(events).toEqual([{ type: "transport-error", error: expect.objectContaining({ code: "provider-contract", retryable: false }) }]);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("classifies HTTP 402 as billing and does not retry or expose the response body", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("private billing response", { status: 402 }));
     const adapter = new DeepSeekChatAdapter({ baseURL: "https://example.invalid", model: "deepseek-v4-pro", apiKey: "secret", maxRetries: 3 }, fetcher);

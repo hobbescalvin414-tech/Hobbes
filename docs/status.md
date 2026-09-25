@@ -4,7 +4,7 @@ This file records the current candidate state. Protected long-term direction liv
 
 ## Status
 
-The current candidate adds device-level “模型与隐私” settings, safeStorage migration, and native OpenAI, Qwen, Doubao and Anthropic adapters while retaining DeepSeek and the existing writing/Runtime features. The latest verification is **568 automated tests passed, 6 manual Provider tests skipped**, with TypeScript, ESLint, production build and diff checks passing. An isolated Electron smoke opened the settings UI and confirmed synthetic manuscript creation/save/read with no model configured and network disabled. See `model-settings.md` for exact candidates, architecture, migration and privacy boundaries.
+The current candidate adds device-level “模型与隐私” settings, safeStorage migration, and native OpenAI, Qwen, Doubao and Anthropic adapters while retaining DeepSeek and the existing writing/Runtime features. The latest architecture-audit verification is **619 automated tests passed, 6 manual Provider tests skipped**, with TypeScript, ESLint, production build and diff checks passing. An isolated Electron smoke opened the settings UI and confirmed synthetic manuscript creation/save/read with no model configured and network disabled. See `model-settings.md` for exact candidates, architecture, migration and privacy boundaries.
 
 The new adapters have synthetic protocol/Runtime coverage, not real-account acceptance. No actual API keys, author project data or live Provider requests were used in this increment. OS key-store access and cross-platform behavior remain manual acceptance. Earlier DeepSeek/Memory/cruising verification below is historical evidence; it does not validate the new adapters. The candidate is not yet a fully accepted release.
 
@@ -213,3 +213,11 @@ Three subagents reviewed model UI lifecycle, activation/persistence/cruise and P
 ### Author acceptance and local integration (2026-09-25)
 
 After the consolidated activation fixes were started against the original database, the author reported no further issues and explicitly approved merging this increment into local main. This records acceptance of the exercised configuration and cruising flow; it does not claim live validation of every Provider/model or cross-platform safeStorage behavior. Automated verification remains 568 passing tests with 6 intentionally skipped manual Provider cases. Real project contents and credentials are not part of the commit.
+
+### Architecture health audit (2026-09-25)
+
+An isolated `fix/architecture-audit` worktree adds correctness repairs to saving, legacy Memory rollback reconciliation, Stuck cancellation, relay response conversion, Runtime protocol completion, paginated manuscript search and Renderer lifecycle handling. The initial baseline was 568 passing tests and 6 skipped manual Provider cases; the current full gate is 619 passing tests and 6 skipped, with typecheck, lint, build and diff checks passing. See `architecture-audit.md` for findings, reproductions, independent review and limits. No real manuscript database, API key or model configuration was read or modified. The author explicitly deferred changing unsaved-review restoration after a project switch.
+
+### Architecture audit author acceptance (2026-09-25)
+
+After closing the prior process, the author requested starting the repaired audit build against the existing database and model configuration, then accepted the exercised behavior and explicitly authorized merging into local main and pushing to GitHub. This is acceptance of the author-tested flow, not a claim of exhaustive Provider, OS key-store, IME or cross-platform validation. Automated verification remains 619 passing tests and 6 skipped manual Provider cases. No manuscript or credential files are included in the commit.

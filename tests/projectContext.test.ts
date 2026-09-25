@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Annotation } from "../src/domain/annotation";
 import type { Document, DocumentContent } from "../src/domain/document";
 import type { ProjectData } from "../src/domain/project";
@@ -603,6 +603,59 @@ describe("project read tools", () => {
       ok: false,
       code: "stale-cursor"
     });
+  });
+
+  it("stops scanning after one page and its lookahead match", async () => {
+    const data = fixture();
+    data.documents[1].content = content("他".repeat(100));
+    data.documents[0].content = content("他".repeat(100));
+    const exec = RegExp.prototype.exec;
+    let matchesScanned = 0;
+    const spy = vi.spyOn(RegExp.prototype, "exec").mockImplementation(function (this: RegExp, value: string) {
+      if (this.source === "他") matchesScanned += 1;
+      return exec.call(this, value);
+    });
+    try {
+      const result = await runPage(new MutableReader(data), "search_manuscript", { query: "他", limit: 1 });
+      expect(result.items).toHaveLength(1);
+      expect(result.complete).toBe(false);
+      expect(matchesScanned).toBe(2);
+    } finally { spy.mockRestore(); }
+  });
+
+  it("keeps pagination across chapters and exact case-insensitive Unicode excerpts", async () => {
+    const data = fixture();
+    data.documents[1].content = content("İ🌊Lake", "湖🌊", "结尾");
+    data.documents[0].content = content("lake LAKE");
+    const search = tool(new MutableReader(data), "search_manuscript");
+    const input = { query: "LAKE", limit: 2, contextBeforeChars: 0, contextAfterChars: 0 };
+    const first = await search.run(input, context()) as ContextPage;
+    expect(first).toMatchObject({ complete: false, items: [
+      { documentId: "chapter-1", excerpt: "Lake", matchStart: 2, matchEnd: 6, startParagraph: 1, endParagraph: 1 },
+      { documentId: "chapter-2", excerpt: "lake", matchStart: 0, matchEnd: 4 }
+    ] });
+    const second = await search.run({ ...input, cursor: first.nextCursor }, context()) as ContextPage;
+    expect(second).toMatchObject({ complete: true, items: [{ documentId: "chapter-2", excerpt: "LAKE", matchStart: 5, matchEnd: 9 }] });
+    expect(second.nextCursor).toBeUndefined();
+    const spanning = await search.run({ query: "湖🌊\n结", contextBeforeChars: 0, contextAfterChars: 0 }, context()) as ContextPage;
+    expect(spanning.items).toMatchObject([{ excerpt: "湖🌊\n结", matchStart: 7, matchEnd: 11, startParagraph: 2, endParagraph: 3 }]);
+  });
+
+  it("reads and searches all 200,000 code points across 40 synthetic chapters", async () => {
+    const data = fixture();
+    const text = `${"他".repeat(4_998)}🌊尾`;
+    data.documents = Array.from({ length: 40 }, (_, index) => document(`chapter-${index + 1}`, `第${index + 1}章`, index + 1, text, 7));
+    const reader = new MutableReader(data);
+    const full = await runPage(reader, "read_full_manuscript", {});
+    expect(full.items).toHaveLength(40);
+    expect(full.items.every((item) => (item as { text: string }).text.endsWith(text))).toBe(true);
+    const common = await runPage(reader, "search_manuscript", { query: "他", limit: 1, contextBeforeChars: 0, contextAfterChars: 0 });
+    expect(common).toMatchObject({ complete: false, items: [{ documentId: "chapter-1", excerpt: "他", matchStart: 0, matchEnd: 1 }] });
+    const endings = await runPage(reader, "search_manuscript", { query: "🌊尾", contextBeforeChars: 0, contextAfterChars: 0 });
+    expect(endings.complete).toBe(true);
+    expect(endings.items).toHaveLength(40);
+    expect(endings.items.every((item) => (item as { excerpt: string; matchStart: number; matchEnd: number }).excerpt === "🌊尾"
+      && (item as { matchStart: number }).matchStart === 4_998 && (item as { matchEnd: number }).matchEnd === 5_000)).toBe(true);
   });
 
   it("gives search hits usable natural paragraph and chapter locations", async () => {

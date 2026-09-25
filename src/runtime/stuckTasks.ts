@@ -13,15 +13,17 @@ const anchorSchema = z.object({
   quote: z.string().min(1)
 }).strict();
 
+const difficultySchema = z.string().min(1).max(20_000);
+
 const questionInputSchema = defineSchema("1", z.object({
-  difficulty: z.string().min(1).max(20_000),
+  difficulty: difficultySchema,
   selectedText: z.string().min(1).max(1_000_000),
   nearbyText: z.string().max(1_000_000),
   anchor: anchorSchema
 }).strict());
 
 const noteInputSchema = defineSchema("1", z.object({
-  difficulty: z.string().min(1).max(4_000),
+  difficulty: difficultySchema,
   selectedText: z.string().min(1).max(1_000_000),
   nearbyText: z.string().max(1_000_000),
   recognition: z.string().min(1).max(10_000),

@@ -88,6 +88,18 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   const activeStuck = new Map<string, { controller: AbortController; sessionId?: string; done: Promise<void> }>();
   const interactiveProjects = new Map<string, string>();
+  const releaseStuck = (sessionId: string): void => {
+    const projectId = interactiveProjects.get(sessionId);
+    interactiveProjects.delete(sessionId);
+    if (projectId) services.cruise.endInteractive(projectId);
+  };
+  const cancelStucks = async (): Promise<void> => {
+    const pending = [...activeStuck.values()];
+    for (const request of pending) request.controller.abort();
+    services.stuck.discardAll();
+    await Promise.all(pending.map((request) => request.done));
+    for (const sessionId of interactiveProjects.keys()) releaseStuck(sessionId);
+  };
   const runStuck = async <T>(requestId: string, sessionId: string | undefined, operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
     if (activeStuck.has(requestId)) throw new Error("Duplicate Stuck request ID");
     const controller = new AbortController();
@@ -97,8 +109,15 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     try {
       return await operation(controller.signal);
     } finally {
-      activeStuck.delete(requestId);
-      finish();
+      try {
+        if (controller.signal.aborted && sessionId) {
+          services.stuck.discard(sessionId);
+          releaseStuck(sessionId);
+        }
+      } finally {
+        activeStuck.delete(requestId);
+        finish();
+      }
     }
   };
   ipcMain.handle(channels.listProjects, (event) => {
@@ -112,7 +131,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.openProject, async (event, value: unknown) => {
     assertSender(event, window);
     const projectId = openProjectSchema.parse(value).projectId;
-    await cancelReviews();
+    await Promise.all([cancelReviews(), projectId !== services.project.lastOpened() ? cancelStucks() : Promise.resolve()]);
     await services.cruise.activate(projectId);
     const result = services.project.open(projectId);
     return result;
@@ -120,7 +139,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.createProject, async (event, value: unknown) => {
     assertSender(event, window);
     const input = createProjectSchema.parse(value);
-    await cancelReviews();
+    await Promise.all([cancelReviews(), cancelStucks()]);
     const result = services.project.create(input.template, input.projectTitle);
     await services.cruise.activate(result.project.id);
     return result;
@@ -193,10 +212,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.closeReady, async (event, value: unknown) => {
     assertSender(event, window);
     const input = closeReadySchema.parse(value);
-    const stuckRequests = [...activeStuck.values()];
-    for (const request of stuckRequests) request.controller.abort();
-    services.stuck.discardAll();
-    await Promise.all([cancelReviews(), ...stuckRequests.map((request) => request.done)]);
+    await Promise.all([cancelReviews(), cancelStucks()]);
     services.review.flushReports();
     const projectId = services.project.lastOpened();
     if (projectId) await services.cruise.deactivate(projectId);
@@ -232,24 +248,23 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     });
     const document = services.document.get(input.documentId);
     if (!document) throw new Error("Document not found");
-    await services.cruise.beginInteractive(document.projectId);
-    interactiveProjects.set(input.sessionId, document.projectId);
-    try {
-      return await runStuck(input.requestId, input.sessionId, async (signal) => {
-        try {
-          const result = await services.stuck.start(input, signal, (event) => projector.accept(event));
-          projector.finish();
-          return result;
-        } catch (error) {
-          projector.fail();
-          throw error;
-        }
-      });
-    } catch (error) {
-      interactiveProjects.delete(input.sessionId);
-      services.cruise.endInteractive(document.projectId);
-      throw error;
-    }
+    return runStuck(input.requestId, input.sessionId, async (signal) => {
+      let admitted = false;
+      try {
+        await services.cruise.beginInteractive(document.projectId);
+        admitted = true;
+        interactiveProjects.set(input.sessionId, document.projectId);
+        if (signal.aborted) throw new Error("Stuck cancelled");
+        const result = await services.stuck.start(input, signal, (event) => projector.accept(event));
+        if (signal.aborted) throw new Error("Stuck cancelled");
+        projector.finish();
+        return result;
+      } catch (error) {
+        projector.fail();
+        if (admitted) releaseStuck(input.sessionId);
+        throw error;
+      }
+    });
   });
   ipcMain.handle(channels.replyStuck, async (event, value: unknown) => {
     assertSender(event, window);
@@ -291,9 +306,10 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     assertSender(event, window);
     const sessionId = sessionSchema.parse(value).sessionId;
     services.stuck.discard(sessionId);
-    const projectId = interactiveProjects.get(sessionId);
-    interactiveProjects.delete(sessionId);
-    if (projectId) services.cruise.endInteractive(projectId);
+    const pending = [...activeStuck.values()].filter((request) => request.sessionId === sessionId);
+    for (const request of pending) request.controller.abort();
+    // An active request releases admission only after its workspace is closed.
+    if (pending.length === 0) releaseStuck(sessionId);
   });
   ipcMain.handle(channels.getMemory, (event, value: unknown) => {
     assertSender(event, window);
@@ -324,7 +340,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.cancelCruise, async (event, value: unknown) => {
     assertSender(event, window);
     const input = getCruiseSchema.parse(value);
-    await cancelReviews();
+    await Promise.all([cancelReviews(), cancelStucks()]);
     await services.cruise.deactivate(input.projectId);
   });
   ipcMain.handle(channels.getDeveloperLog, (event, value: unknown) => {

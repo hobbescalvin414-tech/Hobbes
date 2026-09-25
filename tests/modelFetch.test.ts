@@ -63,4 +63,18 @@ describe("custom model endpoint boundary", () => {
     await expect(relayModelFetch("https://relay.example/v1", { signal: AbortSignal.abort() })).rejects.toThrow("取消");
     expect(network.request).not.toHaveBeenCalled();
   });
+  it.each([600, 999])("contains a relay's invalid Fetch status %s inside the request promise", async (statusCode) => {
+    const req = Object.assign(new EventEmitter(), { end: vi.fn() });
+    const response = Object.assign(new PassThrough(), { statusCode, headers: {} });
+    let deliver!: () => void;
+    network.request.mockImplementationOnce((_url, _options, next) => {
+      deliver = () => next(response);
+      return req;
+    });
+    const pending = relayModelFetch("https://relay.example/v1");
+    const rejected = expect(pending).rejects.toThrow("模型服务响应无效");
+    expect(deliver).not.toThrow();
+    await rejected;
+    expect(response.destroyed).toBe(true);
+  });
 });

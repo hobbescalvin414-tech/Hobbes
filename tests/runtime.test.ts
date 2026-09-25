@@ -64,6 +64,34 @@ function runtime(provider: FakeProvider, journal: ExecutionJournal = new MemoryE
 const project = { projectId: "project", currentDocumentId: "chapter", currentDocumentRevision: 3 };
 
 describe("AgentRuntime", () => {
+  it.each(["success", "domain-rejection"] as const)("stops on Journal failure after a %s result without settling the call twice", async (outcome) => {
+    const provider = new FakeProvider([
+      toolCallEvents("read", "read_context", { query: "lake" }),
+      toolCallEvents("finish", "finish_test", { answer: "must not continue" })
+    ]);
+    const events: Parameters<ExecutionJournal["append"]>[0][] = [];
+    let failed = false;
+    const journal: ExecutionJournal = {
+      async append(event) {
+        events.push(structuredClone(event));
+        if (!failed && (event.type === "tool/completed" || event.type === "tool/rejected")) {
+          failed = true;
+          throw new Error("Journal persistence failed");
+        }
+      },
+      async read() { return events; }
+    };
+    const tool = readTool();
+    if (outcome === "domain-rejection") tool.validate = async () => ({ ok: false, code: "scope", message: "Rejected", retryableByModel: false });
+    const { runtime: agent } = runtime(provider, journal, tool);
+    await expect(agent.start(task(), { topic: "journal failure" }, project).result).rejects.toThrow("Journal persistence failed");
+    expect(provider.requests).toHaveLength(1);
+    expect(tool.run).toHaveBeenCalledTimes(outcome === "success" ? 1 : 0);
+    const results = events.filter((event) => event.type === "tool/completed" || event.type === "tool/rejected");
+    expect(results).toHaveLength(1);
+    expect(results[0].payload).toMatchObject({ callId: "read", status: outcome === "success" ? "ok" : "rejected" });
+  });
+
   it.each([
     { cause: new DomainError("memory-read-required", "请先读取 MEMORY.md。"), expected: { code: "memory-read-required", message: "请先读取 MEMORY.md。", retryableByModel: true } },
     { cause: new DomainError("memory-workspace-unavailable", "请停止 Memory 工作。", false), expected: { code: "memory-workspace-unavailable", message: "请停止 Memory 工作。", retryableByModel: false } },

@@ -60,13 +60,21 @@ export const relayModelFetch: typeof fetch = async (input, init) => {
       if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400) {
         response.destroy(); reject(new Error("中转站发生重定向，请直接填写最终 Base URL。")); return;
       }
-      const resultHeaders = new Headers();
-      for (const [key, value] of Object.entries(response.headers)) {
-        if (value !== undefined) resultHeaders.set(key, Array.isArray(value) ? value.join(", ") : value);
+      try {
+        const resultHeaders = new Headers();
+        for (const [key, value] of Object.entries(response.headers)) {
+          if (value !== undefined) resultHeaders.set(key, Array.isArray(value) ? value.join(", ") : value);
+        }
+        const status = response.statusCode ?? 502;
+        if (status < 200 || status > 599) throw new Error("Invalid response status");
+        if ([204, 205, 304].includes(status)) response.resume();
+        resolve(new Response([204, 205, 304].includes(status) ? null : Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers: resultHeaders }));
+      } catch {
+        // Node accepts some responses that Fetch cannot represent. Contain the
+        // conversion failure here rather than throwing out of the socket callback.
+        response.destroy();
+        reject(new Error("模型服务响应无效。"));
       }
-      const status = response.statusCode ?? 502;
-      if ([204, 205, 304].includes(status)) response.resume();
-      resolve(new Response([204, 205, 304].includes(status) ? null : Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers: resultHeaders }));
     });
     req.once("error", () => reject(new Error("无法连接模型服务。")));
     req.end(init?.body ?? undefined);

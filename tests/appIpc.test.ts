@@ -1,0 +1,83 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
+import { registerIpc } from "../src/main/ipc";
+import { channels } from "../src/shared/channels";
+import { MemoryStore } from "../src/storage/MemoryStore";
+import { DocumentService } from "../src/app/documentService";
+import { ProjectService } from "../src/app/projectService";
+import { CruiseController } from "../src/app/cruise";
+
+const handlers = vi.hoisted(() => new Map<string, (event: IpcMainInvokeEvent, value: unknown) => unknown>());
+vi.mock("electron", () => ({ ipcMain: { handle: (name: string, handler: (event: IpcMainInvokeEvent, value: unknown) => unknown) => handlers.set(name, handler) } }));
+const frame = {};
+const sender = { sender: { id: 1, mainFrame: frame }, senderFrame: frame } as IpcMainInvokeEvent;
+const invoke = (channel: string, value?: unknown) => handlers.get(channel)!(sender, value);
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((yes) => { resolve = yes; });
+  return { promise, resolve };
+}
+function setup() {
+  const store = new MemoryStore();
+  const project = store.openProject();
+  const cruise = new CruiseController(store, []);
+  const stuck = {
+    start: vi.fn(async (_input: unknown, signal?: AbortSignal) => {
+      if (signal?.aborted) throw new Error("Stuck cancelled");
+      return { sessionId: "session", recognition: "recognition", question: "question" };
+    }),
+    reply: vi.fn(), save: vi.fn(), discard: vi.fn(), discardAll: vi.fn()
+  };
+  const close = vi.fn();
+  const window = { webContents: { id: 1, isDestroyed: () => false, send: vi.fn() }, once: vi.fn() } as unknown as BrowserWindow;
+  registerIpc(window, {
+    project: new ProjectService(store), document: new DocumentService(store), cruise, stuck,
+    review: { flushReports: vi.fn() }
+  } as unknown as Parameters<typeof registerIpc>[1], close);
+  return { store, project, cruise, stuck, close };
+}
+const startInput = (documentId: string) => ({ documentId, requestId: "request", sessionId: "session", difficulty: "卡住了", from: 1, to: 2, quote: "字" });
+beforeEach(() => { handlers.clear(); vi.restoreAllMocks(); });
+
+describe("manuscript and Stuck IPC failure isolation", () => {
+  it.each(["cancel", "discard", "switch", "close"])("registers cancellation before cruise preemption: %s", async (action) => {
+    const h = setup();
+    const gate = deferred();
+    vi.spyOn(h.cruise, "beginInteractive").mockReturnValueOnce(gate.promise);
+    const end = vi.spyOn(h.cruise, "endInteractive");
+    const pending = Promise.resolve(invoke(channels.startStuck, startInput(h.project.documents[0].id)));
+    const outcome = pending.then(() => "started", () => "cancelled");
+    let transition: unknown;
+    if (action === "cancel") invoke(channels.cancelStuck, { requestId: "request" });
+    if (action === "discard") invoke(channels.discardStuck, { sessionId: "session" });
+    if (action === "switch") {
+      const next = h.store.createProject({ template: "single", projectTitle: "Next" });
+      transition = invoke(channels.openProject, { projectId: next.project.id });
+    }
+    if (action === "close") transition = invoke(channels.closeReady, { quit: true });
+    gate.resolve();
+    expect(await outcome).toBe("cancelled");
+    await transition;
+    expect(h.stuck.start).not.toHaveBeenCalled();
+    expect(end).toHaveBeenCalledExactlyOnceWith(h.project.project.id);
+  });
+
+  it("keeps committed manuscript saves successful when cruise status storage fails", async () => {
+    const h = setup();
+    await h.cruise.activate(h.project.project.id);
+    await h.cruise.updateSettings(h.project.project.id, "quiet", true);
+    vi.spyOn(h.store, "saveCruiseState").mockImplementation(() => { throw new Error("cruise unavailable"); });
+    const document = h.project.documents[0];
+    const content = { schemaVersion: 1, value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "新稿件" }] }] } };
+    const result = invoke(channels.saveDocument, { id: document.id, expectedRevision: document.revision, content });
+    expect(result).toMatchObject({ status: "saved", document: { content } });
+    expect(h.store.getDocument(document.id)?.content).toEqual(content);
+    await h.cruise.deactivate(h.project.project.id);
+  });
+
+  it("opens a manuscript when optional cruise initialization fails", async () => {
+    const h = setup();
+    vi.spyOn(h.store, "saveCruiseState").mockImplementation(() => { throw new Error("cruise unavailable"); });
+    await expect(invoke(channels.openProject, { projectId: h.project.project.id })).resolves.toMatchObject({ project: h.project.project });
+  });
+});

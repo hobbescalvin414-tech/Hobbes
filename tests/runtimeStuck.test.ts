@@ -58,6 +58,26 @@ function multiToolCallEvents(calls: Array<{ callId: string; toolName: string; in
 }
 
 describe("RuntimeStuckService", () => {
+  it.each([4_001, 20_000])("continues a question with an accepted %i-character difficulty", async (length) => {
+    const { store, provider, service } = setup([
+      toolCallEvents("question", "present_stuck_question", { recognition: "这里有停顿。", question: "为什么停下？" }),
+      toolCallEvents("note", "propose_marginal_note", { note: "保留这个停顿。" })
+    ]);
+    const document = store.openProject().documents[0];
+    const difficulty = "难".repeat(length);
+    const question = await service.start({ documentId: document.id, from: 1, to: 6, quote: "从这里开始", difficulty });
+    await expect(service.reply(question.sessionId, "为了等待。")).resolves.toMatchObject({ draft: { text: "保留这个停顿。" } });
+    expect(provider.requests).toHaveLength(2);
+    expect(JSON.stringify(provider.requests[1].messages)).toContain(difficulty);
+  });
+
+  it("rejects a difficulty beyond the accepted limit before requesting the Provider", async () => {
+    const { store, provider, service } = setup([]);
+    const document = store.openProject().documents[0];
+    await expect(service.start({ documentId: document.id, from: 1, to: 6, quote: "从这里开始", difficulty: "难".repeat(20_001) })).rejects.toThrow();
+    expect(provider.requests).toHaveLength(0);
+  });
+
   it("can recover an unread empty index and commit the first real Memory without bypassing read-before-write", async () => {
     const index = "# 项目 Memory\n\n- [节奏](rhythm.md)\n";
     const { store, provider, service } = setup([

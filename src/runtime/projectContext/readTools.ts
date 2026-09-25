@@ -225,12 +225,20 @@ function searchTool(reader: ProjectContextReader): ToolDefinition<unknown, unkno
     const offset = parseCursor(input.cursor, "search_manuscript", context.project.projectId, fingerprint)?.offset ?? 0;
     const before = input.contextBeforeChars ?? 300;
     const after = input.contextAfterChars ?? 300;
-    const matches = selected.flatMap((document) => findMatches(document, query, before, after)
-      .map((match) => ({ ...match, ...chapterPosition(data, document) })));
     const limit = input.limit ?? DEFAULT_PAGE_SIZE;
-    const items = matches.slice(offset, offset + limit);
+    const items: Record<string, unknown>[] = [];
+    let remainingOffset = offset;
+    let complete = true;
+    for (const document of selected) {
+      const result = findMatches(document, { query, before, after, offset: remainingOffset, limit: limit - items.length });
+      remainingOffset -= result.skipped;
+      if (result.items.length > 0) {
+        const position = chapterPosition(data, document);
+        items.push(...result.items.map((match) => ({ ...match, ...position })));
+      }
+      if (result.hasMore) { complete = false; break; }
+    }
     const nextOffset = offset + items.length;
-    const complete = nextOffset >= matches.length;
     return page(items, complete ? undefined : makeCursor({
       version: 1, tool: "search_manuscript", projectId: context.project.projectId, fingerprint, offset: nextOffset, query
     }), [structureVersion(data), ...selected.map(documentVersion)], !complete);

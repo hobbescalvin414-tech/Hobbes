@@ -74,6 +74,40 @@ describe("cruising foundation", () => {
     controller.endInteractive(projectId);
   });
 
+  it("contains timer-time storage failures and resumes only after another successful save", async () => {
+    const store = new MemoryStore();
+    const projectId = store.listProjects()[0].id;
+    const clock = new TestClock();
+    const run = vi.fn(async () => "no-change" as const);
+    const controller = new CruiseController(store, [{ id: "memory", version: 1, activity: "reading", shouldRun: () => true, run }], undefined, clock);
+    await controller.activate(projectId);
+    await controller.updateSettings(projectId, "quiet", true);
+    controller.noteSuccessfulSave(projectId);
+    const load = vi.spyOn(store, "getProject").mockImplementationOnce(() => { throw new Error("snapshot unavailable"); });
+    clock.advance(15_000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(run).not.toHaveBeenCalled();
+    expect(clock.timers.size).toBe(0);
+    load.mockRestore();
+    controller.noteSuccessfulSave(projectId);
+    expect(clock.timers.size).toBe(1);
+    await controller.deactivate(projectId);
+  });
+
+  it("isolates diagnostic and status observers from writing and interaction admission", async () => {
+    const store = new MemoryStore();
+    const projectId = store.listProjects()[0].id;
+    const clock = new TestClock();
+    const controller = new CruiseController(store, [], undefined, clock, () => { throw new Error("diagnostics unavailable"); });
+    await controller.activate(projectId);
+    expect(() => controller.subscribe(() => { throw new Error("renderer gone"); })).not.toThrow();
+    await controller.updateSettings(projectId, "quiet", true);
+    expect(() => controller.noteSuccessfulSave(projectId)).not.toThrow();
+    await controller.beginInteractive(projectId);
+    expect(() => controller.endInteractive(projectId)).not.toThrow();
+    await controller.deactivate(projectId);
+  });
+
   it("defaults each project to off and requires the first privacy and cost confirmation", () => {
     const store = new MemoryStore();
     const projectId = store.listProjects()[0].id;

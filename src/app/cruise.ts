@@ -70,18 +70,24 @@ export class CruiseController {
     await this.cancel("Project changed");
     if (projectId) {
       this.log(projectId, "scheduler.project-activated", "巡航调度已连接当前项目");
-      if (!this.initializedProjects.has(projectId)) {
-        const state = this.store.getCruiseState(projectId);
-        this.store.saveCruiseState({ ...state, lastStatus: this.store.getCruiseSettings(projectId).mode === "off" ? "disabled" : "idle", sessionRunCount: 0 });
-        this.initializedProjects.add(projectId);
+      try {
+        if (!this.initializedProjects.has(projectId)) {
+          const state = this.store.getCruiseState(projectId);
+          this.store.saveCruiseState({ ...state, lastStatus: this.store.getCruiseSettings(projectId).mode === "off" ? "disabled" : "idle", sessionRunCount: 0 });
+          this.initializedProjects.add(projectId);
+        }
+        this.emit(this.view(projectId));
+      } catch {
+        this.schedulingFailed(projectId);
       }
-      this.emit(this.view(projectId));
     }
   }
 
   subscribe(listener: (status: CruiseStatusView) => void): () => void {
     this.listeners.add(listener);
-    if (this.activeProjectId) listener(this.view(this.activeProjectId));
+    if (this.activeProjectId) {
+      try { listener(this.view(this.activeProjectId)); } catch { /* Optional status projection. */ }
+    }
     return () => this.listeners.delete(listener);
   }
 
@@ -93,7 +99,7 @@ export class CruiseController {
   modelChanged(): void {
     this.clearTimer();
     if (this.activeProjectId) {
-      this.emit(this.view(this.activeProjectId));
+      try { this.emit(this.view(this.activeProjectId)); } catch { /* Optional status projection. */ }
       this.schedule(this.activeProjectId);
     }
   }
@@ -137,7 +143,9 @@ export class CruiseController {
     this.log(projectId, "scheduler.save-blocked", "正文保存失败，暂停新巡航", undefined, "warning");
     if (projectId === this.activeProjectId) {
       this.clearTimer();
-      if (!this.running) this.saveState(projectId, "idle");
+      if (!this.running) {
+        try { this.saveState(projectId, "idle"); } catch { this.schedulingFailed(projectId); }
+      }
     }
   }
 
@@ -184,7 +192,9 @@ export class CruiseController {
     this.systemAvailable = available;
     if (!available) {
       void this.cancel("System is unavailable for background work");
-      if (this.activeProjectId) this.saveState(this.activeProjectId, "idle");
+      if (this.activeProjectId) {
+        try { this.saveState(this.activeProjectId, "idle"); } catch { this.schedulingFailed(this.activeProjectId); }
+      }
     }
     else if (this.activeProjectId) this.schedule(this.activeProjectId);
   }
@@ -201,16 +211,27 @@ export class CruiseController {
 
   private schedule(projectId: string): void {
     this.clearTimer();
-    if (!this.canSchedule(projectId)) return;
-    const state = this.store.getCruiseState(projectId);
-    const cooldownDelay = state.nextEligibleAt ? Math.max(0, Date.parse(state.nextEligibleAt) - this.clock.now()) : 0;
-    const delayMs = Math.max(this.timing.pauseMs, cooldownDelay);
-    this.saveState(projectId, "waiting");
-    this.log(projectId, "scheduler.waiting", `巡航将在 ${formatDelay(delayMs)} 后检查`, {
-      delayMs,
-      nextEligibleAt: state.nextEligibleAt ?? null
-    });
-    this.timer = this.clock.setTimeout(() => { void this.runNext(projectId); }, delayMs);
+    try {
+      if (!this.canSchedule(projectId)) return;
+      const state = this.store.getCruiseState(projectId);
+      const cooldownDelay = state.nextEligibleAt ? Math.max(0, Date.parse(state.nextEligibleAt) - this.clock.now()) : 0;
+      const delayMs = Math.max(this.timing.pauseMs, cooldownDelay);
+      this.saveState(projectId, "waiting");
+      this.log(projectId, "scheduler.waiting", `巡航将在 ${formatDelay(delayMs)} 后检查`, {
+        delayMs,
+        nextEligibleAt: state.nextEligibleAt ?? null
+      });
+      this.timer = this.clock.setTimeout(() => {
+        void this.runNext(projectId).catch(() => this.schedulingFailed(projectId));
+      }, delayMs);
+    } catch {
+      this.schedulingFailed(projectId);
+    }
+  }
+
+  private schedulingFailed(projectId: string): void {
+    if (this.activeProjectId === projectId) this.clearTimer();
+    this.log(projectId, "scheduler.unavailable", "巡航暂不可用，正文仍可编辑和保存", undefined, "warning");
   }
 
   private async runNext(projectId: string): Promise<void> {
@@ -247,7 +268,9 @@ export class CruiseController {
       if (!this.interactiveProjectId && this.activeProjectId === projectId && this.savedProjects.has(projectId)) this.schedule(projectId);
     });
     this.running = { projectId, controller, done };
-    this.longTimer = this.clock.setTimeout(() => this.emit(this.view(projectId, "thinking")), this.timing.longWorkMs);
+    this.longTimer = this.clock.setTimeout(() => {
+      try { this.emit(this.view(projectId, "thinking")); } catch { /* Optional activity projection. */ }
+    }, this.timing.longWorkMs);
     await done;
   }
 
@@ -313,9 +336,15 @@ export class CruiseController {
     return { ...state, mode: settings.mode, activity: resolved, label: activityLabel(resolved) };
   }
 
-  private emit(status: CruiseStatusView): void { for (const listener of this.listeners) listener(status); }
+  private emit(status: CruiseStatusView): void {
+    for (const listener of this.listeners) {
+      try { listener(status); } catch { /* Observers cannot change scheduling or save results. */ }
+    }
+  }
   private log(projectId: string, type: string, summary: string, detail?: JsonValue, level?: CruiseDebugEvent["level"], invocationId?: string): void {
-    this.debug?.({ occurredAt: new Date(this.clock.now()).toISOString(), projectId, type, summary, detail, level, invocationId });
+    try {
+      this.debug?.({ occurredAt: new Date(this.clock.now()).toISOString(), projectId, type, summary, detail, level, invocationId });
+    } catch { /* Diagnostics are best-effort. */ }
   }
   private clearTimer(): void { if (this.timer) this.clock.clearTimeout(this.timer); this.timer = null; }
   private clearLongTimer(): void { if (this.longTimer) this.clock.clearTimeout(this.longTimer); this.longTimer = null; }
