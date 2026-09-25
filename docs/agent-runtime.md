@@ -138,3 +138,9 @@ Sharp-review Task version 3 also supports author-directed revision. Its input in
 DeepSeek `/models` provides identifiers, not context capacities. Verified model profiles supply V4 Pro/Flash’s 1,000,000-token window; explicit deployment limits override the window. The requested default output allowance is 64,000, separate from the published 384,000 maximum. Unknown DeepSeek model names need explicit context and output limits. Other compatible providers continue to require explicit capabilities.
 
 Empty Memory guidance permits reading the existing index when the task has new durable information to save. Known domain errors distinguish missing prerequisite reads, unavailable conflict views, invalid edits, and capacity constraints, and tell the model how to correct them. Unknown exceptions remain generic; model-visible messages do not expose arbitrary internal exception details.
+
+## Native adapters and fixed invocation binding (2026-09-24)
+
+DeepSeek, OpenAI Responses, Anthropic Messages, Qwen Chat and Doubao Chat now attach through the same canonical Runtime. A main-process runner captures the Provider synchronously before starting an Invocation; neither later tool requests nor compaction consult a mutable active Provider. Stuck continuation and report revision remain separate Invocations with explicit product state only.
+
+Adapters can submit a complete ordered `opaque-block` JSON payload, owned by the exact Provider/model/API. These values are never stringified into reasoning deltas, Journal content or ordinary compaction text. Private state is retained or removed with its complete assistant/tool unit. Native invalid function argument strings still receive same-call-ID Runtime errors; incomplete wire envelopes fail atomically. The existing terminal, scope, Evidence and Memory authority rules remain in force. See `model-settings.md` for model-specific contracts and acceptance.

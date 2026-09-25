@@ -11,6 +11,8 @@ import type { CruiseDisclosure } from "../domain/cruise";
 import type { DeveloperLog } from "./developerLog";
 import type { RuntimeReviewService } from "../app/runtimeReview";
 import { registerReviewIpc } from "./reviewIpc";
+import { registerModelSettingsIpc } from "./modelSettingsIpc";
+import type { ModelSettingsService } from "./modelSettingsService";
 import { exportManuscriptSchema, type ExportManuscriptInput, type ExportResult } from "../shared/export";
 import { channels } from "../shared/channels";
 import type { StuckDraft, StuckQuestion, StuckSaveResult } from "../shared/stuck";
@@ -65,6 +67,7 @@ type Services = {
   storyInfo: StoryInfoService;
   cruise: CruiseController;
   cruiseDisclosure: CruiseDisclosure;
+  modelSettings?: ModelSettingsService;
   developerLog?: DeveloperLog;
   review: RuntimeReviewService;
   exportManuscript: (input: ExportManuscriptInput) => Promise<ExportResult>;
@@ -77,6 +80,7 @@ function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
 }
 
 export function registerIpc(window: BrowserWindow, services: Services, closeWindow: (quit: boolean) => void): void {
+  if (services.modelSettings) registerModelSettingsIpc(window, services.modelSettings);
   const cancelReviews = registerReviewIpc(window, services.review, services.cruise);
   ipcMain.handle(channels.exportManuscript, (event, value: unknown) => {
     assertSender(event, window);
@@ -303,12 +307,15 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.getCruiseSettings, (event, value: unknown) => {
     assertSender(event, window);
     const { projectId } = getCruiseSchema.parse(value);
-    return { settings: services.cruise.settings(projectId), disclosure: services.cruiseDisclosure };
+    return { settings: services.cruise.settings(projectId), disclosure: services.modelSettings?.disclosure() ?? services.cruiseDisclosure };
   });
   ipcMain.handle(channels.updateCruiseSettings, async (event, value: unknown) => {
     assertSender(event, window);
     const input = updateCruiseSettingsSchema.parse(value);
-    return services.cruise.updateSettings(input.projectId, input.mode, input.confirmed, input.intervalMinutes);
+    const update = () => services.cruise.updateSettings(input.projectId, input.mode, input.confirmed, input.intervalMinutes);
+    return input.mode === "quiet" && services.modelSettings
+      ? services.modelSettings.updateCruise(input.expectedModelRevision, update)
+      : update();
   });
   ipcMain.handle(channels.getCruiseStatus, (event, value: unknown) => {
     assertSender(event, window);

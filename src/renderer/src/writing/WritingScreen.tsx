@@ -17,7 +17,7 @@ import { ManuscriptFlow } from "./ManuscriptFlow";
 import { WorkspaceTools } from "../side/WorkspaceTools";
 import { WritingHeader } from "./WritingHeader";
 
-export function WritingScreen({ data, active, annotations, counts, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
+export function WritingScreen({ data, active, annotations, counts, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
   data: ProjectData;
   active: Document;
   annotations: Annotation[];
@@ -41,6 +41,7 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
   onCruiseMode(mode: CruiseMode): void;
   onCruiseInterval(): void;
   onOpenDeveloper(): void;
+  onOpenModelSettings(): void;
   onSelectDocument(document: Document): void;
   onCreateDocument(): void;
   onTrashDocument(document: Document): void;
@@ -113,7 +114,7 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
       onClose={onCloseSidebar}
       onResize={onResizeSidebar}
     >{{
-      tools: <WorkspaceTools onQuit={onQuit} closing={closing} onSelect={onSelectSidebar} onStory={onOpenStory} onExport={onOpenExport} onTrash={onOpenTrash} onDeveloper={onOpenDeveloper} developerAvailable={developerAvailable} preferences={preferences} onPreferenceChange={onPreferenceChange} cruiseMode={cruiseMode} onCruiseMode={onCruiseMode} onCruiseInterval={onCruiseInterval} />,
+      tools: <WorkspaceTools onModelSettings={onOpenModelSettings} onQuit={onQuit} closing={closing} onSelect={onSelectSidebar} onStory={onOpenStory} onExport={onOpenExport} onTrash={onOpenTrash} onDeveloper={onOpenDeveloper} developerAvailable={developerAvailable} preferences={preferences} onPreferenceChange={onPreferenceChange} cruiseMode={cruiseMode} onCruiseMode={onCruiseMode} onCruiseInterval={onCruiseInterval} />,
       review: reviewPanel,
       annotations: <AnnotationPanel
         annotations={annotations}

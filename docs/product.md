@@ -154,3 +154,15 @@ Recognition must be precise and grounded, not a mandatory praise template. One g
 ### Long reads and current Memory
 
 Full manuscript and chapter reads can be large and remain complete when delivered to Hobbes. It may choose chapter or natural-paragraph batches; the Runtime compresses old reading history when needed and never substitutes a prefix for newly requested prose. A result that cannot fit the model window fails explicitly. Memory produced by cruising becomes visible without reopening the project; opening its panel also refreshes it without disturbing unsaved writing.
+
+### Device model settings (2026-09-24)
+
+“模型与隐私” opens an independent panel from either the project entry page or function sidebar. One model configuration serves the device, with official Provider/model selection, a write-only saved key, optional official regional address, model discovery, synthetic capability testing and explicit save. A successful test is applied only by saving the same configuration. Changing configuration does not interrupt running model work or manuscript editing; future calls use the new configuration. Unknown/unverified models do not receive project content. Cruising requires a fresh disclosure confirmation after model activation. Key deletion stops new model tasks while existing invocations retain their frozen configuration, as stated in the panel. Dirty panel close and application exit require an explicit save/discard choice. See `model-settings.md`.
+
+### Relay configuration (2026-09-25)
+
+The author approved custom HTTPS relay Base URLs. The configuration page shows Base URL directly and asks the author to trust a new destination before sending credentials or model requests. The selected Provider determines the API dialect; the relay must pass the same capability check. Changing destinations requires a new key and verification, and the actual endpoint appears in cruise disclosure. Existing official endpoints and manuscript operations retain their behavior.
+
+### Model activation clarity (2026-09-25)
+
+The configuration page offers “检测并保存” as one explicit action. It sends the disclosed synthetic probe, then saves and enables only the exact draft that passed. The independent “保存配置” action remains available for unverified drafts and clearly labels that they cannot cruise yet. Failed or cancelled detection and subsequently edited drafts do not auto-save. Re-saving the same ready configuration does not revoke prior cruise consent.

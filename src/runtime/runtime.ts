@@ -8,6 +8,7 @@ import { MemoryContentReferenceStore, type RuntimeAuditEvent } from "./persisten
 import { RuntimeError } from "./runtimeError";
 import { RuntimeToolExecutor, sourceVersionsFrom, validateToolCall } from "./runtimeTools";
 import { createCostAccumulator, createUsageAccumulator } from "./usage";
+import { journalPayload, withoutPrivateContinuation } from "./modelHistory";
 import type {
   AssistantContentBlock,
   CanonicalMessage,
@@ -129,7 +130,7 @@ export class AgentRuntime {
     ): Promise<void> => {
       const event: ExecutionJournalEvent = {
         eventId: this.ids.next(), invocationId, sequence: ++sequence, version: 1,
-        occurredAt: new Date(this.clock.now()).toISOString(), type, payload
+        occurredAt: new Date(this.clock.now()).toISOString(), type, payload: journalPayload(type, payload)
       };
       await this.components.executionJournal.append(event);
       if (this.components.auditLog || this.components.traceSink) {
@@ -690,7 +691,10 @@ export class AgentRuntime {
         {
           id: this.ids.next(),
           role: "user",
-          content: [{ type: "text", text: JSON.stringify({ manifest: input.manifest, history: input.messages }) }]
+          content: [{ type: "text", text: JSON.stringify({
+            manifest: input.manifest,
+            history: input.messages.map(withoutPrivateContinuation)
+          }) }]
         }
       ],
       tools: [],
@@ -714,7 +718,7 @@ export class AgentRuntime {
     signal: AbortSignal,
     onProgress: (progress: ProviderProgress) => void
   ): Promise<AssembledResponse> {
-    const blocks = new Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; providerIndex?: number; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>();
+    const blocks = new Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; opaqueValue?: JsonValue; providerIndex?: number; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>();
     let finishReason: ProviderFinishReason | undefined;
     let responseId: string | undefined;
     let responseStarted = false;
@@ -768,7 +772,7 @@ export class AgentRuntime {
     const content: AssistantContentBlock[] = [...blocks.entries()].sort(([a], [b]) => a - b).map(([, block]) => {
       if (block.kind === "text") return { type: "text", text: block.text };
       if (block.kind === "reasoning") return { type: "reasoning", value: block.text };
-      if (block.kind === "opaque") return { type: "opaque", value: block.text };
+      if (block.kind === "opaque") return { type: "opaque", value: block.opaqueValue ?? block.text };
       let parsedInput: JsonValue | undefined;
       let parseError: { code: string; message: string } | undefined;
       try { parsedInput = JSON.parse(block.text) as JsonValue; }
@@ -801,7 +805,7 @@ export class AgentRuntime {
 
   private consumeEvent(
     event: ProviderEvent,
-    blocks: Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; providerIndex?: number; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>,
+    blocks: Map<number, { kind: "text" | "reasoning" | "tool-call" | "opaque"; text: string; opaqueValue?: JsonValue; providerIndex?: number; callId?: string; toolName?: string; toolStarted: boolean; ended: boolean }>,
     usage: UsageAccumulator,
     cost: CostAccumulator,
     response: (id?: string) => void,
@@ -809,6 +813,11 @@ export class AgentRuntime {
   ): void {
     switch (event.type) {
       case "response-start": response(event.providerResponseId); break;
+      case "opaque-block": {
+        if (blocks.has(event.index)) throw new RuntimeError("provider-contract", "Provider reused opaque block index");
+        blocks.set(event.index, { kind: "opaque", text: "", opaqueValue: structuredClone(event.value), toolStarted: false, ended: true });
+        break;
+      }
       case "block-start": {
         if (blocks.has(event.index)) throw new RuntimeError("provider-contract", `Provider reused block index ${event.index}`);
         blocks.set(event.index, { kind: event.block, text: "", toolStarted: false, ended: false });

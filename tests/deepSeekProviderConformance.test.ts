@@ -93,7 +93,7 @@ describe("OpenAI-compatible Provider conformance", () => {
     expect(body.messages[0]).toMatchObject({ role: "developer", content: "System rules" });
   });
 
-  it("preserves incremental reasoning as one canonical string", async () => {
+  it("keeps incremental reasoning private while completing and journaling the terminal", async () => {
     const adapter = new DeepSeekChatAdapter({
       baseURL: "https://api.deepseek.com",
       model: "deepseek-chat",
@@ -131,8 +131,9 @@ describe("OpenAI-compatible Provider conformance", () => {
     const assistant = (await journal.read(outcome.diagnostics.invocationId))
       .find((event) => event.type === "assistant/completed");
     expect(assistant?.payload).toMatchObject({
-      content: expect.arrayContaining([{ type: "reasoning", value: "firstsecond" }])
+      content: expect.arrayContaining([expect.objectContaining({ type: "tool_call", callId: "terminal" })])
     });
+    expect(JSON.stringify(await journal.read(outcome.diagnostics.invocationId))).not.toContain("firstsecond");
   });
 
   it("does not send canonical reasoning fields to a generic OpenAI-compatible provider", async () => {

@@ -103,6 +103,7 @@ export type ProviderEvent =
   | { type: "block-start"; index: number; block: "text" | "reasoning" | "tool-call" | "opaque" }
   | { type: "text-delta"; index: number; text: string }
   | { type: "reasoning-delta"; index: number; value: JsonValue }
+  | { type: "opaque-block"; index: number; value: JsonValue }
   | { type: "tool-call-start"; index: number; providerIndex?: number; callId?: string; toolName?: string }
   | { type: "tool-arguments-delta"; index: number; raw: string }
   | { type: "block-end"; index: number }

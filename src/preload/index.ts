@@ -101,6 +101,12 @@ function parseCruiseStatus(value: unknown): CruiseStatusView {
 }
 
 const api: HobbesApi = {
+  getModelSettings: () => ipcRenderer.invoke(channels.getModelSettings),
+  saveModelSettings: (input) => ipcRenderer.invoke(channels.saveModelSettings, input),
+  deleteModelKey: (input) => ipcRenderer.invoke(channels.deleteModelKey, input),
+  listModels: (input) => ipcRenderer.invoke(channels.listModels, input),
+  testModelSettings: (input) => ipcRenderer.invoke(channels.testModelSettings, input),
+  cancelModelTest: (input) => ipcRenderer.invoke(channels.cancelModelTest, input),
   exportManuscript: (input) => ipcRenderer.invoke(channels.exportManuscript, input),
   listReviewReports: (input) => ipcRenderer.invoke(channels.listReviewReports, input),
   saveReviewReport: (input) => ipcRenderer.invoke(channels.saveReviewReport, input),

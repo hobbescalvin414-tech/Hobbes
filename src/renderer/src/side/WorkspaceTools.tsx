@@ -3,12 +3,13 @@ import type { EditorPreferences } from "../../../domain/preferences";
 import { PreferenceSelect } from "../writing/PreferenceSelect";
 import type { SidebarTab } from "./RightSidebar";
 
-export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDeveloper, developerAvailable, preferences, onPreferenceChange, cruiseMode, onCruiseMode, onCruiseInterval, onQuit, closing }: {
+export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDeveloper, onModelSettings, developerAvailable, preferences, onPreferenceChange, cruiseMode, onCruiseMode, onCruiseInterval, onQuit, closing }: {
   onSelect(tab: SidebarTab): void;
   onStory(): void;
   onExport(): void;
   onTrash(): void;
   onDeveloper(): void;
+  onModelSettings(): void;
   developerAvailable: boolean;
   preferences: EditorPreferences;
   onPreferenceChange(value: EditorPreferences): void;
@@ -50,6 +51,7 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
         <PreferenceSelect label="版心" value={preferences.width} options={[{ value: "narrow", label: "窄" }, { value: "standard", label: "标准" }, { value: "wide", label: "宽" }]} onChange={(width) => onPreferenceChange({ ...preferences, width })} />
       </div>
     </details>
+    <section aria-label="设备设置"><button onClick={onModelSettings}>模型与隐私</button></section>
     <section className="workspace-exit"><button disabled={closing} onClick={onQuit}>{closing ? "正在保存…" : "保存并退出"}</button></section>
     {developerAvailable && <button className="workspace-developer" onClick={onDeveloper}>开发者日志</button>}
   </div>;

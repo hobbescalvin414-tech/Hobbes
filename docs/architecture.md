@@ -14,7 +14,7 @@ React + Tiptap renderer
   -> domain ports
      -> node:sqlite adapter
      -> task-neutral Agent Runtime
-        -> DeepSeek SSE / configured OpenAI-compatible provider
+        -> DeepSeek Chat / OpenAI Responses / Anthropic Messages / Qwen and Doubao Chat
         -> immutable project snapshots and read-only tools
         -> Execution Journal, ContentRefs, Evidence, and Audit
 ```
@@ -142,7 +142,7 @@ current explicit author input
   > AI inference
 ```
 
-Editing and persistence are local. Model tasks send only their bounded context to the configured external provider. API keys stay in the Electron user-data configuration file and never enter the renderer, project database, Runtime Journal, Audit, or test records.
+Editing and persistence are local. Model tasks send only their bounded context to the configured external provider. Saved API keys are safeStorage-encrypted in a device-only userData settings file. The main process never returns saved keys to Renderer; newly typed keys pass through narrow IPC only. Keys never enter project databases, Runtime Journal, Audit or exports.
 
 Unpackaged development builds append DeepSeek reasoning text and content-free attempt metadata to a local developer log for prompt diagnosis. They also expose a development-only local panel that combines current-session Runtime traces, cruise scheduling events, and that reasoning text. The panel is absent from packaged builds and warns that reasoning may contain sensitive project context. API keys, tool arguments, and raw Provider bodies remain excluded. The on-disk reasoning log is intentionally retained until a developer removes it.
 
@@ -150,7 +150,7 @@ The Journal may contain provider-visible content and has short retention. Audit 
 
 ## Deferred architecture
 
-The current implementation does not include permanent chapter or annotation deletion, chapter reordering, manuscript-mode conversion, project deletion, import, backup/restore UI, cloud sync, collaboration, mobile support, OS credential storage, robust long-lived anchor recovery, a knowledge graph, companion cruising, derived-view cruising, AI comments, MCP, sub-agents, or a plugin framework.
+The current implementation does not include permanent chapter or annotation deletion, chapter reordering, manuscript-mode conversion, project deletion, import, backup/restore UI, cloud sync, collaboration, mobile support, robust long-lived anchor recovery, a knowledge graph, companion cruising, derived-view cruising, AI comments, MCP, sub-agents, or a plugin framework.
 
 ## Simple manuscript reading
 
@@ -177,3 +177,17 @@ The UI labels sharp review as “评稿” with “听Hobbes谈谈作品面对�
 The Memory panel refreshes on open, after cruising completion, and after Stuck memory work. Reads belong to one opened-project lifecycle and use request ordering, so late responses cannot replace another project’s Memory or undo a successful clear. Content-only file updates refresh even when the directory generation is unchanged. Refresh merges only Memory and never reloads manuscript editing buffers.
 
 An empty directory has no prior topics to recall, but a task with new durable information may read the existing index before creating a topic. Known domain failures return a stable code and actionable, safe correction message to the model; unexpected exceptions retain generic diagnostics. Read-before-write, snapshot isolation, and atomic commit rules remain in force.
+
+## Device model settings (2026-09-24)
+
+The device service, encrypted store, bounded synthetic probe and Provider factory are separate from project services. `ModelRuntime` captures a fixed Provider at each Invocation start. Configuration changes affect new Invocations and invalidate cruise admission until the author reconfirms the new target. No project schema migration is introduced. The settings page never reloads manuscript buffers. Model verification requires an explicit synthetic test followed by save; model discovery is not verification. See `model-settings.md` for supported candidates, limits, migration and real-Provider acceptance gaps.
+
+Private reasoning and native opaque continuation now stay out of Journal payloads as well as Audit/Renderer. Compaction excludes those blocks from textual summarization while retaining complete author/tool content. Development-only DeepSeek reasoning diagnostics remain a separate existing exception, never used by probes or the new adapters. Production Renderer CSP disables network connections; development keeps only the existing local dev-server allowances.
+
+### Explicit relay endpoints (2026-09-25)
+
+Explicitly trusted public or corporate-network HTTPS Base URLs use a narrow main-process HTTPS transport with guarded socket DNS lookup, unmodified TLS certificate verification, no redirect following and propagated cancellation. Official endpoints keep their existing transport. Model discovery, synthetic detection and frozen Invocation bindings use the selected transport consistently. Endpoint trust is stored with device settings and is never inherited by a different target. No arbitrary network access is added to Renderer or project tools. See `model-settings.md`.
+
+### Activation transaction and cruise admission repair (2026-09-25)
+
+The explicit “检测并保存” action performs its synthetic probe and version-checked encrypted save in one main-process operation; Renderer accepts success only with the committed ready DTO. Cancelling before publication prevents activation, while publication winning the race returns the actual saved state. Each cancellation is scoped to its request. Unchanged ready saves preserve cruise consent and restore eligible scheduling. Admission uses a dedicated active-document recovery existence query, avoiding complete project reads on every save; full snapshots are taken only when needed for execution.

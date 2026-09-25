@@ -13,7 +13,7 @@ export class RuntimeReviewService {
 
   constructor(
     private readonly store: Store,
-    private readonly runtime: AgentRuntime,
+    private readonly runtime: Pick<AgentRuntime, "start">,
     private readonly memory?: MemoryService
   ) {}
 

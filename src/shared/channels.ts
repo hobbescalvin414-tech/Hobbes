@@ -1,4 +1,10 @@
 export const channels = {
+  getModelSettings: "model-settings:get",
+  saveModelSettings: "model-settings:save",
+  deleteModelKey: "model-settings:delete-key",
+  listModels: "model-settings:list-models",
+  testModelSettings: "model-settings:test",
+  cancelModelTest: "model-settings:cancel-test",
   listProjects: "project:list",
   lastOpenedProject: "project:last-opened",
   openProject: "project:open",

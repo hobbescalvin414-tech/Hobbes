@@ -33,6 +33,35 @@ class TestClock {
 }
 
 describe("cruising foundation", () => {
+  it.each(["memory", "sqlite"])("checks active-project recovery without loading content using %s", (kind) => {
+    const store = kind === "memory" ? new MemoryStore() : new SqliteStore(":memory:", { seed: true });
+    try {
+      const project = store.getProject(store.listProjects()[0].id);
+      const doc = project.documents[0];
+      expect(store.hasProjectRecovery(project.project.id)).toBe(false);
+      store.saveDocumentRecovery(doc.id, doc.revision, doc.content);
+      expect(store.hasProjectRecovery(project.project.id)).toBe(true);
+      expect(store.hasProjectRecovery("different-project")).toBe(false);
+      store.deleteDocumentRecovery(doc.id);
+      expect(store.hasProjectRecovery(project.project.id)).toBe(false);
+    } finally { store.close(); }
+  });
+  it("never loads manuscript content to check save-time admission and resumes an eligible timer after a model refresh", async () => {
+    const store = new MemoryStore();
+    const projectId = store.listProjects()[0].id;
+    const clock = new TestClock();
+    const controller = new CruiseController(store, [], undefined, clock);
+    await controller.activate(projectId);
+    const getProject = vi.spyOn(store, "getProject");
+    for (let i = 0; i < 20; i++) controller.noteSuccessfulSave(projectId);
+    expect(getProject).not.toHaveBeenCalled();
+    await controller.updateSettings(projectId, "quiet", true);
+    expect(clock.timers.size).toBe(1);
+    controller.modelChanged();
+    expect(clock.timers.size).toBe(1);
+    for (let i = 0; i < 20; i++) controller.noteSuccessfulSave(projectId);
+    expect(getProject).not.toHaveBeenCalled();
+  });
   it("keeps interactive admission usable when cruise status persistence fails", async () => {
     const store = new MemoryStore();
     const projectId = store.listProjects()[0].id;

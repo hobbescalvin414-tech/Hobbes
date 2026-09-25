@@ -13,14 +13,16 @@ import { PreferenceService } from "../app/preferenceService";
 import { StoryInfoService } from "../app/storyInfoService";
 import { channels } from "../shared/channels";
 import { SqliteStore } from "../storage/SqliteStore";
-import { AgentRuntime } from "../runtime/runtime";
+import { ModelRuntime } from "./modelRuntime";
+import { ModelSettingsService } from "./modelSettingsService";
+import { ModelSettingsStore } from "./modelSettingsStore";
+import { modelEncryption } from "./modelEncryption";
+import { createDevelopmentReasoningLog } from "./reasoningLog";
 import { createProjectContextContributors, createProjectReadTools, createStoreProjectReader } from "../runtime/projectContext";
 import { createMemoryTools } from "../runtime/memoryTools";
 import { stuckSessionContextContributor } from "../runtime/stuckTasks";
 import { MemoryService } from "../app/memory/MemoryService";
 import { clearIpc, registerIpc } from "./ipc";
-import { createConfiguredRuntimeProvider, FileModelConfigSource } from "./modelConfig";
-import { createDevelopmentReasoningLog } from "./reasoningLog";
 import { cleanExpiredRuntimeJournals, scheduleRuntimeJournalCleanup } from "./runtimeJournalCleanup";
 import { createWindow } from "./window";
 import { CruiseController, createMemoryMaintenanceCruiseTask } from "../app/cruise";
@@ -35,19 +37,18 @@ app.whenReady().then(async () => {
   await cleanExpiredRuntimeJournals(store);
   stopRuntimeJournalCleanup = scheduleRuntimeJournalCleanup(store);
   const developerLog = app.isPackaged ? undefined : new DeveloperLog();
-  const provider = await createConfiguredRuntimeProvider(
-    new FileModelConfigSource(join(app.getPath("userData"), "config.json")),
-    app.isPackaged
-      ? {}
-      : { reasoningLog: createDevelopmentReasoningLog(
-          join(app.getPath("userData"), "logs", "reasoning.ndjson"),
-          (entry) => developerLog?.recordReasoning(entry)
-        ) }
-  );
+  const modelSettings = new ModelSettingsService(new ModelSettingsStore(
+    join(app.getPath("userData"), "model-settings", "settings.json"),
+    modelEncryption,
+    join(app.getPath("userData"), "config.json")
+  ), undefined, undefined, app.isPackaged ? undefined : createDevelopmentReasoningLog(
+    join(app.getPath("userData"), "logs", "reasoning.ndjson"), (entry) => developerLog?.recordReasoning(entry)
+  ));
+  // OS key access may need user interaction; it must not delay the writing window.
+  void modelSettings.initialize();
   const projectReader = createStoreProjectReader(store);
   const agentMemory = new MemoryService(store);
-  const runtime = new AgentRuntime({
-    provider,
+  const runtime = new ModelRuntime(() => modelSettings.provider(), {
     tools: [...createProjectReadTools(projectReader), ...createMemoryTools(agentMemory)],
     contextContributors: [...createProjectContextContributors(projectReader), stuckSessionContextContributor, reviewContextContributor],
     executionJournal: store,
@@ -60,8 +61,10 @@ app.whenReady().then(async () => {
     [createMemoryMaintenanceCruiseTask(runtime, agentMemory)],
     undefined,
     undefined,
-    (event) => developerLog?.recordCruise(event)
+    (event) => developerLog?.recordCruise(event),
+    (confirmedAt) => modelSettings.allowsCruise(confirmedAt)
   );
+  modelSettings.subscribe(() => cruise.modelChanged());
   powerMonitor.on("suspend", () => cruise.setSystemAvailable(false));
   powerMonitor.on("lock-screen", () => cruise.setSystemAvailable(false));
   powerMonitor.on("resume", () => cruise.setSystemAvailable(true));
@@ -92,9 +95,10 @@ app.whenReady().then(async () => {
     storyInfo: new StoryInfoService(store),
     cruise,
     developerLog,
+    modelSettings,
     cruiseDisclosure: {
-      provider: provider.id,
-      model: provider.model,
+      provider: "unavailable",
+      model: "unavailable",
       sentData: ["活动正文", "StoryInfo", "活动作者批注", "相关 Project Memory"],
       excludedData: ["废稿", "recovery", "其他项目", "界面偏好", "API key"],
       notice: "安静巡航会向外部模型发送上述项目内容，Provider 可能缓存或保留输入，并会产生额外费用。关闭巡航会取消当前任务并阻止新请求。"

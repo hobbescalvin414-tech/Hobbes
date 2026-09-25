@@ -192,8 +192,9 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
       try {
         response = await this.request(this.endpoint(), {
           method: "POST",
+          redirect: "error",
           headers: {
-            authorization: `Bearer ${this.config.apiKey}`,
+            ...(this.config.apiKey ? { authorization: `Bearer ${this.config.apiKey}` } : {}),
             "content-type": "application/json",
             accept: "text/event-stream"
           },
@@ -539,7 +540,7 @@ export function deepSeekCapabilities(
   contextWindowSource: ProviderCapabilities["contextWindowSource"] = "provider-profile"
 ): ProviderCapabilities {
   const limits = resolveDeepSeekLimits(model, contextWindow, maxOutputTokens);
-  const v4ThinkingTools = model === "deepseek-v4-pro";
+  const v4ThinkingTools = ["deepseek-v4-pro", "deepseek-flash", "deepseek-v4-flash"].includes(model);
   return {
     nativeTools: true,
     toolChoice: v4ThinkingTools

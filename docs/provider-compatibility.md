@@ -1,7 +1,7 @@
 # Provider and Reasoning Compatibility
 
-- Status: Research guidance; only the DeepSeek compatibility described in current architecture/status documents is implemented
-- Last reviewed: 2026-09-02
+- Status: Research history plus current onboarding guidance. Native candidate adapters are now implemented as recorded in `model-settings.md`; real-account acceptance remains separate.
+- Last reviewed: 2026-09-24 (implementation amendment below)
 - Scope: future Provider adapters for capable reasoning models with native tool calling
 
 ## Purpose
@@ -190,3 +190,7 @@ Near-term priorities are:
 - [Gemini Thinking](https://ai.google.dev/gemini-api/docs/thinking)
 - [Gemini Function Calling](https://ai.google.dev/gemini-api/docs/function-calling)
 - [Alibaba Cloud Qwen Function Calling](https://www.alibabacloud.com/help/en/model-studio/qwen-function-calling)
+
+## 2026-09-24 implementation amendment
+
+The approved increment implements OpenAI Responses, Anthropic Messages, Qwen and Doubao Chat alongside DeepSeek. The earlier cross-provider findings above retain their research date; current exact candidate profiles, native fields and sources are in `model-settings.md`. In particular, DeepSeek's current Chat reference now explicitly documents the Thinking forced-tool restriction, and `deepseek-v4-flash` routes to the current Flash version. Capability metadata or a listed model never substitutes for the local synthetic probe. No new real-account probes were run during implementation.

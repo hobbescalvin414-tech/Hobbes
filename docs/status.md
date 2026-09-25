@@ -4,9 +4,9 @@ This file records the current candidate state. Protected long-term direction liv
 
 ## Status
 
-The current candidate combines Agent Runtime V1, project-scoped Agent Memory, the writing-experience, StoryInfo, recoverable wastebasket, architecture-health increments, the quiet-cruising foundation, Chinese model-facing prompts, threshold-based semantic context compression, simple paragraph-based reading tools, the function sidebar, sharp review interactions, and manuscript export. Automated verification currently passes 366 tests with 6 intentionally skipped manual tests; TypeScript, lint, production build, and diff checks pass. The previously recorded six real DeepSeek smoke cases remain the latest Provider validation; quiet cruising and semantic compaction still need real-manuscript and real-Provider acceptance.
+The current candidate adds device-level “模型与隐私” settings, safeStorage migration, and native OpenAI, Qwen, Doubao and Anthropic adapters while retaining DeepSeek and the existing writing/Runtime features. The latest verification is **568 automated tests passed, 6 manual Provider tests skipped**, with TypeScript, ESLint, production build and diff checks passing. An isolated Electron smoke opened the settings UI and confirmed synthetic manuscript creation/save/read with no model configured and network disabled. See `model-settings.md` for exact candidates, architecture, migration and privacy boundaries.
 
-Agent Memory and the DeepSeek V4 long-running interaction have received author-run behavioral verification. The quiet-cruising foundation is automated-test complete but has not yet received real-manuscript or real-Provider acceptance. Broader writing, recovery, privacy, performance, and cross-platform acceptance are still required, so the candidate must not yet be described as release-ready or fully product-accepted.
+The new adapters have synthetic protocol/Runtime coverage, not real-account acceptance. No actual API keys, author project data or live Provider requests were used in this increment. OS key-store access and cross-platform behavior remain manual acceptance. Earlier DeepSeek/Memory/cruising verification below is historical evidence; it does not validate the new adapters. The candidate is not yet a fully accepted release.
 
 The next product step is sustained writing and *The Lake* acceptance, not broader Agent infrastructure. New Runtime capabilities should be driven by failures observed in that work.
 
@@ -161,7 +161,7 @@ The immediate product phase is sustained author dogfood on *The Lake*, including
 - Active exchange sessions do not resume after restart.
 - StoryInfo contains only title and one free-form description; there are no character, setting, timeline, or relationship models.
 - Project Memory is inspected as read-only topic cards and can be cleared as a whole; direct editing, per-item controls, history, and undo UI are intentionally absent.
-- The API key remains plaintext in a user-only configuration file; OS credential storage is not implemented.
+- Device model keys now use safeStorage with owner-only encrypted storage and guarded legacy migration. Real OS key-store acceptance is still pending; automated migration tests use synthetic encryption.
 - Cross-platform packaging, very long manuscript performance, crash behavior, and real-provider privacy behavior still require product-level validation.
 
 ## Explicitly deferred
@@ -188,3 +188,28 @@ The UI labels sharp review as “评稿” with “听Hobbes谈谈作品面对�
 ### Billing failure feedback (2026-09-24)
 
 The real Stuck start failures returned HTTP 402 after a successful sharp review. The adapter now records a non-retryable billing error, and exchange/review panels explain the account balance or billing issue instead of asking for an unchanged retry. Provider response bodies remain private. The running application is not restarted automatically, preserving the author’s editing session.
+
+## Model settings verification (2026-09-24)
+
+- OpenAI Responses, Anthropic Messages, Qwen and Doubao Chat implemented behind the canonical Runtime. All five families including DeepSeek run synthetic tool/continuation/terminal tests. Official API sources and exact candidate profile limitations are recorded in `model-settings.md`.
+- Device settings use safeStorage ciphertext, strict sender/payload IPC and explicit verification then save. No SQLite schema migration, project model settings or manuscript mutation is introduced. Real credentials and real legacy files were not accessed.
+- Invocation Provider binding is captured synchronously; switching only affects new calls. Cruise consent carries the displayed configuration revision and is serialized with model publication. Private continuation is absent from Journal and textual compaction inputs.
+- Independent reviews addressed malformed complete tool arguments, original call-index ordering, billing error classification, stale/cancelled probes, probe output bounds, and model-switch/consent races.
+- Latest offline verification: 482 passed, 6 manual Provider tests skipped; TypeScript, ESLint, production build and diff checks passed. The tests cover encryption/migration using a synthetic encryptor; actual safeStorage OS acceptance and paid Provider probes remain outstanding.
+- Document drift clarified: DeepSeek's current code defaults are 120-second response-start and 300-second idle timeout; the new native SSE adapters use 60/60 seconds. Older entries mentioning a universal 60/60 default are historical.
+
+### Custom relay endpoints (2026-09-25)
+
+The author requested custom Base URLs and cited their local Codex configuration as the reference. The page separates model API dialect from the actual destination; explicitly trusted public or corporate-network HTTPS relays are supported. Keys are not copied from Codex. The GPT-6 Astra Responses candidate includes a conservative separate input ceiling. DNS/socket, redirect, key isolation and relay configuration tests use synthetic fixtures. Latest verification: 507 automated tests passed, 6 manual Provider tests skipped; TypeScript, ESLint, production build and diff checks passed. No real relay inference was run.
+
+The Sol detection repair adds the official `gpt-5.6-sol` profile and explicit safe preflight feedback. Latest checks: 510 tests passed, 6 manual Provider tests skipped; typecheck, lint, build and diff checks passed. No live ModelHub request was made.
+
+ModelHub compatibility repair: explicit credential-free gateway authentication and stable Responses `thread-id` header added. A no-key validation request reproduced HTTP 400 `thread_id_required` without starting model inference. 512 tests passed; typecheck, lint, build and diff checks passed. Paid end-to-end gateway inference remains unverified.
+
+### Consolidated activation regression gate (2026-09-25)
+
+Three subagents reviewed model UI lifecycle, activation/persistence/cruise and Provider probe behavior. Fixed the split success/persistence gap with a single explicit test-and-save IPC, late-cancel and publication races, unchanged-save cruise timer loss, repeated manuscript reads during admission, missing per-turn probe usage validation, and terminal-only probe coverage. Actual Renderer controller → preload → IPC → main service → encrypted temporary store and restart are covered, alongside cruise admission tests. 568 tests passed, 6 manual Provider tests skipped; typecheck, lint, build and diff checks passed. The running real-data application is not forcibly restarted, and no missing proof is fabricated in user settings.
+
+### Author acceptance and local integration (2026-09-25)
+
+After the consolidated activation fixes were started against the original database, the author reported no further issues and explicitly approved merging this increment into local main. This records acceptance of the exercised configuration and cruising flow; it does not claim live validation of every Provider/model or cross-platform safeStorage behavior. Automated verification remains 568 passing tests with 6 intentionally skipped manual Provider cases. Real project contents and credentials are not part of the commit.

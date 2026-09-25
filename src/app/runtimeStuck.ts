@@ -34,7 +34,7 @@ export class RuntimeStuckService {
 
   constructor(
     private readonly store: Store,
-    private readonly runtime: AgentRuntime,
+    private readonly runtime: Pick<AgentRuntime, "start">,
     private readonly memory?: MemoryService
   ) {}
 

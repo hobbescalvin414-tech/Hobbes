@@ -126,7 +126,7 @@ export class MemoryStore implements Store {
     const updatedAt = new Date().toISOString();
     const nextInterval = intervalMinutes ?? previous.intervalMinutes;
     if (!Number.isInteger(nextInterval) || nextInterval < 1) throw new Error("Cruise interval must be a positive whole number of minutes");
-    const value = { projectId, mode, intervalMinutes: nextInterval, confirmedAt: previous.confirmedAt ?? (confirmed ? updatedAt : undefined), updatedAt };
+    const value = { projectId, mode, intervalMinutes: nextInterval, confirmedAt: confirmed ? updatedAt : previous.confirmedAt, updatedAt };
     this.cruiseSettings.set(projectId, value);
     return structuredClone(value);
   }
@@ -283,6 +283,10 @@ export class MemoryStore implements Store {
   getDocumentRecovery(documentId: string): DocumentRecovery | null {
     const recovery = this.recoveries.get(documentId);
     return recovery ? structuredClone(recovery) : null;
+  }
+
+  hasProjectRecovery(projectId: string): boolean {
+    return this.documents.some((document) => document.projectId === projectId && document.status === "active" && this.recoveries.has(document.id));
   }
 
   saveDocumentRecovery(documentId: string, baseRevision: number, content: DocumentContent): DocumentRecovery {

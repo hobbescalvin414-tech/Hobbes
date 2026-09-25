@@ -356,6 +356,12 @@ export class SqliteStore implements Store, RuntimePersistence {
     return row ? documentRecoveryFromRow(row) : null;
   }
 
+  hasProjectRecovery(projectId: string): boolean {
+    return Boolean(this.database.prepare(`SELECT 1 FROM document_recovery r
+      JOIN documents d ON d.id = r.document_id
+      WHERE d.project_id = ? AND d.status = 'active' LIMIT 1`).get(projectId));
+  }
+
   saveDocumentRecovery(documentId: string, baseRevision: number, content: DocumentContent): DocumentRecovery {
     const updatedAt = new Date().toISOString();
     const result = this.database.prepare(
@@ -457,7 +463,7 @@ export class SqliteStore implements Store, RuntimePersistence {
     const previous = this.getCruiseSettings(projectId);
     if (mode === "quiet" && !previous.confirmedAt && !confirmed) throw new Error("Cruise disclosure confirmation is required");
     const updatedAt = new Date().toISOString();
-    const confirmedAt = previous.confirmedAt ?? (confirmed ? updatedAt : undefined);
+    const confirmedAt = confirmed ? updatedAt : previous.confirmedAt;
     const nextInterval = intervalMinutes ?? previous.intervalMinutes;
     if (!Number.isInteger(nextInterval) || nextInterval < 1) throw new Error("Cruise interval must be a positive whole number of minutes");
     this.database.prepare(

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ModelSettingsApi } from "./modelSettings";
 import type { Annotation, AuthorTag, TrashedAnnotation } from "../domain/annotation";
 import type { MemoryDirectorySnapshot } from "../domain/memoryFiles";
 import type { Document, DocumentContent, DocumentRecovery, SaveDocumentResult, TrashedDocument } from "../domain/document";
@@ -158,6 +159,7 @@ export const updateCruiseSettingsSchema = z.object({
   projectId: idSchema,
   mode: z.enum(["off", "quiet"]),
   confirmed: z.boolean().optional(),
+  expectedModelRevision: z.number().int().nonnegative().optional(),
   intervalMinutes: z.number().int().positive().optional()
 }).strict();
 export const cruiseStatusSchema = z.object({
@@ -187,7 +189,7 @@ export const developerLogSnapshotSchema: z.ZodType<DeveloperLogSnapshot> = z.obj
   events: z.array(developerLogEventSchema)
 }).strict();
 
-export interface HobbesApi {
+export interface HobbesApi extends ModelSettingsApi {
   exportManuscript(input: ExportManuscriptInput): Promise<ExportResult>;
   listReviewReports(input: { projectId: string }): Promise<ReviewReport[]>;
   saveReviewReport(input: { projectId: string; sessionId: string }): Promise<ReviewResult>;

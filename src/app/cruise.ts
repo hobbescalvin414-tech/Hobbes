@@ -60,7 +60,8 @@ export class CruiseController {
     private readonly tasks: readonly CruiseTask[],
     private readonly timing: Timing = DEFAULT_TIMING,
     private readonly clock: Clock = { now: Date.now, setTimeout, clearTimeout },
-    private readonly debug?: CruiseDebugSink
+    private readonly debug?: CruiseDebugSink,
+    private readonly modelAdmission: (confirmedAt?: string) => boolean = () => true
   ) {}
 
   async activate(projectId: string | null): Promise<void> {
@@ -84,9 +85,23 @@ export class CruiseController {
     return () => this.listeners.delete(listener);
   }
 
-  settings(projectId: string) { return this.store.getCruiseSettings(projectId); }
+  settings(projectId: string) {
+    const settings = this.store.getCruiseSettings(projectId);
+    return this.modelAdmission(settings.confirmedAt) ? settings : { ...settings, mode: "off" as const, confirmedAt: undefined };
+  }
+
+  modelChanged(): void {
+    this.clearTimer();
+    if (this.activeProjectId) {
+      this.emit(this.view(this.activeProjectId));
+      this.schedule(this.activeProjectId);
+    }
+  }
 
   async updateSettings(projectId: string, mode: CruiseMode, confirmed = false, intervalMinutes?: number) {
+    if (mode === "quiet" && !confirmed && !this.modelAdmission(this.store.getCruiseSettings(projectId).confirmedAt)) {
+      throw new Error("模型设置已改变，请重新确认巡航的数据与费用说明。");
+    }
     const settings = this.store.updateCruiseSettings(projectId, mode, confirmed, intervalMinutes);
     this.log(projectId, "scheduler.settings-updated", `巡航设置为${mode === "quiet" ? "安静巡航" : "关闭"}`, {
       mode,
@@ -260,25 +275,21 @@ export class CruiseController {
 
   private canEnter(projectId: string): boolean {
     if (!this.canSchedule(projectId)) return false;
-    const project = this.store.getProject(projectId);
-    if (project.documents.some((document) => this.store.getDocumentRecovery(document.id))) return false;
     const state = this.store.getCruiseState(projectId);
     if (state.sessionRunCount >= this.timing.maxRunsPerSession) return false;
     return !state.nextEligibleAt || Date.parse(state.nextEligibleAt) <= this.clock.now();
   }
 
   private canSchedule(projectId: string): boolean {
+    // This runs on every manuscript save. Reject cheap gates before touching
+    // storage, and never deserialize the manuscript just to schedule a timer.
+    if (projectId !== this.activeProjectId || !this.savedProjects.has(projectId)
+      || this.saveFailedProjects.has(projectId) || this.interactiveProjectId
+      || !this.systemAvailable || this.running) return false;
+    const settings = this.store.getCruiseSettings(projectId);
+    if (settings.mode !== "quiet" || !this.modelAdmission(settings.confirmedAt)) return false;
     const state = this.store.getCruiseState(projectId);
-    const project = this.store.getProject(projectId);
-    return projectId === this.activeProjectId
-      && this.savedProjects.has(projectId)
-      && !this.saveFailedProjects.has(projectId)
-      && !this.interactiveProjectId
-      && this.systemAvailable
-      && !this.running
-      && this.store.getCruiseSettings(projectId).mode === "quiet"
-      && state.sessionRunCount < this.timing.maxRunsPerSession
-      && !project.documents.some((document) => this.store.getDocumentRecovery(document.id));
+    return state.sessionRunCount < this.timing.maxRunsPerSession && !this.store.hasProjectRecovery(projectId);
   }
 
   private saveState(projectId: string, status: CruiseStatus): void {
@@ -296,7 +307,7 @@ export class CruiseController {
   }
 
   private view(projectId: string, activity?: CruiseStatusView["activity"]): CruiseStatusView {
-    const settings = this.store.getCruiseSettings(projectId);
+    const settings = this.settings(projectId);
     const state = this.store.getCruiseState(projectId);
     const resolved = activity ?? (state.lastStatus === "preempting" ? "preempting" : "sleeping");
     return { ...state, mode: settings.mode, activity: resolved, label: activityLabel(resolved) };
@@ -324,7 +335,7 @@ function statusLabel(status: CruiseStatus): string {
   return status;
 }
 
-export function createMemoryMaintenanceCruiseTask(runtime: AgentRuntime, memory: MemoryService): CruiseTask {
+export function createMemoryMaintenanceCruiseTask(runtime: Pick<AgentRuntime, "start">, memory: MemoryService): CruiseTask {
   const version = Number(memoryMaintenanceTask.version);
   return {
     id: memoryMaintenanceTask.id,

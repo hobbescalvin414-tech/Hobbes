@@ -38,24 +38,11 @@ npm run dev
 
 The database lives in Electron's application data directory. A new installation opens the project entry flow and offers the two manuscript templates.
 
-## Configure DeepSeek
+## Configure AI models
 
-Hobbes reads `config.json` only from Electron's local `userData` directory. It does not read a model key from the repository, project database, renderer, or environment variables.
+Open **模型与隐私** from the project entry page or the function sidebar. Choose DeepSeek, OpenAI, Qwen, Doubao or Anthropic, enter the key, confirm and run the synthetic capability test, then save the same configuration. No manual JSON editing or restart is required. Unknown models remain unavailable until a maintained capability profile exists.
 
-Typical paths:
-
-- macOS: `~/Library/Application Support/Hobbes/config.json`
-- Windows: `%APPDATA%\Hobbes\config.json`
-- Linux: `~/.config/Hobbes/config.json`
-
-Copy [docs/model-config.example.json](docs/model-config.example.json), replace the placeholder key, and restrict the file to the current user. On macOS/Linux:
-
-```bash
-mkdir -p "$HOME/Library/Application Support/Hobbes"
-install -m 600 docs/model-config.example.json "$HOME/Library/Application Support/Hobbes/config.json"
-```
-
-Restart the application after editing the file. Hobbes stores the API key as plaintext in this user-only configuration file. Using DeepSeek sends the bounded task context described in the UI to an external provider.
+Keys are encrypted through Electron safeStorage in the device-only settings directory. The existing owner-only `config.json` is migrated by the application, without reading or modifying project content. Migrated configurations require testing through the new page. Writing and saving remain available when model configuration or encryption fails. See [model settings](docs/model-settings.md) for migration, privacy, supported candidates and outstanding real-account/platform acceptance.
 
 ## Verify
 
