@@ -1,6 +1,7 @@
 import { diffArrays } from "diff";
 import { getDocumentText } from "../domain/document";
 import type { ProjectData } from "../domain/project";
+import type { ReaderChapter, ReaderVersion } from "../domain/reader";
 import { countManuscriptWords } from "../domain/wordCount";
 import { orderedDocuments } from "../runtime/projectContext/data";
 import { readerContext, readerNotesTool, readerTask } from "../runtime/readerTask";
@@ -8,11 +9,22 @@ import type { AgentRuntime } from "../runtime/runtime";
 import type { ReaderNotes } from "../shared/story";
 import type { StoryStore } from "../storage/StoryStore";
 
-function manuscriptText(snapshot: ProjectData): string {
-  return orderedDocuments(snapshot).map((document) => {
-    const text = getDocumentText(document.content);
-    return snapshot.project.manuscriptMode === "chapters" ? `# ${document.title}\n${text}` : text;
-  }).join("\n");
+function chapters(snapshot: ProjectData): ReaderChapter[] {
+  return orderedDocuments(snapshot).map(({ id, title, revision, content }) => ({
+    id, title, revision, text: getDocumentText(content)
+  }));
+}
+
+function manuscriptText(items: ReaderChapter[], chaptered: boolean): string {
+  return items.map(({ title, text }) => chaptered ? `# ${title}\n${text}` : text).join("\n");
+}
+
+function hasChanges(previous: ReaderChapter[] | string, current: ReaderChapter[], chaptered: boolean): boolean {
+  if (typeof previous === "string") return previous !== manuscriptText(current, chaptered);
+  return previous.length !== current.length || previous.some(({ id, title, text }, index) => {
+    const chapter = current[index];
+    return id !== chapter.id || title !== chapter.title || text !== chapter.text;
+  });
 }
 
 function* pages(text: string): Generator<string> {
@@ -29,7 +41,7 @@ function* pages(text: string): Generator<string> {
   if (page.trim()) yield page;
 }
 
-function* readingPages(previous: string, current: string): Generator<string> {
+function* readingPages(previous: string, current: string, hideDeleted: boolean): Generator<string> {
   if (!previous) {
     yield* pages(current);
     return;
@@ -41,7 +53,9 @@ function* readingPages(previous: string, current: string): Generator<string> {
   if (last?.added && !last.value.length) changes.pop();
   const edits: string[] = [];
   for (const [index, change] of changes.entries()) {
-    if (change.added || change.removed) {
+    if (change.removed && hideDeleted) {
+      edits.push("旧文已删");
+    } else if (change.added || change.removed) {
       for (const line of change.value) edits.push(`${change.added ? "新文" : "旧文已删"}｜${line}`);
     } else {
       if (index > 0) edits.push(`下文｜${change.value[0]}`);
@@ -65,17 +79,34 @@ export class ReaderService {
     const state = this.store.getReader(snapshot.project.id);
     if (!state) return null;
     const { notes, readAt, progress, manuscript } = state;
-    return { notes, readAt, progress, changed: manuscript !== manuscriptText(snapshot) };
+    return { notes, readAt, progress, changed: hasChanges(manuscript, chapters(snapshot), snapshot.project.manuscriptMode === "chapters") };
+  }
+
+  getWithVersions(snapshot: ProjectData): (ReaderNotes & { versions: ReaderVersion[] }) | null {
+    const reader = this.get(snapshot);
+    return reader && { ...reader, versions: snapshot.documents.map(({ id, title, revision }) => ({ id, title, revision })) };
   }
 
   async start(runtime: Pick<AgentRuntime, "start">, snapshot: ProjectData, restart: boolean, signal?: AbortSignal): Promise<void> {
     const projectId = snapshot.project.id;
     const previous = restart ? null : this.store.getReader(projectId);
-    const manuscript = manuscriptText(snapshot);
-    if (previous?.manuscript === manuscript) return;
+    const manuscript = chapters(snapshot);
+    const chaptered = snapshot.project.manuscriptMode === "chapters";
+    if (previous && !hasChanges(previous.manuscript, manuscript, chaptered)) {
+      if (typeof previous.manuscript === "string") {
+        signal?.throwIfAborted();
+        this.store.saveReader(projectId, { ...previous, manuscript });
+      }
+      return;
+    }
+    const active = new Set(manuscript.map(chapter => chapter.id));
+    const baseline = previous?.manuscript ?? [];
+    // Legacy chapter snapshots have no IDs. Only send current text and deletion markers on transition.
+    const before = typeof baseline === "string" ? baseline : manuscriptText(baseline.filter(chapter => active.has(chapter.id)), chaptered);
+    const hideDeleted = chaptered && typeof baseline === "string";
     let notes = previous?.notes ?? "";
-    const first = orderedDocuments(snapshot)[0];
-    for (const page of readingPages(previous?.manuscript ?? "", manuscript)) {
+    const first = manuscript[0];
+    for (const page of readingPages(before, manuscriptText(manuscript, chaptered), hideDeleted)) {
       signal?.throwIfAborted();
       // No project snapshot or history is carried into the next page.
       const handle = runtime.start(readerTask, { notes, page }, {
@@ -92,7 +123,7 @@ export class ReaderService {
     signal?.throwIfAborted();
     this.store.saveReader(projectId, {
       notes, manuscript, readAt: new Date().toISOString(),
-      progress: `已读 ${snapshot.documents.reduce((sum, doc) => sum + countManuscriptWords(getDocumentText(doc.content)), 0).toLocaleString("zh-CN")} 字`
+      progress: `已读 ${manuscript.reduce((sum, chapter) => sum + countManuscriptWords(chapter.text), 0).toLocaleString("zh-CN")} 字`
     });
   }
 }
