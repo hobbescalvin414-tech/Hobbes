@@ -33,6 +33,42 @@ const task: TaskProfile<{ secret: string }, { answer: string }> = {
 const project = { projectId: "project", currentDocumentId: "document", currentDocumentRevision: 1 };
 
 describe("runtime observability", () => {
+  it("keeps evidence and stream state local to concurrent invocations on one runtime", async () => {
+    const journal = new MemoryExecutionJournal();
+    const store = new MemoryContentReferenceStore();
+    const finish = toolCallEvents("same-call-id", task.primaryTerminal.name, { answer: "done" });
+    const runtime = new AgentRuntime({
+      provider: new FakeProvider([finish, finish]),
+      executionJournal: journal,
+      contentReferenceStore: store,
+      tools: [],
+      contextContributors: [{
+        id: "focus", version: "1",
+        async contribute(_, { projectId }) {
+          return [{ kind: "focus", authority: "manuscript", content: projectId }];
+        }
+      }]
+    });
+    const profile = { ...task, context: { contributors: ["focus"], availableSources: [] } };
+    const projects = ["first-manuscript", "second-manuscript"];
+    const runs = projects.map((projectId) => runtime.start(profile, { secret: "" }, { ...project, projectId }));
+    const outcomes = await Promise.all(runs.map((run) => run.result));
+
+    for (const [index, { diagnostics }] of outcomes.entries()) {
+      const { invocationId } = runs[index];
+      expect(diagnostics.usage.providerRequests).toBe(1);
+      expect(diagnostics.internalEvidence).toHaveLength(1);
+      const [evidence] = diagnostics.internalEvidence;
+      expect(evidence.invocationId).toBe(invocationId);
+      expect(evidence.contentRef.invocationId).toBe(invocationId);
+      const bytes = await store.readContent(evidence.contentRef);
+      expect(new TextDecoder().decode(bytes!)).toContain(projects[index]);
+      const events = await journal.read(invocationId);
+      expect(events.filter(({ type }) => type === "evidence/issued")).toHaveLength(1);
+      expect(JSON.stringify(events)).not.toContain(projects[1 - index]);
+    }
+  });
+
   it("preserves Memory authority without treating staged or write results as manuscript evidence", async () => {
     const empty = defineSchema("1", z.object({}).strict());
     const memoryOutput = defineSchema("1", z.object({

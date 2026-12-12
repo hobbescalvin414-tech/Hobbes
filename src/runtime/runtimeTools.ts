@@ -1,5 +1,6 @@
 import type { JsonValue } from "../shared/json";
 import { DomainError } from "../shared/domainError";
+import { addToolVersions } from "./runtimeEvidence";
 import { RuntimeError } from "./runtimeError";
 import type {
   CanonicalMessage,
@@ -120,7 +121,7 @@ export class RuntimeToolExecutor {
         const rawOutput = await tool.run(parsed, context);
         signal.throwIfAborted();
         const output = tool.output.parse(rawOutput);
-        this.collectSourceVersions(output, sourceVersions);
+        addToolVersions(output, sourceVersions);
         const result: ToolResultMessage = {
           id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "ok",
           content: [{ type: "json", value: output as JsonValue }]
@@ -169,14 +170,6 @@ export class RuntimeToolExecutor {
     }
   }
 
-  private collectSourceVersions(output: unknown, destination: SourceVersion[]): void {
-    for (const version of sourceVersionsFrom(output)) {
-      if (!destination.some((item) => item.source === version.source && item.id === version.id && item.revision === version.revision)) {
-        destination.push(version);
-      }
-    }
-  }
-
   private async settleCancelled(
     calls: readonly ToolCallBlock[], status: "cancelled" | "skipped", messages: CanonicalMessage[], trace: RuntimeToolTrace[],
     append: AppendEvent, emit: EmitActivity, invocationId: string
@@ -200,21 +193,4 @@ export class RuntimeToolExecutor {
       content: [{ type: "json", value: { error: { code, message, retryableByModel } } }]
     };
   }
-}
-
-export function sourceVersionsFrom(output: unknown): SourceVersion[] {
-  if (!output || typeof output !== "object" || !("sourceVersions" in output)) return [];
-  const versions = (output as { sourceVersions?: unknown }).sourceVersions;
-  if (!Array.isArray(versions)) return [];
-  const result: SourceVersion[] = [];
-  for (const version of versions) {
-    if (!version || typeof version !== "object") continue;
-    const candidate = version as Partial<SourceVersion>;
-    if (typeof candidate.source !== "string" || typeof candidate.id !== "string" ||
-        typeof candidate.revision !== "number" || !Number.isInteger(candidate.revision)) continue;
-    if (!result.some((item) => item.source === candidate.source && item.id === candidate.id && item.revision === candidate.revision)) {
-      result.push(candidate as SourceVersion);
-    }
-  }
-  return result;
 }
