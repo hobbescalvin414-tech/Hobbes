@@ -88,7 +88,7 @@ export function projectManuscript(content: DocumentContent): ManuscriptProjectio
 }
 
 export function getDocumentText(content: DocumentContent): string {
-  return projectManuscript(content).text;
+  return renderNode(objectValue(content.value));
 }
 
 export function normalizeManuscriptWhitespace(value: string): string {
