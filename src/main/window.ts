@@ -10,6 +10,7 @@ export function createWindow(): BrowserWindow {
     show: false,
     backgroundColor: "#f6f2e9",
     title: "Hobbes",
+    icon: join(__dirname, "../../resources/hobbes.ico"),
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       contextIsolation: true,
