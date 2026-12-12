@@ -14,7 +14,7 @@ export function CruiseConsentDialog({ disclosure, busy, onCancel, onConfirm }: {
       <p><strong>不会发送：</strong>{disclosure.excludedData.join("、")}。</p>
       <p>{disclosure.notice}</p>
       <div className="actions">
-        <button disabled={busy} onClick={onCancel}>取消</button>
+        <button data-dismiss disabled={busy} onClick={onCancel}>取消</button>
         <button disabled={busy} onClick={onConfirm}>开启巡航</button>
       </div>
     </section>

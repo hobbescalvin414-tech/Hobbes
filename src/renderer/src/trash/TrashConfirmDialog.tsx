@@ -12,7 +12,7 @@ export function TrashConfirmDialog({ title, description, busy, onCancel, onConfi
       <h2 id="trash-confirm-title">{title}</h2>
       <p id="trash-confirm-description">{description}</p>
       <div className="actions">
-        <button className="secondary" disabled={busy} onClick={onCancel}>取消</button>
+        <button className="secondary" data-dismiss disabled={busy} onClick={onCancel}>取消</button>
         <button className="destructive" disabled={busy} onClick={onConfirm}>{busy ? "正在移动…" : "移到废稿箱"}</button>
       </div>
     </section>

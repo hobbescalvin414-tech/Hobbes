@@ -45,6 +45,7 @@ export function App(): React.JSX.Element {
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const [focusedAnnotationId, setFocusedAnnotationId] = useState<string | null>(null);
   const [annotationPositions, setAnnotationPositions] = useState<Record<string, Record<string, number>>>({});
+  const [titleSave, setTitleSave] = useState<SaveStatus>({ state: "saved" });
   const [saveStates, setSaveStates] = useState<Record<string, SaveStatus>>({});
   const [wordCounts, setWordCounts] = useState<Record<string, number>>({});
   const [preferences, setPreferences] = useState<EditorPreferences>(defaultEditorPreferences());
@@ -171,6 +172,7 @@ export function App(): React.JSX.Element {
     pendingTitles.current.clear();
     setRecovery(null);
     setSaveStates({});
+    setTitleSave({ state: "saved" });
     setWordCounts(Object.fromEntries(project.documents.map((document) => [
       document.id,
       countManuscriptWords(getDocumentText(document.content))
@@ -389,7 +391,9 @@ export function App(): React.JSX.Element {
   }} /></>;
 
   const queue = saves.current;
-  const saveStatus = saveStates[active.id] ?? { state: "saved" as const };
+  const statuses = [titleSave, ...Object.values(saveStates)];
+  const saveStatus = statuses.find(({ state }) => state === "error")
+    ?? statuses.find(({ state }) => state === "saving") ?? titleSave;
   const saveLabel = saveStatus.state === "saving" ? "保存中" : saveStatus.state === "error"
     ? saveStatus.error?.includes("revision conflict") ? "保存冲突" : "保存失败" : "已保存";
   const saveDocumentNow = async (documentId: string): Promise<void> => { if (!queue) throw new Error("Save queue unavailable"); await queue.flush(documentId); };
@@ -428,6 +432,16 @@ export function App(): React.JSX.Element {
     active={active}
     annotations={annotations}
     counts={counts}
+    onSave={async () => {
+      try {
+        await Promise.all([queue?.flushAll(), flushPendingTitle()]);
+        window.document.querySelector(".save-state")?.animate(
+          [{ backgroundColor: "#ecdcb7" }, { backgroundColor: "transparent" }], 850
+        );
+      } catch (cause) {
+        setError(message(cause, "保存失败，请重试。"));
+      }
+    }}
     saveStatus={saveStatus}
     saveLabel={saveLabel}
     preferences={preferences}
@@ -507,6 +521,7 @@ export function App(): React.JSX.Element {
       if (projectTransition.current || closeInFlight.current) return;
       setActiveId(documentId);
       pendingTitles.current.set(documentId, { projectId: data.project.id, documentId, title });
+      setTitleSave({ state: "saving" });
       setData((current) => current ? {
         ...current,
         documents: current.documents.map((item) => item.id === documentId ? { ...item, title } : item)
@@ -678,6 +693,7 @@ export function App(): React.JSX.Element {
     setData((current) => current ? { ...current, documents: current.documents.map((item) => item.id === document.id ? document : item) } : current);
     setWordCounts((current) => ({ ...current, [document.id]: countManuscriptWords(getDocumentText(document.content)) }));
     saves.current?.track(document);
+    setSaveStates((current) => ({ ...current, [document.id]: { state: "saved" } }));
     setRecovery(null);
   }
   async function openTrash(): Promise<void> {
@@ -847,6 +863,7 @@ export function App(): React.JSX.Element {
 
   async function flushPendingTitle(): Promise<void> {
     if (titleFlush.current) return titleFlush.current;
+    if (!pendingTitles.current.size) return;
     const run = async (): Promise<void> => {
       while (pendingTitles.current.size > 0) {
         const draft = pendingTitles.current.values().next().value;
@@ -890,7 +907,10 @@ export function App(): React.JSX.Element {
         }
       }
     };
-    const running = run().finally(() => {
+    const running = run().then(() => setTitleSave({ state: "saved" }), (cause) => {
+      setTitleSave({ state: "error", error: message(cause, "章名保存失败") });
+      throw cause;
+    }).finally(() => {
       if (titleFlush.current === running) titleFlush.current = null;
     });
     titleFlush.current = running;

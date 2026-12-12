@@ -1,4 +1,6 @@
-export function WritingHeader({ navHidden, onToggleNav, manuscriptMode, title, counts, saveState, saveLabel, saveError, sidebarOpen, onFind, onOpenTools }: {
+import { useEffect, useState } from "react";
+
+export function WritingHeader({ onSave, navHidden, onToggleNav, manuscriptMode, title, counts, saveState, saveLabel, saveError, sidebarOpen, onFind, onOpenTools }: {
   navHidden: boolean;
   onToggleNav(): void;
   manuscriptMode: "single" | "chapters";
@@ -8,9 +10,16 @@ export function WritingHeader({ navHidden, onToggleNav, manuscriptMode, title, c
   saveLabel: string;
   saveError?: string;
   sidebarOpen: boolean;
+  onSave(): void;
   onFind(): void;
   onOpenTools(): void;
 }): React.JSX.Element {
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    if (saveState !== "saving") { setWaiting(false); return; }
+    const timer = setTimeout(() => setWaiting(true), 900);
+    return () => clearTimeout(timer);
+  }, [saveState]);
   return <header className="document-header">
     <div className="document-heading-row">
       <button className="tools-toggle" title={navHidden ? "展开目录" : "收起目录"} aria-expanded={!navHidden} onClick={onToggleNav}>
@@ -18,7 +27,9 @@ export function WritingHeader({ navHidden, onToggleNav, manuscriptMode, title, c
       </button>
       <span className="novel-title" title={title}>{title || "未命名小说"}</span>
       <div className="writing-header-actions">
-        <div className="writing-meta"><span>{counts.selected > 0 && `选中 ${counts.selected} 字 · `}{manuscriptMode === "chapters" ? `本章 ${counts.active} 字 · ` : ""}全文 {counts.total} 字</span><span className={`save-state ${saveState}`} title={saveError}>{saveLabel}</span></div>
+        <div className="writing-meta"><span>{counts.selected > 0 && `选中 ${counts.selected} 字 · `}{manuscriptMode === "chapters" ? `本章 ${counts.active} 字 · ` : ""}全文 {counts.total} 字</span><button className={`save-state ${saveState}`} title={saveError || "保存正文和章名 (Ctrl + S)"} onClick={onSave}>
+          {saveState === "saving" && !waiting ? "" : saveLabel}{saveState === "error" && " · 重试"}
+        </button></div>
         <button className="tools-toggle" title="查找正文 (Ctrl + F)" onClick={onFind}>
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
         </button>

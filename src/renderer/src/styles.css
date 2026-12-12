@@ -15,7 +15,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 
 .app-shell {
   display: grid;
-  grid-template-columns: var(--nav-width, 200px) minmax(0, 1fr) var(--sidebar-width, 0px);
+  grid-template-columns: var(--nav-width, 200px) minmax(410px, 1fr) min(var(--sidebar-width, 0px), calc(100vw - var(--nav-width, 200px) - 410px));
   min-height: 100vh;
   align-items: start;
   transition: grid-template-columns 160ms ease;
@@ -67,9 +67,9 @@ button:disabled { cursor: default; opacity: 0.45; }
 .find-text button { width: 30px; height: 30px; border-radius: 6px; }
 .document-header h2 { margin: 4px 0 0; font-family: Georgia, "Songti SC", serif; font-size: 28px; font-weight: 500; }
 .eyebrow { margin: 0; }
-.save-state { color: #81796d; font-size: 12px; }
+.save-state { padding: 0 3px; min-width: 44px; min-height: 16px; border-radius: 4px; color: #81796d; font-size: 12px; }
 .save-state.error { color: #a33b32; }
-.writing-header-actions { display: flex; align-items: center; gap: 8px; max-width: 80%; }
+.writing-header-actions { display: flex; align-items: center; gap: 4px; max-width: 80%; }
 .sidebar-openers { display: flex; gap: 4px; }
 .sidebar-openers button { padding: 5px 8px; border-radius: 5px; color: #625b51; font-size: 12px; }
 .editor-wrap { position: relative; max-width: var(--manuscript-width, 760px); min-height: 70vh; margin: 0 auto; }
@@ -92,7 +92,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 .annotation-bookmark small { font-size: 10px; }
 ::highlight(annotation-quote) { background-color: #ead799; }
 
-.right-sidebar { padding-top: 32px; position: sticky; top: 0; height: 100vh; min-width: 0; overflow: hidden; border-left: 1px solid #d8d0c4; background: #f5f0e7; }
+.right-sidebar { max-width: calc(100vw - var(--nav-width, 200px) - 410px); padding-top: 32px; position: sticky; top: 0; height: 100vh; min-width: 0; overflow: hidden; border-left: 1px solid #d8d0c4; background: #f5f0e7; }
 .sidebar-resize { position: absolute; z-index: 5; top: 0; bottom: 0; left: -5px; width: 10px; cursor: col-resize; touch-action: none; }
 .sidebar-resize:hover, .sidebar-resize:focus-visible { background: rgb(139 111 61 / 12%); outline: 0; }
 .sidebar-header { display: flex; min-height: 48px; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; border-bottom: 1px solid #ded7cb; }

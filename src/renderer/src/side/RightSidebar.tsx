@@ -9,6 +9,7 @@ export const MAX_SIDEBAR_WIDTH = 520;
 export const SIDEBAR_CLOSE_THRESHOLD = 220;
 
 type Props = {
+  hidden: boolean;
   activeTab: SidebarTab;
   width: number;
   annotationCount: number;
@@ -23,7 +24,7 @@ export const titles: Record<SidebarTab, string> = {
   characters: "人物关系图", plot: "情节图", reader: "模拟读者"
 };
 
-export function RightSidebar({ activeTab, width, annotationCount, children, onSelect, onClose, onResize }: Props): React.JSX.Element {
+export function RightSidebar({ hidden, activeTab, width, annotationCount, children, onSelect, onClose, onResize }: Props): React.JSX.Element {
   const startResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
     event.preventDefault();
     const startX = event.clientX;
@@ -44,7 +45,7 @@ export function RightSidebar({ activeTab, width, annotationCount, children, onSe
   };
 
   return (
-    <aside className="right-sidebar" style={{ width }}>
+    <aside hidden={hidden} className="right-sidebar" style={{ width }}>
       <div
         className="sidebar-resize"
         role="separator"
@@ -68,7 +69,7 @@ export function RightSidebar({ activeTab, width, annotationCount, children, onSe
         </div>
         <button className="sidebar-close" aria-label="关闭侧边栏" onClick={onClose}>×</button>
       </header>
-      <div className={`sidebar-content tab-${activeTab}`} role="tabpanel">{children[activeTab]}</div>
+      <div key={activeTab} className={`sidebar-content tab-${activeTab}`} role="tabpanel">{children[activeTab]}</div>
     </aside>
   );
 }

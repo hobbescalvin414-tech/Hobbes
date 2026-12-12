@@ -14,7 +14,7 @@ export function CruiseIntervalDialog({ value, busy, onCancel, onSave }: {
       <h2 id="cruise-interval-title">阅读间隔</h2>
       <label>最短间隔（分钟）<input autoFocus type="number" min="1" step="1" value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label>
       <div className="actions">
-        <button disabled={busy} onClick={onCancel}>取消</button>
+        <button data-dismiss disabled={busy} onClick={onCancel}>取消</button>
         <button disabled={busy || !valid} onClick={() => onSave(parsed)}>保存</button>
       </div>
     </section>

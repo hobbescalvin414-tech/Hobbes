@@ -21,11 +21,12 @@ import type { StorySession } from "../story/useStorySession";
 import { FindText, findRanges, textRange } from "./FindText";
 import { WritingHeader } from "./WritingHeader";
 
-export function WritingScreen({ data, active, annotations, counts, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, story, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onEditAnnotation, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
+export function WritingScreen({ data, active, annotations, counts, onSave, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, story, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onEditAnnotation, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
   data: ProjectData;
   active: Document;
   annotations: Annotation[];
   counts: { active: number; total: number; selected: number };
+  onSave(): Promise<void>;
   saveStatus: SaveStatus;
   saveLabel: string;
   preferences: EditorPreferences;
@@ -89,7 +90,20 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
   };
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || document.querySelector(".story-overlay, .model-settings, dialog:modal, .developer-overlay")) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".model-settings, dialog:modal, .developer-overlay")) return;
+      const overlay = Array.from(document.querySelectorAll(".story-overlay")).at(-1);
+      if (overlay) {
+        if (event.key === "Escape") overlay.querySelector<HTMLButtonElement>("[data-dismiss]")?.click();
+        if (event.ctrlKey && event.code === "KeyS") {
+          event.preventDefault();
+          overlay.querySelector<HTMLButtonElement>("[data-save]")?.click();
+        }
+        return;
+      }
+      if (event.ctrlKey && event.code === "KeyS") {
+        event.preventDefault();
+        void onSave();
+      }
       if (event.ctrlKey && event.code === "KeyF") {
         event.preventDefault();
         openFind();
@@ -124,12 +138,13 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
           setNavHidden(!navHidden);
         }}
         counts={counts}
+        onSave={() => void onSave()}
         saveState={saveStatus.state}
         saveLabel={saveLabel}
         saveError={saveStatus.error}
         onFind={openFind}
         sidebarOpen={sidebarOpen}
-        onOpenTools={() => sidebarOpen ? onCloseSidebar() : onOpenSidebar("tools")}
+        onOpenTools={() => sidebarOpen ? onCloseSidebar() : onOpenSidebar(sidebarTab)}
       />
       {find !== null && <FindText editors={editors} documents={data.documents} initial={find} onClose={closeFind} />}
       <ManuscriptFlow
@@ -149,7 +164,8 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
         onAnnotationPositions={onAnnotationPositions}
       />
     </main>
-    {sidebarOpen && <RightSidebar
+    <RightSidebar
+      hidden={!sidebarOpen}
       activeTab={sidebarTab}
       width={sidebarWidth}
       annotationCount={annotations.length}
@@ -190,7 +206,7 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
       />,
       hobbes: <StuckPanel session={stuck} />,
       memory: <ProjectMemoryPanel memory={data.memory} story={story} onClear={onClearMemory} />
-    }}</RightSidebar>}
+    }}</RightSidebar>
     {children}
   </div>;
 }

@@ -15,7 +15,7 @@ export function TrashDialog({ documents, annotations, busyId, onClose, onRestore
     <section className="trash-dialog" role="dialog" aria-modal="true" aria-labelledby="trash-title">
       <header>
         <div><p className="eyebrow">可恢复</p><h2 id="trash-title">废稿箱</h2></div>
-        <button aria-label="关闭废稿箱" onClick={onClose}>×</button>
+        <button data-dismiss aria-label="关闭废稿箱" onClick={onClose}>×</button>
       </header>
       <p className="trash-hint">废稿不计字数，不发给 Hobbes。恢复章节时一并恢复批注。</p>
       <TrashSection title="章节" empty="没有废稿章节。">
