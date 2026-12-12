@@ -100,11 +100,19 @@ export class ModelSettingsStore {
     if (strictDirectory) { if (!await this.directory(path, false)) return null; }
     else await this.checkParents(path);
     let handle;
-    try { handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW); }
-    catch (error) { if (missing(error)) return null; throw error; }
+    // Windows has no O_NOFOLLOW. Compare the named file with the opened handle
+    // before reading credentials, including when a link points at a valid file.
+    let named;
     try {
-      const info = await handle.stat();
-      if (!info.isFile() || info.nlink !== 1 || info.size > MAX_BYTES || (process.platform !== "win32" && ((info.mode & 0o777) !== 0o600 || info.uid !== process.getuid?.()))) throw new ModelSettingsStoreError();
+      named = await lstat(path, { bigint: true });
+      if (!named.isFile()) throw new ModelSettingsStoreError();
+      handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    } catch (error) { if (missing(error)) return null; throw error; }
+    try {
+      const info = await handle.stat({ bigint: true });
+      if (info.dev !== named.dev || info.ino !== named.ino) throw new ModelSettingsStoreError();
+      if (!info.isFile() || info.nlink !== 1n || info.size > MAX_BYTES) throw new ModelSettingsStoreError();
+      if (process.platform !== "win32" && ((info.mode & 0o777n) !== 0o600n || Number(info.uid) !== process.getuid?.())) throw new ModelSettingsStoreError();
       // A bounded read also protects against growth between stat and read.
       const buffer = Buffer.alloc(MAX_BYTES + 1);
       let length = 0;
@@ -131,7 +139,9 @@ export class ModelSettingsStore {
   }
   private async syncDirectory(path: string): Promise<boolean> {
     try {
-      const directory = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      // FlushFileBuffers needs write access to the directory handle on Windows.
+      const access = process.platform === "win32" ? constants.O_RDWR : constants.O_RDONLY;
+      const directory = await open(path, access | constants.O_NOFOLLOW);
       try { await directory.sync(); } finally { await directory.close(); }
       return true;
     } catch { return false; }

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import JSZip from "jszip";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFileSymlink } from "./fileSymlink";
 import { ProjectService } from "../src/app/projectService";
 import { exportDocx } from "../src/app/docxExport";
 import { exportMarkdown, exportPlainText, prepareManuscriptExport } from "../src/app/manuscriptExport";
@@ -139,15 +140,22 @@ describe("desktop export publication", () => {
     expect(await readdir(directory)).toEqual(["manuscript.md"]);
   });
 
-  it("refuses the live data directory, its symlink alias and a file symlink into it", async () => {
+  it("refuses the live data directory and its directory alias", async () => {
     const directory = await temporaryDirectory();
     const live = join(directory, "live");
     await mkdir(live);
     await writeFile(join(live, "hobbes.sqlite"), "Keep this database");
-    await symlink(live, join(directory, "alias"), "dir");
-    await symlink(join(live, "hobbes.sqlite"), join(directory, "outside.txt"));
+    await symlink(live, join(directory, "alias"), process.platform === "win32" ? "junction" : "dir");
     await expect(assertExportDestination(join(live, "config.json"), [live])).rejects.toThrow("应用数据目录");
     await expect(assertExportDestination(join(directory, "alias", "hobbes.sqlite"), [live])).rejects.toThrow("应用数据目录");
+  });
+
+  it("refuses a file symlink into the live data directory", async (context) => {
+    const directory = await temporaryDirectory();
+    const live = join(directory, "live");
+    await mkdir(live);
+    await writeFile(join(live, "hobbes.sqlite"), "Keep this database");
+    await createFileSymlink(context, join(live, "hobbes.sqlite"), join(directory, "outside.txt"));
     await expect(assertExportDestination(join(directory, "outside.txt"), [live])).rejects.toThrow("应用数据目录");
     expect(await readFile(join(live, "hobbes.sqlite"), "utf8")).toBe("Keep this database");
   });

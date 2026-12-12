@@ -4,6 +4,7 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, readdir, rm, symlink,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFileSymlink } from "./fileSymlink";
 import { ModelSettingsStore, ModelSettingsStoreError, type ModelKeyEncryption, type StoredModelSettings } from "../src/main/modelSettingsStore";
 
 const failures = vi.hoisted(() => ({ rename: false, directorySync: false, beforePublish: null as (() => void) | null, duringPublish: null as (() => void) | null }));
@@ -216,15 +217,19 @@ describe("ModelSettingsStore", () => {
     expect(await new ModelSettingsStore(path, encryption()).load()).toBeNull();
   });
 
-  it("rejects links, broad permissions, oversized and malformed files with generic errors", async () => {
+  it("rejects a file symlink pointing to valid settings", async (context) => {
     const { directory, path } = await fixture();
     const target = join(directory, "target.json");
-    await writeFile(target, "{}", { mode: 0o600 });
-    await symlink(target, path);
+    await new ModelSettingsStore(target, encryption()).save(draft(), 0);
+    const before = await readFile(target, "utf8");
+    await createFileSymlink(context, target, path);
     await expect(new ModelSettingsStore(path, encryption()).load()).rejects.toThrow(ModelSettingsStoreError);
     await expect(new ModelSettingsStore(path, encryption()).save(draft(), 0)).rejects.toThrow(ModelSettingsStoreError);
-    expect(await readFile(target, "utf8")).toBe("{}");
-    await rm(path);
+    expect(await readFile(target, "utf8")).toBe(before);
+  });
+
+  it("rejects broad permissions, oversized and malformed files with generic errors", async () => {
+    const { directory, path } = await fixture();
     await writeFile(path, "x".repeat(65_537), { mode: 0o600 });
     await expect(new ModelSettingsStore(path, encryption()).load()).rejects.toThrow(ModelSettingsStoreError);
     await writeFile(path, '{"apiKey":"synthetic-secret-never-live"}');
@@ -241,7 +246,7 @@ describe("ModelSettingsStore", () => {
   it("rejects a symlinked directory", async () => {
     const { directory } = await fixture();
     await mkdir(join(directory, "actual"), { mode: 0o700 });
-    await symlink(join(directory, "actual"), join(directory, "link"));
+    await symlink(join(directory, "actual"), join(directory, "link"), process.platform === "win32" ? "junction" : "dir");
     await expect(new ModelSettingsStore(join(directory, "link", "settings.json"), encryption()).save(draft(), 0)).rejects.toThrow(ModelSettingsStoreError);
   });
 
