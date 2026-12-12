@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH, type MemoryDirectorySnapshot } from "../../../domain/memoryFiles";
+import { Maintenance } from "../story/StoryPanels";
+import type { StorySession } from "../story/useStorySession";
 
 type Props = {
   memory: MemoryDirectorySnapshot;
+  story: StorySession;
   onClear(): Promise<void>;
 };
 
-export function ProjectMemoryPanel({ memory, onClear }: Props): React.JSX.Element {
+export function ProjectMemoryPanel({ memory, story, onClear }: Props): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const files = [...memory.files].sort((left, right) => {
@@ -34,7 +37,8 @@ export function ProjectMemoryPanel({ memory, onClear }: Props): React.JSX.Elemen
   return (
     <section className="memory-panel">
       <h3>Memory {topics.length > 0 ? `· ${topics.length}` : ""}</h3>
-      <p className="memory-help">这是 Hobbes 隐式维护、需要结合当前正文核验的历史观察。</p>
+      <p className="memory-help">Hobbes 对这部作品的理解，会随写作而改变。</p>
+      <Maintenance story={story} target="memory" />
       {!hasMemory && <p className="memory-empty">Hobbes 还没有留下主题记忆。</p>}
       <div className="memory-list">
         {files.map((file) => (
@@ -49,7 +53,7 @@ export function ProjectMemoryPanel({ memory, onClear }: Props): React.JSX.Elemen
         ))}
       </div>
       {hasMemory && (
-        <button className="secondary clear-memory" disabled={busy} onClick={() => void clear()}>
+        <button className="secondary clear-memory" disabled={busy || story.active === "memory"} onClick={() => void clear()}>
           {busy ? "正在清空…" : "清空 Memory"}
         </button>
       )}

@@ -1,0 +1,47 @@
+.graph-switches { margin: 0 42px 0 20px; color: #625b51; font-size: 13px; }
+.graph-switches .cruise-switch { width: 100%; }
+.graph-switches small { display: block; padding: 4px; line-height: 1.6; }
+
+.story-panel { padding: 16px; color: #514a40; font-size: 13px; }
+.story-panel > p { margin: 0 0 12px; line-height: 1.7; color: #756d62; }
+.story-panel button, .story-actions button { padding: 7px 9px; border-radius: 6px; }
+.story-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.story-actions button:first-child { font-weight: 600; }
+.story-actions span { color: #81796d; margin-right: auto; }
+.story-panel input, .story-maintenance input {
+  min-width: 0; width: 100%; padding: 9px; border-radius: 7px; border: 1px solid #d8cfc0;
+  background: #fffdf8; color: inherit;
+}
+.story-maintenance { display: grid; gap: 7px; }
+.reader-notes {
+  margin-top: 14px; border-top: 1px solid #ded7cb; white-space: pre-wrap;
+  overflow-wrap: anywhere; font-size: 15px; line-height: 1.85;
+}
+.reader-notes h3 { font-size: 14px; margin: 14px 0 10px; }
+
+.graph-view {
+  display: flex; flex-direction: column; gap: 8px; position: static; width: 100%;
+  border: 0; padding: 0; margin: 0 0 14px; color: inherit; background: transparent;
+}
+.graph-view:modal {
+  position: fixed; inset: 0; width: calc(100vw - 56px); height: calc(100vh - 56px);
+  padding: 18px; margin: auto; background: #f5f0e7; border-radius: 12px;
+}
+.graph-view::backdrop { background: rgb(43 41 37 / 28%); }
+.graph-view form, .graph-tools { display: flex; align-items: center; gap: 4px; }
+.graph-view form strong { font-size: 15px; margin-right: auto; }
+.graph-view form input { flex: 1; max-width: 280px; }
+.graph-view [role="status"] { color: #81796d; }
+.graph-tools { flex-wrap: wrap; }
+.graph-tools button[aria-label] { font-size: 17px; line-height: 1; }
+.graph-link { color: #836636; text-decoration: underline; text-underline-offset: 3px; }
+.graph-canvas {
+  height: clamp(260px, 55vh, 680px); overflow: hidden; touch-action: none; user-select: none;
+  background: #fffdf8; border-radius: 8px; border: 1px solid #ded7cb; cursor: grab;
+}
+.graph-view:modal .graph-canvas { flex: 1; min-height: 0; }
+.graph-canvas svg { display: block; width: 100%; height: 100%; max-width: none !important; }
+.graph-canvas .node { cursor: pointer; }
+.graph-canvas:active, .graph-canvas:active .node { cursor: grabbing; }
+.graph-canvas .dimmed { opacity: .2; }
+.graph-canvas .chosen .label-container { stroke: #975727 !important; stroke-width: 2.5px !important; fill: #fae2ac !important; }

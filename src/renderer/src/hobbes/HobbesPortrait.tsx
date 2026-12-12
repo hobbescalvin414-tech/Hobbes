@@ -1,5 +1,7 @@
 import type { CruiseStatusView } from "../../../domain/cruise";
 import type { StuckActivity } from "../../../shared/stuck";
+import type { StoryTaskInput } from "../../../shared/story";
+import { titles } from "../side/RightSidebar";
 import { poseForStuckActivity, type HobbesPose } from "../../../shared/hobbes";
 import writing from "../assets/hobbes/writing.png";
 import reading from "../assets/hobbes/reading.png";
@@ -13,12 +15,13 @@ const labels = {
 };
 
 export type HobbesActivity = {
+  story?: StoryTaskInput["target"] | null;
   cruise: CruiseStatusView | null;
   stuck: { busy: boolean; activity: StuckActivity | null };
   review: { busy: boolean; activity: string | null; pose: HobbesPose | null };
 };
 
-export function hobbesView({ cruise, stuck, review }: HobbesActivity): { pose: HobbesPose; label: string } {
+export function hobbesView({ cruise, stuck, review, story }: HobbesActivity): { pose: HobbesPose; label: string } {
   if (review.busy) {
     const pose = review.pose ?? "thinking";
     return { pose, label: review.activity ?? labels[pose] };
@@ -27,6 +30,8 @@ export function hobbesView({ cruise, stuck, review }: HobbesActivity): { pose: H
     const pose = stuck.activity ? poseForStuckActivity(stuck.activity.status) : "thinking";
     return { pose, label: stuck.activity?.label ?? labels[pose] };
   }
+  if (story === "reader") return { pose: "reading", label: "模拟读者正在阅读……" };
+  if (story) return { pose: "writing", label: `正在整理${titles[story]}……` };
   if (cruise?.lastStatus === "running") {
     const pose = cruise.activity === "maintaining-memory" ? "writing"
       : (cruise.activity === "reading" || cruise.activity === "remembering") ? "reading" : "thinking";

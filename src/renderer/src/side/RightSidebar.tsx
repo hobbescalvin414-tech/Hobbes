@@ -1,6 +1,7 @@
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { GraphKind } from "../../../shared/story";
 
-export type SidebarTab = "tools" | "annotations" | "hobbes" | "review" | "memory";
+export type SidebarTab = "tools" | "annotations" | "hobbes" | "review" | "memory" | "reader" | GraphKind;
 
 export const DEFAULT_SIDEBAR_WIDTH = 340;
 export const MIN_SIDEBAR_WIDTH = 280;
@@ -17,8 +18,9 @@ type Props = {
   onResize(width: number): void;
 };
 
-const titles: Record<SidebarTab, string> = {
-  tools: "作品旁边", annotations: "批注", hobbes: "和 Hobbes 交换意见", review: "评稿", memory: "Memory"
+export const titles: Record<SidebarTab, string> = {
+  tools: "作品旁边", annotations: "批注", hobbes: "和 Hobbes 交换意见", review: "评稿", memory: "Memory",
+  characters: "人物关系图", plot: "情节图", reader: "模拟读者"
 };
 
 export function RightSidebar({ activeTab, width, annotationCount, children, onSelect, onClose, onResize }: Props): React.JSX.Element {

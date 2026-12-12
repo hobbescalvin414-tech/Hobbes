@@ -1,9 +1,12 @@
 import type { CruiseMode } from "../../../domain/cruise";
 import type { EditorPreferences } from "../../../domain/preferences";
+import { graphKinds } from "../../../shared/story";
 import { PreferenceSelect } from "../writing/PreferenceSelect";
-import type { SidebarTab } from "./RightSidebar";
+import type { StorySession } from "../story/useStorySession";
+import { titles, type SidebarTab } from "./RightSidebar";
 
-export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDeveloper, onModelSettings, developerAvailable, preferences, onPreferenceChange, cruiseMode, onCruiseMode, onCruiseInterval, onQuit, closing }: {
+export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDeveloper, onModelSettings, developerAvailable, preferences, onPreferenceChange, cruiseMode, onCruiseMode, onCruiseInterval, onQuit, closing, story }: {
+  story: StorySession;
   onSelect(tab: SidebarTab): void;
   onStory(): void;
   onExport(): void;
@@ -19,16 +22,19 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
   onQuit(): void;
   closing: boolean;
 }): React.JSX.Element {
+  const settings = story.data?.settings;
   return <div className="workspace-tools">
     <section aria-label="和 Hobbes 互动">
       <h2>和 Hobbes</h2>
       <button onClick={() => onSelect("hobbes")}><span>卡住了？</span><small>从眼前这段文字聊起</small></button>
+      <button onClick={() => onSelect("reader")}><span>模拟读者</span><small>看看初读时的感受和猜测</small></button>
       <button onClick={() => onSelect("review")}><span>评稿</span><small>听Hobbes谈谈作品面对的问题</small></button>
     </section>
     <section aria-label="作品工具">
       <h2>作品</h2>
       <button onClick={onStory}>故事信息</button>
       <button onClick={() => onSelect("annotations")}>作者批注</button>
+      {graphKinds.map((kind) => <button key={kind} onClick={() => onSelect(kind)}>{titles[kind]}</button>)}
       <button onClick={() => onSelect("memory")}>Hobbes 的 Memory</button>
       <button onClick={onExport}>导出稿件</button>
       <button onClick={onTrash}>废稿箱</button>
@@ -41,6 +47,15 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
         </button>
         <button className="cruise-clock" aria-label="设置阅读间隔" title="设置阅读间隔" onClick={onCruiseInterval}>◷</button>
       </div>
+      {cruiseMode === "quiet" && settings && <div className="graph-switches">
+        {graphKinds.map((kind) => (
+          <button key={kind} className="cruise-switch" role="switch" aria-checked={settings[kind]}
+            onClick={() => void story.toggle(kind, !settings[kind])}>
+            自动维护{titles[kind]}<span className="switch-track" aria-hidden="true"><span /></span>
+          </button>
+        ))}
+        {graphKinds.some((kind) => !story.data?.graphs[kind]) && <small>首次生成会通读全文，费用较高。</small>}
+      </div>}
     </section>
     <details>
       <summary>阅读与排版</summary>

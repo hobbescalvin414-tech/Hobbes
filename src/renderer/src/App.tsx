@@ -17,6 +17,7 @@ import {
 import { useStuckSession } from "./stuck/useStuckSession";
 import { DocumentSaveQueue, type SaveStatus } from "./saveQueue";
 import { StoryInfoDialog } from "./story/StoryInfoDialog";
+import { useStorySession } from "./story/useStorySession";
 import { TrashDialog } from "./trash/TrashDialog";
 import { TrashConfirmDialog } from "./trash/TrashConfirmDialog";
 import { WritingScreen } from "./writing/WritingScreen";
@@ -273,6 +274,15 @@ export function App(): React.JSX.Element {
     };
   }, [activeId, data, wordCounts]);
   const openedMemory = memoryRefresh.current;
+  const refreshMemory = () => { void openedMemory?.refresh().catch(() => undefined); };
+  const story = useStorySession(
+    screen === "writing" ? data?.project.id ?? null : null,
+    sidebarOpen ? sidebarTab : null,
+    cruiseStatus?.lastCompletedAt,
+    flushForReading,
+    refreshMemory,
+    setError
+  );
 
   const stuck = useStuckSession({
     projectId: data?.project.id ?? null,
@@ -310,7 +320,7 @@ export function App(): React.JSX.Element {
     onStart: async (input, requestId, signal) => {
       await flushForReading(input.projectId);
       if (signal.aborted) throw new Error("Review cancelled");
-      return window.hobbes.startReview({ ...input, requestId });
+      return window.hobbes.startReview({ ...input, requestId }).finally(refreshMemory);
     },
     onCancel: (requestId) => window.hobbes.cancelReview({ requestId }),
     onList: (projectId) => window.hobbes.listReviewReports({ projectId }),
@@ -424,6 +434,7 @@ export function App(): React.JSX.Element {
     focusedAnnotationId={focusedAnnotationId}
     annotationPositions={annotationPositions}
     stuck={stuck}
+    story={story}
     reviewActivity={review}
     reviewPanel={<ReviewPanel session={review} documents={data.documents} manuscriptMode={data.project.manuscriptMode} />}
     recoveryKey={(document) => `${document.id}:${recovery?.value.documentId === document.id ? recovery.value.updatedAt : "current"}`}
