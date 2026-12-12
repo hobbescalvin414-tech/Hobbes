@@ -27,5 +27,5 @@ These instructions apply to the whole repository.
 - Treat `docs/vision.md` as the protected long-term product direction.
 - Treat `docs/product.md`, `docs/architecture.md`, `docs/agent-runtime.md`, and `docs/status.md` as the current product and implementation documents.
 - Use `docs/README.md` to understand each document's role and precedence.
-- Files under `docs/archive/` are historical records. They may explain earlier decisions, but they are not current requirements or implementation instructions unless the user explicitly asks to revisit them.
+- Use Git history for superseded plans and old acceptance records. They do not define current work.
 - When current code and a current document disagree, report the drift instead of silently choosing the historical behavior.
