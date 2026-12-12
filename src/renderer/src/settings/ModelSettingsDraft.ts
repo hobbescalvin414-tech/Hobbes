@@ -68,7 +68,7 @@ export class ModelSettingsDraft {
       const saved = await this.api.getModelSettings();
       if (this.current(version)) this.accept(saved);
     } catch {
-      if (this.current(version)) this.update({ error: "无法读取模型配置。你可以继续写作，稍后重试。" });
+      if (this.current(version)) this.update({ error: "配置读取失败，请重试。" });
     } finally {
       if (this.current(version)) this.update({ operation: null });
     }
@@ -78,7 +78,7 @@ export class ModelSettingsDraft {
     if (!this.state.draft || this.disposed || ["loading", "saving", "deleting"].includes(this.state.operation ?? "")) return;
     this.cancelTest();
     this.version += 1;
-    this.update({ draft: { ...this.state.draft, ...change }, operation: this.requestId ? "cancelling" : null, confirmed: false, error: null, notice: this.requestId ? "正在取消原配置的检测，修改已保留。" : null, test: null });
+    this.update({ draft: { ...this.state.draft, ...change }, operation: this.requestId ? "cancelling" : null, confirmed: false, error: null, notice: this.requestId ? "正在取消上次检测…" : null, test: null });
   }
 
   selectProvider(provider: ModelProvider): void {
@@ -101,10 +101,10 @@ export class ModelSettingsDraft {
       if (!this.current(version)) return false;
       this.accept(next);
       this.changed();
-      this.update({ notice: next.status === "ready" ? "配置已保存并可用。下一次任务会使用它。" : "配置已保存，尚未启用。请点击“检测并保存”，通过后即可开启后台阅读。" });
+      this.update({ notice: next.status === "ready" ? "配置已生效。" : "配置已保存。点击“检测并保存”启用模型。" });
       return true;
     } catch {
-      if (this.current(version)) this.update({ error: "保存失败。请检查模型、Base URL和密钥；若配置已在别处改变，请关闭并重新打开。当前草稿仍保留。" });
+      if (this.current(version)) this.update({ error: "保存失败，请检查模型、地址和密钥。" });
       return false;
     } finally {
       if (this.current(version)) this.update({ operation: null });
@@ -118,9 +118,9 @@ export class ModelSettingsDraft {
     this.update({ operation: "models", error: null, notice: null });
     try {
       const result = await this.api.listModels({ ...draft });
-      if (this.current(version)) this.update({ models: result.models, notice: result.message ?? "已刷新模型列表。列出模型不代表已通过能力测试。" });
+      if (this.current(version)) this.update({ models: result.models, notice: result.message ?? "已刷新模型列表。" });
     } catch {
-      if (this.current(version)) this.update({ error: "无法刷新模型列表。请检查Base URL与密钥，或继续使用已列出的模型。" });
+      if (this.current(version)) this.update({ error: "刷新失败，请检查地址和密钥。" });
     } finally {
       if (this.current(version)) this.update({ operation: null });
     }
@@ -145,7 +145,7 @@ export class ModelSettingsDraft {
           if (!this.disposed) {
             if (JSON.stringify(this.state.draft) === JSON.stringify(draft)) this.accept(result.settings);
             else this.update({ saved: result.settings });
-            this.update({ notice: "检测在取消前已保存生效。" + (this.dirty ? "当前修改仍未保存。" : "可以开启后台阅读。") });
+            this.update({ notice: "配置在取消前已保存生效。" + (this.dirty ? "当前修改仍未保存。" : "可开启巡航。") });
           }
           this.changed();
         }
@@ -154,10 +154,10 @@ export class ModelSettingsDraft {
       if (saveOnSuccess) {
         if (result.ok && result.settings?.status === "ready") {
           this.accept(result.settings);
-          this.update({ test: result, notice: "检测通过，配置已保存并生效，可以开启后台阅读。" });
+          this.update({ test: result, notice: "配置已保存并生效。" });
           this.changed();
         } else {
-          const message = result.ok ? "检测返回了成功，但未确认配置已经保存生效。请重试。" : result.message;
+          const message = result.ok ? "检测通过，配置状态未知，请重试。" : result.message;
           this.update({ test: { ...result, ok: false, message }, error: message });
         }
         return;
@@ -170,18 +170,18 @@ export class ModelSettingsDraft {
           const next = await this.api.getModelSettings();
           if (this.current(version)) this.update({ saved: next });
         } catch {
-          if (this.current(version)) this.update({ error: "测试已完成，但未能刷新保存状态。请重新打开配置后确认。" });
+          if (this.current(version)) this.update({ error: "请重新打开设置查看保存状态。" });
         }
         if (this.current(version)) this.changed();
       }
     } catch {
-      if (this.current(version)) this.update({ error: "测试未完成。请检查密钥、模型权限、账户余额与Base URL后重试。" });
+      if (this.current(version)) this.update({ error: "检测失败，请检查地址、密钥、权限和余额。" });
     } finally {
       if (this.requestId === requestId) {
         const cancelled = this.cancellationRequested;
         this.requestId = null;
         this.cancellationRequested = false;
-        this.update({ operation: null, confirmed: false, ...(cancelled && !committedAfterCancel ? { notice: "已取消检测。当前配置草稿已保留。" } : {}) });
+        this.update({ operation: null, confirmed: false, ...(cancelled && !committedAfterCancel ? { notice: "已取消检测，草稿已保留。" } : {}) });
       }
     }
   }
@@ -199,7 +199,7 @@ export class ModelSettingsDraft {
     this.version += 1;
     this.update({ operation: "cancelling", confirmed: false, test: null, notice: "正在取消检测…" });
     void this.api.cancelModelTest({ requestId }).catch(() => {
-      if (!this.disposed && this.requestId === requestId) this.update({ notice: "取消请求未送达，正在等待当前检测结束。" });
+      if (!this.disposed && this.requestId === requestId) this.update({ notice: "取消失败，等待检测结束。" });
     });
   }
 
@@ -213,10 +213,10 @@ export class ModelSettingsDraft {
       if (!this.current(version)) return false;
       this.accept(next);
       this.changed();
-      this.update({ notice: "已删除保存的密钥。新的模型任务已停用，写作与保存仍可继续。" });
+      this.update({ notice: "密钥已删除，新任务已停用。" });
       return true;
     } catch {
-      if (this.current(version)) this.update({ error: "删除密钥失败，原配置未确认改变。请重新打开后检查。" });
+      if (this.current(version)) this.update({ error: "删除失败，请重新打开设置检查。" });
       return false;
     } finally {
       if (this.current(version)) this.update({ operation: null });

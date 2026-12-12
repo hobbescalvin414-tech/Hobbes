@@ -569,8 +569,8 @@ export function App(): React.JSX.Element {
         ? `将“${trashConfirm.document.title || "未命名章节"}”移到废稿箱？`
         : "将这条批注移到废稿箱？"}
       description={trashConfirm.kind === "document"
-        ? "正文和批注会保留，但不会计入全文字数，也不会发送给 Hobbes。之后可以从废稿箱恢复。"
-        : "批注内容和原文位置会保留，之后可以从废稿箱恢复。"}
+        ? "章节和批注可恢复。废稿不计字数，不发给 Hobbes。"
+        : "可从废稿箱恢复到原位置。"}
       busy={trashConfirmBusy}
       onCancel={() => setTrashConfirm(null)}
       onConfirm={() => void confirmTrash()}
@@ -624,7 +624,7 @@ export function App(): React.JSX.Element {
       const status = await window.hobbes.getCruiseStatus({ projectId: data.project.id });
       if (isCurrent()) setCruiseStatus(status);
     } catch (cause) {
-      if (isCurrent()) setCruiseError(cruiseErrorMessage(cause, "无法更新 Hobbes 的唤醒设置，请稍后重试。"));
+      if (isCurrent()) setCruiseError(cruiseErrorMessage(cause, "巡航设置更新失败，请重试。"));
     } finally {
       setCruiseBusy(false);
     }
@@ -786,7 +786,7 @@ export function App(): React.JSX.Element {
       setData((current) => current ? { ...current, annotations: [...current.annotations, restored] } : current);
       setTrashedAnnotations((current) => current.filter((item) => item.id !== annotation.id));
     } catch (cause) {
-      if (isCurrentProject(data.project.id, token)) setError(message(cause, "无法恢复批注；如果原章节也在废稿箱，请先恢复章节。"));
+      if (isCurrentProject(data.project.id, token)) setError(message(cause, "恢复失败。若章节已移除，请先恢复章节。"));
     } finally {
       if (isCurrentProject(data.project.id, token)) setTrashBusyId(null);
     }
@@ -802,7 +802,7 @@ export function App(): React.JSX.Element {
     if (storyDirty.current) {
       closePending.current = true;
       setStoryOpen(true);
-      setError("请先保存故事信息，或在面板中明确放弃修改。");
+      setError("请先保存或放弃故事信息的修改。");
       return;
     }
     closeInFlight.current = true;
@@ -824,7 +824,7 @@ export function App(): React.JSX.Element {
     const queue = saves.current;
     const token = openingToken.current;
     if (!queue || projectTransition.current || dataRef.current?.project.id !== projectId) throw new Error("项目已切换，请重新打开操作。");
-    if (storyDirty.current) throw new Error("请先保存故事信息，或明确放弃修改。");
+    if (storyDirty.current) throw new Error("请先保存或放弃故事信息的修改。");
     await Promise.all([queue.flushAll(), flushPendingTitle()]);
     if (saves.current !== queue || projectTransition.current || !isCurrentProject(projectId, token)) throw new Error("项目已切换，请重新打开操作。");
   }

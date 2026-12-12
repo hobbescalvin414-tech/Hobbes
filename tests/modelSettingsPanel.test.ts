@@ -72,8 +72,8 @@ describe("model settings draft isolation", () => {
     expect(client.saveModelSettings).not.toHaveBeenCalled();
     expect(session.snapshot().saved?.status).toBe("unverified");
     expect(session.snapshot().test?.ok).toBe(false);
-    expect(session.snapshot().error).toContain("未确认配置已经保存生效");
-    expect(session.snapshot().test?.message).toContain("未确认配置已经保存生效");
+    expect(session.snapshot().error).toContain("配置状态未知");
+    expect(session.snapshot().test?.message).toContain("配置状态未知");
     expect(session.snapshot().draft?.apiKey).toBe("synthetic-new-key");
   });
 

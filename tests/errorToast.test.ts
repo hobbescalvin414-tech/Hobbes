@@ -7,7 +7,7 @@ import { cruiseErrorMessage } from "../src/renderer/src/cruise/cruiseError";
 describe("cruise error feedback", () => {
   it("turns the known Electron error into a short actionable message", () => {
     const cause = new Error("Error invoking remote method 'cruise:update-settings': Error: 请先在“模型与隐私”中验证并保存模型配置。");
-    expect(cruiseErrorMessage(cause, "fallback")).toBe("请先在“模型与隐私”中点击“检测并保存”，显示“已就绪”后再开启后台阅读。");
+    expect(cruiseErrorMessage(cause, "fallback")).toBe("请先到“模型与隐私”点击“检测并保存”。");
   });
   it("does not display unknown remote errors or arbitrary content", () => {
     expect(cruiseErrorMessage(new Error("Error invoking remote method 'cruise:update-settings': Error: private-path-and-key"), "无法开启后台阅读。")).toBe("无法开启后台阅读。");

@@ -67,7 +67,7 @@ describe("Stuck activity projection", () => {
       vi.advanceTimersByTime(0);
     }
     expect(updates).not.toContainEqual(expect.objectContaining({ label: "Hobbes 还在琢磨……" }));
-    expect(updates.at(-1)).toEqual({ phase: "question", status: "thinking", label: "Hobbes 正在冥思苦想" });
+    expect(updates.at(-1)).toEqual({ phase: "question", status: "thinking", label: "Hobbes 在琢磨" });
 
     projector.accept({
       type: "provider/progress", invocationId: "invocation", requestId: "request", phase: "responding",
@@ -87,7 +87,7 @@ describe("Stuck activity projection", () => {
       chunks: 2,
       frames: 1
     });
-    expect(projected).toEqual({ phase: "question", status: "thinking", label: "Hobbes 正在冥思苦想" });
+    expect(projected).toEqual({ phase: "question", status: "thinking", label: "Hobbes 在琢磨" });
     expect(JSON.stringify(projected)).not.toContain("private");
   });
 
@@ -115,7 +115,7 @@ describe("Stuck activity projection", () => {
       callId: "list",
       toolName: "list_memory_files",
       activityKey: "project-memory.read"
-    })).toEqual({ phase: "question", status: "reading-memory", label: "正在回忆往事……" });
+    })).toEqual({ phase: "question", status: "reading-memory", label: "正在查阅记忆…" });
 
     for (const toolName of ["write_memory_file", "edit_memory_file", "delete_memory_file"]) {
       expect(projectActivity("note", {
@@ -124,7 +124,7 @@ describe("Stuck activity projection", () => {
         callId: toolName,
         toolName,
         activityKey: "project-memory.stage"
-      })).toEqual({ phase: "note", status: "maintaining-memory", label: "你的文字让 Hobbes 印象深刻……" });
+      })).toEqual({ phase: "note", status: "maintaining-memory", label: "正在整理记忆…" });
     }
 
     expect(projectActivity("note", {
@@ -133,7 +133,7 @@ describe("Stuck activity projection", () => {
       callId: "commit",
       toolName: "commit_memory_changes",
       activityKey: "project-memory.stage"
-    })).toEqual({ phase: "note", status: "maintaining-memory", label: "Hobbes 正在整理记忆……" });
+    })).toEqual({ phase: "note", status: "maintaining-memory", label: "正在整理记忆…" });
   });
 
   it("shows specific tool activity immediately and does not let the next provider request erase it", () => {
@@ -152,11 +152,11 @@ describe("Stuck activity projection", () => {
       toolName: "read_story_info",
       activityKey: "story-info.read"
     });
-    expect(updates.at(-1)?.label).toBe("Hobbes 正在梳理故事信息");
+    expect(updates.at(-1)?.label).toBe("正在看故事信息");
 
     projector.accept({ type: "provider/requested", invocationId: "invocation", requestId: "second" });
     vi.advanceTimersByTime(599);
-    expect(updates.at(-1)?.label).toBe("Hobbes 正在梳理故事信息");
+    expect(updates.at(-1)?.label).toBe("正在看故事信息");
     vi.advanceTimersByTime(1);
     expect(updates.at(-1)?.label).toBe("Hobbes 正在思考");
   });

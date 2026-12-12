@@ -85,7 +85,7 @@ export function useReviewSession(options: Options): ReviewSessionController {
         return [...merged.values()].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
       });
     } catch {
-      if (historyRequest.current === request) setHistoryError("暂时无法读取历史报告，请重试。");
+      if (historyRequest.current === request) setHistoryError("历史报告读取失败。");
     } finally {
       if (historyRequest.current === request) setHistoryLoading(false);
     }
@@ -152,7 +152,7 @@ export function useReviewSession(options: Options): ReviewSessionController {
     pending.current = { requestId, sessionId, controller };
     setBusy(true);
     setError(null);
-    setActivity(result ? "Hobbes 正在考虑你的修订意见……" : "Hobbes 正在准备阅读……");
+    setActivity(result ? "正在修订…" : "准备评稿…");
     setPose("thinking");
     try {
       const response = await options.onStart({
@@ -188,7 +188,7 @@ export function useReviewSession(options: Options): ReviewSessionController {
   const discard = (): void => {
     cancel();
     if (result && !result.saved) {
-      setError("报告尚未保存，请先重试保存。");
+      setError("请先保存报告。");
       return;
     }
     setResult(null);
@@ -211,7 +211,7 @@ export function useReviewSession(options: Options): ReviewSessionController {
       const saved = await options.onSave(projectId, result.sessionId);
       if (projectEpoch.current === epoch) acceptResult(saved);
     } catch {
-      if (projectEpoch.current === epoch) setError("报告还没有保存成功。内容仍在这里，可以再次重试。");
+      if (projectEpoch.current === epoch) setError("保存失败，请重试。");
     } finally {
       if (projectEpoch.current === epoch) setSaving(false);
     }
@@ -250,9 +250,8 @@ export function useReviewSession(options: Options): ReviewSessionController {
 
 export function presentReviewError(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : "";
-  if (/Interactive work is already active/i.test(message)) return "Hobbes 还在和你交流，请先完成或结束当前交流。";
-  if (/Review is no longer available/i.test(message)) return "这份报告已不可用，请从历史报告重新选择。";
-  if (/Choose one current chapter|Choose at least one chapter|Review chapter does not belong/i.test(message)) return "原报告的章节范围已不完整，请结束这次交流后重新选择范围发起审查。";
-  if (/recovery|canonical|save failed|flush/i.test(message)) return "正文尚未保存完成或有待处理的恢复内容，请处理后再开始审查。";
-  return presentStuckError(cause, "这次审查没有完成，请重试。");
+  if (/Review is no longer available/i.test(message)) return "请重新选择历史报告。";
+  if (/Choose one current chapter|Choose at least one chapter|Review chapter does not belong/i.test(message)) return "章节已变动，请重新选择评稿范围。";
+  if (/recovery|canonical|save failed|flush/i.test(message)) return "请先完成正文保存或恢复。";
+  return presentStuckError(cause, "评稿未完成，请重试。");
 }

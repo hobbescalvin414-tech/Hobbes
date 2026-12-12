@@ -442,11 +442,11 @@ export function sourceFingerprint(project: ProjectData): string {
 }
 
 function activityLabel(activity: CruiseStatusView["activity"]): string {
-  if (activity === "reading") return "Hobbes 正在重读你刚写下的部分……";
-  if (activity === "remembering") return "Hobbes 想起前面的一条线索……";
-  if (activity === "maintaining-memory") return "Hobbes 正在整理他对故事的理解……";
+  if (activity === "reading") return "Hobbes 正在阅读…";
+  if (activity === "remembering") return "正在查阅记忆…";
+  if (activity === "maintaining-memory") return "正在整理记忆…";
   if (activity === "thinking") return "Hobbes 还在琢磨……";
-  if (activity === "preempting") return "Hobbes 放下手里的事，先听你说。";
-  if (activity === "resuming") return "Hobbes 又回去接着读了……";
+  if (activity === "preempting") return "正在暂停巡航…";
+  if (activity === "resuming") return "正在恢复巡航…";
   return "Hobbes 正在打盹。";
 }

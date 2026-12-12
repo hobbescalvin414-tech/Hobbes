@@ -133,7 +133,7 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onM
         void onMemoryChanged().catch(() => undefined);
       }
     } catch (cause) {
-      if (activeRequest.current === requestId) setError(presentStuckError(cause, "无法生成文边标注，请重试。"));
+      if (activeRequest.current === requestId) setError(presentStuckError(cause, "无法生成批注，请重试。"));
     } finally {
       if (activeRequest.current === requestId) {
         activeRequest.current = null;
@@ -156,7 +156,7 @@ export function useStuckSession({ projectId, documentId, selection, onStart, onM
       clearLocal();
     } catch (cause) {
       if (epoch.current !== saveEpoch) return;
-      setError(presentStuckError(cause, "无法保存文边标注，请重试。"));
+      setError(presentStuckError(cause, "无法保存批注，请重试。"));
       setBusy(false);
     }
   };

@@ -127,36 +127,36 @@ export class StuckActivityProjector {
 export function projectActivity(phase: StuckActivity["phase"], event: RuntimeActivityEvent): StuckActivity | null {
   const status = (() => {
     if (event.type === "context/preparing") {
-      if (event.activityKey === "author-annotations.read") return ["reading-annotations", "Hobbes 在查看你的标签"] as const;
+      if (event.activityKey === "author-annotations.read") return ["reading-annotations", "正在看批注"] as const;
       if (event.activityKey === "manuscript.focus" || event.activityKey === "manuscript.nearby") {
         return [event.activityKey === "manuscript.focus" ? "reading-selection" : "reading-chapter", "Hobbes 正在阅读"] as const;
       }
-      if (event.activityKey === "project-memory.read") return ["reading-memory", "正在回忆往事……"] as const;
+      if (event.activityKey === "project-memory.read") return ["reading-memory", "正在查阅记忆…"] as const;
       return ["preparing", "Hobbes 正在思索"] as const;
     }
     if (event.type === "tool/requested") {
       if (event.toolName === "read_graph") return ["reading-memory", "Hobbes 在看故事图"] as const;
-      if (event.toolName === "read_reader_notes") return ["reading-memory", "Hobbes 在读模拟读者笔记"] as const;
+      if (event.toolName === "read_reader_notes") return ["reading-memory", "正在看阅读笔记"] as const;
       if (event.toolName === "list_memory_files" || event.toolName === "read_memory_file") {
-        return ["reading-memory", "正在回忆往事……"] as const;
+        return ["reading-memory", "正在查阅记忆…"] as const;
       }
       if (event.toolName === "write_memory_file" || event.toolName === "edit_memory_file" || event.toolName === "delete_memory_file") {
-        return ["maintaining-memory", "你的文字让 Hobbes 印象深刻……"] as const;
+        return ["maintaining-memory", "正在整理记忆…"] as const;
       }
       if (event.activityKey === "manuscript.search") return ["searching-manuscript", "Hobbes 正在阅读"] as const;
       if (event.activityKey === "manuscript.read" || event.activityKey === "manuscript.stats") {
         return ["reading-manuscript", "Hobbes 正在阅读"] as const;
       }
-      if (event.activityKey === "author-annotations.read") return ["reading-annotations", "Hobbes 在查看你的标签"] as const;
-      if (event.activityKey === "story-info.read") return ["reading-manuscript", "Hobbes 正在梳理故事信息"] as const;
-      if (event.activityKey === "project-memory.read") return ["reading-memory", "正在回忆往事……"] as const;
-      if (event.activityKey === "project-memory.stage") return ["maintaining-memory", "Hobbes 正在整理记忆……"] as const;
+      if (event.activityKey === "author-annotations.read") return ["reading-annotations", "正在看批注"] as const;
+      if (event.activityKey === "story-info.read") return ["reading-manuscript", "正在看故事信息"] as const;
+      if (event.activityKey === "project-memory.read") return ["reading-memory", "正在查阅记忆…"] as const;
+      if (event.activityKey === "project-memory.stage") return ["maintaining-memory", "正在整理记忆…"] as const;
     }
-    if (event.type === "context/reducing" || event.type === "context/compacting") return ["organizing-context", "Hobbes 正在冥思苦想"] as const;
+    if (event.type === "context/reducing" || event.type === "context/compacting") return ["organizing-context", "Hobbes 在琢磨"] as const;
     if (event.type === "provider/requested") return ["thinking", "Hobbes 正在思考"] as const;
     if (event.type === "provider/progress") {
       if (event.phase === "waiting") return ["thinking", "Hobbes 正在思考"] as const;
-      if (event.phase === "reasoning") return ["thinking", "Hobbes 正在冥思苦想"] as const;
+      if (event.phase === "reasoning") return ["thinking", "Hobbes 在琢磨"] as const;
       if (event.phase === "responding" || event.phase === "completed") {
         return ["preparing-result", "Hobbes 正在整理思路"] as const;
       }

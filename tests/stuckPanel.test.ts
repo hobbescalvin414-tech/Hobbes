@@ -22,7 +22,7 @@ describe("StuckPanel error presentation", () => {
     "Model provider payment required (402): check account balance and billing"
   ])("explains billing rejection in exchange and review without exposing IPC details: %s", (message) => {
     const error = new Error(`Error invoking remote method 'stuck:start': RuntimeError: ${message}`);
-    const expected = "模型服务余额不足或计费不可用，请检查模型账户并充值或恢复计费后再试。正文仍可正常编辑和保存。";
+    const expected = "请检查模型账户余额和账单。";
     expect(presentStuckError(error, "fallback")).toBe(expected);
     expect(presentReviewError(error)).toBe(expected);
   });
@@ -30,7 +30,7 @@ describe("StuckPanel error presentation", () => {
     expect(presentStuckError(
       new Error("Error invoking remote method 'stuck:reply': AgentError: Task reached its step limit"),
       "fallback"
-    )).toBe("模型没有按预期完成整理，请重试。");
+    )).toBe("整理未完成，请重试。");
   });
 
   it("uses a safe contextual fallback for unknown failures", () => {
