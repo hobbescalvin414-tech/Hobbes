@@ -29,13 +29,14 @@ Hobbes 当前不提供章节永久删除、章节重排、云同步、协作、�
 
 环境要求：
 
-- Node.js 22.12 或更新版本
-- npm 11 或更新版本
+- Windows x64 已验证 Node.js 26.13 和 npm 11.20。
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
+
+Windows PowerShell 中也可以使用 `npm.cmd ci` 和 `npm.cmd run dev`。如需把下载缓存放在指定磁盘，可在安装和启动前设置 `$env:npm_config_cache`（npm 包缓存）和 `$env:electron_config_cache`（Electron 压缩包缓存）。项目依赖位于当前仓库的 `node_modules`。
 
 数据库保存在 Electron 的应用数据目录中。首次安装会进入项目选择页面，可以创建全文或分章项目。
 
