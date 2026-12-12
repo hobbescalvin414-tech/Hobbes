@@ -118,7 +118,7 @@ describe("sharp review interaction", () => {
     expect(result.saved).toBe(true);
     expect(store.listReviewReports(projectId)).toEqual([expect.objectContaining({
       id: result.sessionId, title: "车铃与不回头", content: resultText,
-      provenance: expect.objectContaining({ taskVersion: "3", schemaVersion: "2", invocationId: provider.requests[0].invocationId })
+      provenance: expect.objectContaining({ taskVersion: "4", schemaVersion: "2", invocationId: provider.requests[0].invocationId })
     })]);
     expect(JSON.stringify(service.list(projectId))).not.toMatch(/provenance|provider|invocationId/);
   });
@@ -141,7 +141,7 @@ describe("sharp review interaction", () => {
     expect(JSON.stringify(provider.requests[0].messages)).toContain('current-author');
   });
 
-  it("explains unavailable latest reads and lets a read-only review use its base snapshot", async () => {
+  it("explains unavailable latest reads and lets a review use its base snapshot", async () => {
     const { store, service, projectId, provider } = setup([
       toolCallEvents("latest", "read_memory_file", { path: "MEMORY.md", view: "latest" }),
       toolCallEvents("base", "read_memory_file", { path: "MEMORY.md", view: "base" }),
@@ -160,16 +160,20 @@ describe("sharp review interaction", () => {
     expect(store.getProject(projectId)).toEqual(before);
   });
 
-  it("does not grant a Memory write even when the model asks for one", async () => {
-    const { store, service, projectId, provider } = setup([
-      toolCallEvents("write", "write_memory_file", { path: "review.md", content: "Make the review durable" }),
+  it("can update Memory without changing the manuscript or annotations", async () => {
+    const { store, service, projectId } = setup([
+      toolCallEvents("list", "list_memory_files", {}),
+      toolCallEvents("read", "read_memory_file", { path: "MEMORY.md" }),
+      toolCallEvents("topic", "write_memory_file", { path: "review.md", content: "车铃反复出现，可能关联过去。" }),
+      toolCallEvents("index", "write_memory_file", { path: "MEMORY.md", content: "# 项目 Memory\n\n- [意象](review.md)\n" }),
+      toolCallEvents("commit", "commit_memory_changes", {}),
       toolCallEvents("result", "present_review", { title: "车铃与不回头", content: "这里只是一次阅读判断。" })
     ]);
     const before = store.getProject(projectId);
     await service.start({ projectId, scope: "full" });
-    expect(store.getProject(projectId)).toEqual(before);
-    expect(provider.requests[0].tools.map((tool) => tool.name)).not.toContain("write_memory_file");
-    expect(provider.requests[1].messages).toEqual(expect.arrayContaining([expect.objectContaining({ role: "tool", callId: "write", status: "rejected" })]));
+    const after = store.getProject(projectId);
+    expect(after.memory.files.map(file => file.path)).toContain("review.md");
+    expect({ ...after, memory: before.memory }).toEqual(before);
   });
 
   it("cleans the Memory workspace on cancellation and allows a fresh review", async () => {
@@ -300,6 +304,7 @@ describe("review Task contract", () => {
     expect(prompt).toContain("不是必填模板");
     expect(prompt).toContain("不要吝啬使用上下文");
     expect(prompt).not.toContain("必须读完");
-    expect(reviewTask.tools.every((grant) => grant.allowedEffects.every((effect) => effect === "none"))).toBe(true);
+    const writes = reviewTask.tools.filter(grant => !grant.allowedEffects.includes("none"));
+    expect(writes.every(grant => grant.access.includes("project-memory:write"))).toBe(true);
   });
 });

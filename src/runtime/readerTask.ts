@@ -40,7 +40,7 @@ export const readerTask: TaskProfile<ReturnType<typeof input.parse>, { notes: st
   turns: { maxToolTurns: 1, maxTerminalAttempts: 8, proseResponse: "finalize" }
 };
 
-export function readerNotesTool(get: (snapshot: ProjectData) => ReaderNotes | null): ToolDefinition<unknown, ReaderNotes | null> {
+export function readerNotesTool(get: (snapshot: ProjectData) => ReaderNotes | null): ToolDefinition<unknown, unknown> {
   return {
     name: "read_reader_notes",
     version: "1",

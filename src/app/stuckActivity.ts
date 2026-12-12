@@ -135,6 +135,8 @@ export function projectActivity(phase: StuckActivity["phase"], event: RuntimeAct
       return ["preparing", "Hobbes 正在思索"] as const;
     }
     if (event.type === "tool/requested") {
+      if (event.toolName === "read_graph") return ["reading-memory", "Hobbes 在看故事图"] as const;
+      if (event.toolName === "read_reader_notes") return ["reading-memory", "Hobbes 在读模拟读者笔记"] as const;
       if (event.toolName === "list_memory_files" || event.toolName === "read_memory_file") {
         return ["reading-memory", "正在回忆往事……"] as const;
       }

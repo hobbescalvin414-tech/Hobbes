@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PROJECT_CONTEXT_CONTRIBUTOR_IDS } from "./projectContext";
-import { memoryInstructions, memoryToolGrants, stuckMemoryInstructions } from "./memoryInstructions";
+import { memoryInstructions, memoryToolGrants } from "./memoryInstructions";
+import { storyInstructions, storyReadGrants } from "./storyContext";
 import { manuscriptReadingInstructions } from "./manuscriptInstructions";
 import { defineSchema } from "./schema";
 import type { ContextContributor, TaskProfile, ToolGrant } from "./types";
@@ -98,7 +99,7 @@ const commonContributors = [
 
 export const stuckQuestionTask: TaskProfile<StuckQuestionTaskInput, StuckQuestionResult> = {
   id: "stuck-question",
-  version: "5",
+  version: "6",
   input: questionInputSchema,
   objective: "你是作者的写作伙伴。请针对当前选中的正文提供具体、清晰、容易回应的反馈，帮助作者获得灵感并重新回到写作。",
   instructions: [
@@ -108,13 +109,13 @@ export const stuckQuestionTask: TaskProfile<StuckQuestionTaskInput, StuckQuestio
     { id: "completion", text: "形成具体而有依据的识别和问题后，立即调用主要结束工具。不复述全部上下文；仅在自然发现值得跨任务保留的信息时简短维护 Memory。" },
     manuscriptReadingInstructions,
     memoryInstructions,
-    stuckMemoryInstructions
+    storyInstructions
   ],
   context: {
     contributors: commonContributors,
-    availableSources: ["manuscript", "story-info", "author-annotations", "project-memory"]
+    availableSources: ["manuscript", "story-info", "author-annotations", "project-memory", "graph", "reader-notes"]
   },
-  tools: [...questionReadGrants, ...memoryToolGrants()],
+  tools: [...questionReadGrants, ...storyReadGrants, ...memoryToolGrants()],
   primaryTerminal: {
     name: "present_stuck_question",
     description: "向作者提交一条有正文依据的具体识别，以及一个真正影响方向的问题。",
@@ -127,7 +128,7 @@ export const stuckQuestionTask: TaskProfile<StuckQuestionTaskInput, StuckQuestio
 
 export const stuckNoteTask: TaskProfile<StuckNoteTaskInput, StuckNoteResult> = {
   id: "stuck-note",
-  version: "4",
+  version: "5",
   input: noteInputSchema,
   objective: "根据作者当前的困难和回答，生成一条适合显示在所选正文旁边的简洁、可编辑文边标注。",
   instructions: [
@@ -135,8 +136,7 @@ export const stuckNoteTask: TaskProfile<StuckNoteTaskInput, StuckNoteResult> = {
     { id: "note", text: "只返回一条直接回应作者困难、并体现作者回答的文边标注。内容应具体、清楚，放在所选正文旁边即可理解。不要继续提问，不要生成正文，不要把回答扩张成全项目写作意图。" },
     { id: "scope", text: "优先使用当前选区、附近正文、作者当前回答、产品会话明确传入的状态和已经提供的项目上下文。仅在为了核验或更新与作者回答直接相关的持久信息时读取记忆；记忆维护必须简短且不得延迟文边标注。随后立即用主要结束工具提交文边标注。" },
     { id: "completion", text: "控制分析深度，只处理与当前困难直接相关的最少证据；不要复述上下文、枚举所有可能性或追求穷尽分析。一旦能够形成合格结果，立即调用主要结束工具，确保在本次响应内完成。" },
-    memoryInstructions,
-    stuckMemoryInstructions
+    memoryInstructions
   ],
   context: {
     contributors: [...commonContributors, STUCK_SESSION_CONTEXT_ID],
