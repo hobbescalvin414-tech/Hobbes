@@ -8,11 +8,11 @@ export function StuckPanel({ session }: Props): React.JSX.Element {
   if (!question) {
     return (
       <section className="stuck-panel quiet-panel">
-        <p>选中正文，说说卡在哪儿。</p>
         <textarea
           value={difficulty}
           onChange={(event) => session.setDifficulty(event.target.value)}
-          placeholder="比如，这两场戏怎么衔接？"
+          aria-label="写作难点"
+          placeholder="选中正文，写下难点"
           rows={5}
           disabled={busy}
         />
@@ -46,7 +46,7 @@ export function StuckPanel({ session }: Props): React.JSX.Element {
             autoFocus
             value={answer}
             onChange={(event) => session.setAnswer(event.target.value)}
-            placeholder="你的回答…"
+            aria-label="回答"
             rows={5}
           />
           <div className="actions">

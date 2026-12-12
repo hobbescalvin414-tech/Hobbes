@@ -36,7 +36,7 @@ export function NoteDialog({ quote, initial, onSave, onClose }: {
       }
     }}>
     <p>“{quote}”</p>
-    <textarea placeholder="写下批注…" aria-label="批注内容" autoFocus rows={5} maxLength={20000} value={text} disabled={busy}
+    <textarea aria-label="批注内容" autoFocus rows={5} maxLength={20000} value={text} disabled={busy}
       onChange={(event) => setText(event.target.value)} />
     {error && <div className="error" role="alert">批注保存失败，请重试。</div>}
     <div className="actions">

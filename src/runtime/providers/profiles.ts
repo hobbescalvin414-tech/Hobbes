@@ -50,20 +50,20 @@ export const providerOptions: ProviderOption[] = [
   { id: "deepseek", label: "DeepSeek", baseURL: "https://api.deepseek.com", models: [
     { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", supported: true },
     { id: "deepseek-flash", label: "DeepSeek V4.1 Flash", supported: true }
-  ], privacy: "任务上下文会发送给 DeepSeek；数据保留以服务条款和账户协议为准。" },
+  ] },
   { id: "openai", label: "OpenAI", baseURL: "https://api.openai.com/v1", models: [
     { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", supported: true },
     { id: "gpt-5.6-terra", label: "GPT-5.6 Terra", supported: true },
     { id: "gpt-6-astra", label: "GPT-6 Astra", supported: true }
-  ], privacy: "API 数据默认不用于训练。响应使用 store=false；这不代表零保留，安全日志、缓存和账户协议仍可能保留数据。" },
+  ] },
   { id: "qwen", label: "通义千问", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", models: [
     { id: "qwen3.7-plus", label: "Qwen3.7 Plus", supported: true }
-  ], privacy: "任务上下文及续接思考内容发送给所选阿里云地域；保留政策以账户、地域及服务协议为准。" },
+  ] },
   { id: "doubao", label: "豆包", baseURL: "https://ark.cn-beijing.volces.com/api/v3", models: [
     { id: "doubao-seed-2-1-pro-260915", label: "Doubao Seed 2.1 Pro", supported: true },
     { id: "doubao-seed-2-1-lite-260915", label: "Doubao Seed 2.1 Lite", supported: true }
-  ], privacy: "任务上下文发送给火山方舟；数据保留以所选地域和账户协议为准。加密思考状态仅用于本次任务续接。" },
+  ] },
   { id: "anthropic", label: "Anthropic", baseURL: "https://api.anthropic.com/v1", models: [
     { id: "claude-sonnet-5", label: "Claude Sonnet 5", supported: true }
-  ], privacy: "API 默认不用于训练；标准保留、零保留协议及特定模型例外不同，以账户协议为准。思考签名只用于本次任务续接。" }
+  ] }
 ];

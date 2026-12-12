@@ -17,8 +17,7 @@ export function ReviewPanel({ session, documents, manuscriptMode }: Props): Reac
       <fieldset disabled={session.busy} className="review-options">
         {session.result ? <>
           <label htmlFor="review-feedback">修订意见</label>
-          <textarea id="review-feedback" value={session.feedback} onChange={(event) => session.setFeedback(event.target.value)} placeholder="哪里读错了？还需考虑什么？" rows={4} />
-          <p className="review-source">修订后保留原报告。</p>
+          <textarea id="review-feedback" value={session.feedback} onChange={(event) => session.setFeedback(event.target.value)} rows={4} />
         </> : <>
           {manuscriptMode === "chapters" && <>
             <PreferenceSelect label="评稿范围" value={session.scope} options={[
@@ -31,8 +30,8 @@ export function ReviewPanel({ session, documents, manuscriptMode }: Props): Reac
               </label>)}
             </div>}
           </>}
-          <label htmlFor="review-focus">评稿重点（可选）</label>
-          <textarea id="review-focus" value={session.focus} onChange={(event) => session.setFocus(event.target.value)} placeholder="比如，结尾是否太仓促？" rows={3} />
+          <label htmlFor="review-focus">评稿重点</label>
+          <textarea id="review-focus" value={session.focus} onChange={(event) => session.setFocus(event.target.value)} rows={3} />
         </>}
       </fieldset>
       <div className="actions">
@@ -50,11 +49,10 @@ export function ReviewPanel({ session, documents, manuscriptMode }: Props): Reac
         <ReviewSourceNote source={session.result.source} changed={session.sourceChanged} manuscriptMode={manuscriptMode} />
         <div className="review-content">{session.result.content}</div>
       </article>}
-      <section className="review-history" aria-label="历史报告">
+      {(session.historyLoading || session.historyError || session.reports.length > 0) && <section className="review-history" aria-label="历史报告">
         <h3>历史报告{session.reports.length ? ` · ${session.reports.length}` : ""}</h3>
         {session.historyLoading && <p className="review-source" role="status">正在读取报告…</p>}
         {session.historyError && <p className="error">{session.historyError}<button className="secondary" onClick={() => void session.reloadHistory()}>重新读取</button></p>}
-        {!session.historyLoading && !session.historyError && session.reports.length === 0 && <p className="review-source">暂无报告。</p>}
         {session.reports.map((report) => <details className="review-report" key={report.id} open={session.result?.sessionId === report.id}>
           <summary><span>{report.title}</span><time dateTime={report.createdAt}>{new Date(report.createdAt).toLocaleDateString("zh-CN")}</time></summary>
           <ReviewSourceNote source={report.source} changed={session.sourceHasChanges(report.source)} manuscriptMode={manuscriptMode} />
@@ -69,7 +67,7 @@ export function ReviewPanel({ session, documents, manuscriptMode }: Props): Reac
             }}>删除报告</button>
           </div>
         </details>)}
-      </section>
+      </section>}
     </section>
   );
 }

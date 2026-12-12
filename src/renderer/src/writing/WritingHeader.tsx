@@ -24,7 +24,7 @@ export function WritingHeader({ format, onSave, navHidden, onToggleNav, manuscri
   return <header className="document-header">
     <div className="document-heading-row">
       <button className="tools-toggle" title={navHidden ? "展开目录" : "收起目录"} aria-expanded={!navHidden} onClick={onToggleNav}>
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="4" width="18" height="16"/><path d="M9 4v16"/></svg>
       </button>
       <span className="novel-title" title={title}>{title || "未命名小说"}</span>
       <div className="writing-header-actions">
@@ -36,7 +36,7 @@ export function WritingHeader({ format, onSave, navHidden, onToggleNav, manuscri
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
         </button>
         <button className="tools-toggle" aria-label={sidebarOpen ? "收起功能侧边栏" : "打开功能侧边栏"} aria-expanded={sidebarOpen} title="功能侧边栏" onClick={onOpenTools}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M18 8v4"/></svg>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16"/><path d="M15 4v16M18 8v4"/></svg>
         </button>
       </div>
     </div>

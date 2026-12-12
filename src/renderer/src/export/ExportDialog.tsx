@@ -68,7 +68,7 @@ export function ExportDialog({ project, currentDocumentId, onClose, onExport }: 
           {id === currentDocumentId && <small>当前</small>}
         </label>)}</div>
       </>}
-      <p className="story-hint">附加内容（可选）</p>
+      <p className="story-hint">附加内容</p>
       <label className="export-option"><input type="checkbox" checked={includeTitle} onChange={(event) => setIncludeTitle(event.target.checked)} />小说标题</label>
       <label className="export-option"><input type="checkbox" checked={includeStoryInfo} onChange={(event) => setIncludeStoryInfo(event.target.checked)} />已保存的故事说明</label>
       <label className="export-option"><input type="checkbox" checked={includeAnnotations} onChange={(event) => setIncludeAnnotations(event.target.checked)} />作者批注（附录）</label>

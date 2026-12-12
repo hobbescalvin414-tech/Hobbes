@@ -3,8 +3,8 @@
 .annotation-toggle { flex: none; width: 22px; height: 26px; padding: 0; color: #746750; font-size: 18px; }
 .annotation-edit { flex: none; padding: 5px; font-size: 13px; color: #746750; }
 .annotation-card .annotation-body { white-space: pre-wrap; }
-.edit-annotation { width: min(420px, 90vw); padding: 20px; border: 1px solid #d8d0c4; border-radius: 12px; color: #514a40; background: #fffdf8; }
+.edit-annotation { width: min(420px, 90vw); padding: 20px; border: 0; color: #514a40; background: #fffdf8; }
 .edit-annotation::backdrop { background: #342a1a29; }
 .edit-annotation p { margin: 0 0 12px; font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #81796d; }
-.edit-annotation textarea { width: 100%; padding: 9px; line-height: 1.6; border: 1px solid #cfc6b8; border-radius: 6px; resize: vertical; }
-.edit-annotation button { padding: 6px 10px; border-radius: 6px; }
+.edit-annotation textarea { width: 100%; padding: 9px; line-height: 1.6; border: 0; border-bottom: 1px solid #cfc6b8; resize: vertical; }
+.edit-annotation button { padding: 6px 10px; }

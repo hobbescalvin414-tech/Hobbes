@@ -3,7 +3,6 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { paragraphAlignment } from "../../../shared/formatting";
 import { ParagraphNumbers } from "./ParagraphNumbers";
-import Placeholder from "@tiptap/extension-placeholder";
 import type { EditorView } from "@tiptap/pm/view";
 import type { Editors } from "../writing/useWritingPlace";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -57,7 +56,7 @@ export function Editor({ editors, documentId, content, annotations, onChange, on
   const positionListener = useRef(onAnnotationPositions);
   positionListener.current = onAnnotationPositions;
   const editor: ReturnType<typeof useEditor> = useEditor({
-    extensions: [StarterKit, paragraphAlignment, ParagraphNumbers, Placeholder.configure({ placeholder: "从这里开始写你的故事。" })],
+    extensions: [StarterKit, paragraphAlignment, ParagraphNumbers],
     content: toEditorContent(content),
     editorProps: {
       attributes: {

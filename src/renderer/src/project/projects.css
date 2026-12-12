@@ -1,5 +1,5 @@
 .projects-header, .import-sample div { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.projects-header button { padding: 10px 14px; border-radius: 7px; }
+.projects-header button { padding: 10px 14px; }
 .project-row strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-right: 16px; }
 .project-row span, .import-sample small { flex-shrink: 0; }
 .import-preview { border: 0; color: inherit; max-height: calc(100vh - 80px); }

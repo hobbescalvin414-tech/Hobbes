@@ -19,7 +19,7 @@ export type ReaderNotes = {
 export type ReaderView = ReaderNotes & { versions: ReaderVersion[]; structureRevision: number };
 
 export type StoryData =
-  | { section: "tools"; settings: Record<GraphKind, boolean>; hasMissingGraph: boolean }
+  | { section: "tools"; settings: Record<GraphKind, boolean> }
   | { section: GraphKind; graph: StoryGraph | null }
   | { section: "reader"; reader: ReaderView | null };
 

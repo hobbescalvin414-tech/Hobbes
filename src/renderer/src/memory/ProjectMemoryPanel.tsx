@@ -36,9 +36,7 @@ export function ProjectMemoryPanel({ memory, story, onClear }: Props): React.JSX
 
   return (
     <section className="memory-panel">
-      <h3>Memory {topics.length > 0 ? `· ${topics.length}` : ""}</h3>
       <Maintenance story={story} target="memory" />
-      {!hasMemory && <p className="memory-empty">暂无记忆。</p>}
       <div className="memory-list">
         {files.map((file) => (
           <details className="memory-card" key={file.path}>

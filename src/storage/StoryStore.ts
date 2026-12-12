@@ -34,17 +34,13 @@ export class SqliteStoryStore implements StoryStore {
     }
   }
 
-  getGraphSummary(projectId: string) {
+  getGraphSettings(projectId: string): Record<GraphKind, boolean> {
     const settings = { characters: false, plot: false };
-    const rows = this.db.prepare("SELECT kind, enabled, graph_json IS NOT NULL AS present FROM story_graphs WHERE project_id = ?").all(projectId);
+    const rows = this.db.prepare("SELECT kind, enabled FROM story_graphs WHERE project_id = ?").all(projectId);
     for (const row of rows) {
       settings[row.kind as GraphKind] = Boolean(row.enabled);
     }
-    return { settings, hasMissingGraph: rows.filter(row => row.present).length < 2 };
-  }
-
-  getGraphSettings(projectId: string): Record<GraphKind, boolean> {
-    return this.getGraphSummary(projectId).settings;
+    return settings;
   }
 
   setGraphMaintenance(projectId: string, kind: GraphKind, enabled: boolean): void {

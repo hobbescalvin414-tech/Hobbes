@@ -21,7 +21,7 @@ export type ModelTestInput = z.infer<typeof modelTestSchema>;
 export const modelRequestSchema = z.object({ requestId: z.string().min(1).max(100) }).strict();
 export const modelRevisionSchema = z.object({ expectedRevision: z.number().int().nonnegative() }).strict();
 export type ModelOption = { id: string; label: string; supported: boolean };
-export type ProviderOption = { id: ModelProvider; label: string; baseURL: string; models: ModelOption[]; privacy: string };
+export type ProviderOption = { id: ModelProvider; label: string; baseURL: string; models: ModelOption[] };
 export type ModelSettingsView = {
   revision: number;
   provider: ModelProvider;

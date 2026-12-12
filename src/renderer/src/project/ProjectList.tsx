@@ -45,7 +45,7 @@ export function ProjectList({ projects, error, onOpen, onCreate, onModelSettings
       <span title={new Date(project.updatedAt).toLocaleString("zh-CN")}>{project.manuscriptMode === "single" ? "全文" : "分章"} · {project.wordCount.toLocaleString()} 字 · {relativeDate(project.updatedAt)}</span>
     </button>)}
     <div className="create-project">
-      <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="项目名（可选）" maxLength={1000} />
+      <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="项目名" maxLength={1000} />
       <button disabled={reading} onClick={() => void onCreate("single", title)}>新建全文</button>
       <button disabled={reading} onClick={() => void onCreate("chapters", title)}>新建分章</button>
     </div>

@@ -82,7 +82,7 @@ app.whenReady().then(async () => {
   const services = {
     story: {
       get(projectId: string, section: StoryData["section"]): StoryData {
-        if (section === "tools") return { section, ...store.story.getGraphSummary(projectId) };
+        if (section === "tools") return { section, settings: store.story.getGraphSettings(projectId) };
         if (section === "reader") return { section, reader: reader.getWithVersions(store.getProject(projectId)) };
         return { section, graph: store.story.getGraph(projectId, section) };
       },

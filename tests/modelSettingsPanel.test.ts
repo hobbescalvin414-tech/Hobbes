@@ -9,8 +9,8 @@ const view = (revision = 1): ModelSettingsView => ({
   revision, provider: "deepseek", model: "deepseek-v4-pro", baseURL: "https://api.deepseek.com", configured: true,
   keyHint: "••••1234", status: "unverified",
   providers: [
-    { id: "deepseek", label: "DeepSeek", baseURL: "https://api.deepseek.com", privacy: "按服务商政策处理输入。", models: [{ id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", supported: true }] },
-    { id: "openai", label: "OpenAI", baseURL: "https://api.openai.com/v1", privacy: "按服务商政策处理输入。", models: [{ id: "openai-test-model", label: "OpenAI Test Model", supported: true }] }
+    { id: "deepseek", label: "DeepSeek", baseURL: "https://api.deepseek.com", models: [{ id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", supported: true }] },
+    { id: "openai", label: "OpenAI", baseURL: "https://api.openai.com/v1", models: [{ id: "openai-test-model", label: "OpenAI Test Model", supported: true }] }
   ]
 });
 const success: ModelTestResult = { ok: true, message: "合成测试通过", checks: ["工具调用与续轮"], checkedAt: "2026-09-24T00:00:00Z" };
@@ -334,10 +334,8 @@ describe("model settings draft isolation", () => {
     session.edit({ authentication: "api-key" });
     const html = renderToStaticMarkup(createElement(ModelSettingsForm, { session, api: client, onClose() {}, registerClose() {} }));
     expect(html).toContain('placeholder="输入 API key"');
-    expect(html).toContain("尚未为所选服务商保存密钥");
-    expect(html).not.toContain("留空保留");
-    expect(html).toContain('<button type="button" disabled="">删除已保存的密钥</button>');
-    expect(html).not.toContain("已保存：无需 API key");
+    expect(html).not.toContain("沿用");
+    expect(html).not.toContain("删除密钥");
   });
 
   it("renders a nonmodal paper settings surface with explicit test consent and safe key hints", async () => {
@@ -347,14 +345,15 @@ describe("model settings draft isolation", () => {
     expect(html).toContain("模型与隐私");
     expect(html).toContain('type="password"');
     expect(html).toContain("••••1234");
-    expect(html).toContain("合成内容");
-    expect(html).toContain("可能产生少量费用");
+    expect(html).toContain("允许发送测试文本，可能计费");
     expect(html).toContain("检测并保存");
     expect(html.slice(0, html.indexOf("</header>"))).toContain("保存配置");
     expect(html).toContain("Base URL");
     expect(html).toContain("模型接口");
-    expect(html).toContain("自定义 HTTPS 中转站");
-    expect(html.indexOf('aria-label="模型检测"')).toBeLessThan(html.indexOf('aria-label="数据与费用"'));
+    expect(html).toContain('value="https://api.deepseek.com"');
+    expect(html).toContain('aria-label="模型检测"');
+    expect(html).toContain("删除密钥");
+    expect(html).not.toContain("数据与费用");
     expect(html).not.toContain("<select");
     expect(html).not.toContain('type="checkbox" checked');
   });

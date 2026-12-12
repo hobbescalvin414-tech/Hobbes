@@ -19,8 +19,8 @@ type Props = {
   onResize(width: number): void;
 };
 
-export const titles: Record<SidebarTab, string> = {
-  tools: "作品旁边", annotations: "批注", hobbes: "卡住了？", review: "评稿", memory: "Memory",
+export const titles: Record<Exclude<SidebarTab, "tools">, string> = {
+  annotations: "批注", hobbes: "卡住了？", review: "评稿", memory: "Memory",
   characters: "人物关系图", plot: "情节图", reader: "模拟读者"
 };
 
@@ -63,10 +63,10 @@ export function RightSidebar({ hidden, activeTab, width, annotationCount, childr
         }}
       />
       <header className="sidebar-header">
-        <div className="sidebar-heading">
-          {activeTab !== "tools" && <button aria-label="返回全部功能" onClick={() => onSelect("tools")}>‹</button>}
+        {activeTab !== "tools" && <div className="sidebar-heading">
+          <button aria-label="返回全部功能" onClick={() => onSelect("tools")}>‹</button>
           <span>{titles[activeTab]}{activeTab === "annotations" && annotationCount > 0 ? ` ${annotationCount}` : ""}</span>
-        </div>
+        </div>}
         <button className="sidebar-close" aria-label="关闭侧边栏" onClick={onClose}>×</button>
       </header>
       <div key={activeTab} className={`sidebar-content tab-${activeTab}`} role="tabpanel">{children[activeTab]}</div>

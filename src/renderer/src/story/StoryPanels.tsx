@@ -18,7 +18,7 @@ export function Maintenance({ story, target }: { story: StorySession; target: Ma
   const guidance = story.guidance[target] ?? "";
   const start = (mode: MaintenanceInput["mode"]) => void story.run({ target, mode, guidance: guidance.trim() || undefined });
   return <div className="story-maintenance">
-    <input aria-label="整理意见" placeholder="整理重点（可选）" value={guidance}
+    <input aria-label="整理意见" placeholder="整理重点" value={guidance}
       onChange={(event) => {
         const text = event.target.value;
         story.setGuidance((drafts) => ({ ...drafts, [target]: text }));
@@ -34,9 +34,7 @@ export function GraphPanel({ kind, story, documents }: { kind: GraphKind; story:
   if (story.data?.section !== kind) return null;
   const { graph } = story.data;
   return <section className="story-panel">
-    {graph ? <GraphView key={kind} graph={graph} documents={documents} /> : (
-      <p>首次生成需通读全文，费用较高。</p>
-    )}
+    {graph && <GraphView key={kind} graph={graph} documents={documents} />}
     <Maintenance story={story} target={kind} />
   </section>;
 }
@@ -45,9 +43,9 @@ export function ReaderPanel({ story }: { story: StorySession }) {
   if (story.data?.section !== "reader") return null;
   const { reader } = story.data;
   return <section className="story-panel">
-    {reader ? <p>{new Date(reader.readAt).toLocaleString("zh-CN")} · {reader.progress}
+    {reader && <p>{new Date(reader.readAt).toLocaleString("zh-CN")} · {reader.progress}
       {story.changed && <span> · 正文有更新</span>}
-    </p> : <p>只读正文，记下感受和猜测。</p>}
+    </p>}
     {story.active ? <Running story={story} /> : <div className="story-actions">
       <button onClick={() => void story.run({ target: "reader", mode: "continue" })}>{reader ? "继续阅读" : "开始阅读"}</button>
       {reader && <button onClick={() => void story.run({ target: "reader", mode: "restart" })}>清空笔记并重读</button>}

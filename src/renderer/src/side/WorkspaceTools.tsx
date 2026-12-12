@@ -25,13 +25,11 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
   const tools = story.data?.section === "tools" ? story.data : null;
   return <div className="workspace-tools">
     <section aria-label="和 Hobbes 互动">
-      <h2>和 Hobbes</h2>
       <button onClick={() => onSelect("hobbes")}>卡住了？</button>
       <button onClick={() => onSelect("reader")}>模拟读者</button>
       <button onClick={() => onSelect("review")}>评稿</button>
     </section>
     <section aria-label="作品工具">
-      <h2>作品</h2>
       <button onClick={onStory}>故事信息</button>
       <button onClick={() => onSelect("annotations")}>作者批注</button>
       {graphKinds.map((kind) => <button key={kind} onClick={() => onSelect(kind)}>{titles[kind]}</button>)}
@@ -40,7 +38,6 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
       <button onClick={onTrash}>废稿箱</button>
     </section>
     <section aria-label="唤醒 Hobbes">
-      <h2>陪伴</h2>
       <div className="cruise-controls">
         <button className="cruise-switch" role="switch" aria-label="唤醒 Hobbes" aria-checked={cruiseMode === "quiet"} onClick={() => onCruiseMode(cruiseMode === "quiet" ? "off" : "quiet")}>
           <span>唤醒 Hobbes</span><span className="switch-track" aria-hidden="true"><span /></span>
@@ -54,7 +51,6 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
             自动维护{titles[kind]}<span className="switch-track" aria-hidden="true"><span /></span>
           </button>
         ))}
-        {tools.hasMissingGraph && <small>首次生成需通读全文，费用较高。</small>}
       </div>}
     </section>
     <details>
