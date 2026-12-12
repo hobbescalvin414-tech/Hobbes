@@ -52,7 +52,7 @@ app.whenReady().then(async () => {
   void modelSettings.initialize();
   const projectReader = createStoreProjectReader(store);
   const agentMemory = new MemoryService(store);
-  const graphs = new GraphService(store.story);
+  const graphs = new GraphService(store.story, store);
   const reader = new ReaderService(store.story);
   const runtime = new ModelRuntime(() => modelSettings.provider(), {
     tools: [...createProjectReadTools(projectReader), ...createMemoryTools(agentMemory), ...createGraphTools(graphs), ...reader.tools],
@@ -82,7 +82,7 @@ app.whenReady().then(async () => {
         if (section === "reader") return { section, reader: reader.getWithVersions(store.getProject(projectId)) };
         return { section, graph: store.story.getGraph(projectId, section) };
       },
-      setGraphMaintenance: store.story.setGraphMaintenance.bind(store.story),
+      setGraphMaintenance: graphs.setGraphMaintenance.bind(graphs),
       async run(projectId: string, input: StoryTaskInput, signal: AbortSignal) {
         signal.throwIfAborted();
         if (store.hasProjectRecovery(projectId)) throw new Error("请先处理正文恢复。");

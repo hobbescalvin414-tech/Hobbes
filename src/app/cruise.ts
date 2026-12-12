@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { CruiseMode, CruiseStatus, CruiseStatusView, CruiseTaskState } from "../domain/cruise";
 import type { ProjectData } from "../domain/project";
 import { maintenanceTask, memoryMaintenanceTask } from "../runtime/cruiseTasks";
-import type { GraphService } from "./graphService";
+import type { GraphPlan, GraphService } from "./graphService";
 import type { MaintenanceInput } from "../shared/story";
 import type { AgentRuntime } from "../runtime/runtime";
 import type { RuntimeActivityEvent } from "../runtime/types";
@@ -377,11 +377,24 @@ export function createMemoryMaintenanceCruiseTask(runtime: Runtime, memory: Memo
     version,
     activity: "reading",
     shouldRun(project, lastRun) {
-      return lastRun?.taskVersion !== version || lastRun.lastSourceFingerprint !== sourceFingerprint(project)
-        || !!graphs?.plan(project.project.id).missing.length;
+      const fingerprint = sourceFingerprint(project);
+      const plan = graphs?.cruisePlan(project.project.id, fingerprint);
+      if (plan?.missing.length) return true;
+      if (plan?.skipped && lastRun?.lastStatus === "failed") return false;
+      return lastRun?.taskVersion !== version || lastRun.lastSourceFingerprint !== fingerprint;
     },
-    run(project, signal, onActivity) {
-      return maintain(runtime, memory, graphs, project, signal, onActivity);
+    async run(project, signal, onActivity) {
+      const projectId = project.project.id;
+      const fingerprint = sourceFingerprint(project);
+      const plan = graphs?.cruisePlan(projectId, fingerprint);
+      for (const kind of plan?.missing ?? []) graphs?.recordAttempt(projectId, kind, fingerprint);
+      try {
+        return await maintain(runtime, memory, graphs, project, signal, onActivity, plan);
+      } finally {
+        if (signal.aborted) {
+          for (const kind of plan?.missing ?? []) graphs?.recordAttempt(projectId, kind);
+        }
+      }
     }
   };
 }
@@ -390,19 +403,18 @@ export async function runMaintenance(
   runtime: Runtime, memory: MemoryService, graphs: GraphService, project: ProjectData,
   input: MaintenanceInput, signal: AbortSignal, onActivity?: Activity
 ): Promise<void> {
-  const status = await maintain(runtime, memory, graphs, project, signal, onActivity, input);
+  const status = await maintain(runtime, memory, graphs, project, signal, onActivity, graphs.plan(project.project.id, input), input);
   if (status === "failed" || status === "deferred") throw new Error("Memory 修改未保存。");
 }
 
 async function maintain(
   runtime: Runtime, memory: MemoryService, graphs: GraphService | undefined, project: ProjectData,
-  signal: AbortSignal, onActivity?: Activity, input?: MaintenanceInput
+  signal: AbortSignal, onActivity?: Activity, plan?: GraphPlan, input?: MaintenanceInput
 ): ReturnType<CruiseTask["run"]> {
   signal.throwIfAborted();
   const projectId = project.project.id;
   const current = project.documents[0];
   if (!current) return "no-change";
-  const plan = graphs?.plan(projectId, input);
   const task = plan ? maintenanceTask(plan) : memoryMaintenanceTask;
   const handle = runtime.start(task, input?.guidance ? { guidance: input.guidance } : {}, {
     projectId, currentDocumentId: current.id, currentDocumentRevision: current.revision,
@@ -420,9 +432,9 @@ async function maintain(
     if (workspace) graphs?.finish(workspace);
     if (input && input.target !== "memory") return workspace?.committed.length ? "succeeded" : "no-change";
     const completion = memory.takeCompletion(invocationId);
-    if (completion?.status === "committed" || workspace?.committed.length) return "succeeded";
     if (completion?.status === "failed" || completion?.status === "deferred") return completion.status;
     if (!completion && memory.hasAnyStaged(invocationId, projectId)) return "deferred";
+    if (completion?.status === "committed" || workspace?.committed.length) return "succeeded";
     return "no-change";
   } finally {
     unsubscribe?.();

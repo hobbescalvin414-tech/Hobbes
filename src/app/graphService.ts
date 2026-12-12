@@ -1,6 +1,7 @@
 import { DomainError } from "../shared/domainError";
 import type { GraphKind, MaintenanceInput, StoryGraph } from "../shared/story";
 import type { StoryStore } from "../storage/StoryStore";
+import type { Store } from "../storage/Store";
 import type { ToolContext } from "../runtime/types";
 
 export type GraphPlan = {
@@ -19,7 +20,36 @@ type Workspace = {
 export class GraphService {
   private readonly workspaces = new Map<string, Workspace>();
 
-  constructor(private readonly store: StoryStore) {}
+  constructor(
+    private readonly store: StoryStore,
+    private readonly checkpoints: Pick<Store, "getCruiseTaskState" | "saveCruiseTaskState">
+  ) {}
+
+  setGraphMaintenance(projectId: string, kind: GraphKind, enabled: boolean): void {
+    if (this.store.getGraphSettings(projectId)[kind] === enabled) return;
+    this.store.setGraphMaintenance(projectId, kind, enabled);
+    this.recordAttempt(projectId, kind);
+  }
+
+  cruisePlan(projectId: string, fingerprint: string) {
+    const plan = this.plan(projectId);
+    const skipped = plan.missing.filter(kind => {
+      const taskId = `cruise-first-${kind}`;
+      return this.checkpoints.getCruiseTaskState(projectId, taskId)?.lastSourceFingerprint === fingerprint;
+    });
+    // A Memory retry must not ask the model to start the same missing graph again.
+    plan.missing = plan.missing.filter(kind => !skipped.includes(kind));
+    plan.writable = plan.writable.filter(kind => !skipped.includes(kind));
+    return { ...plan, skipped: skipped.length > 0 };
+  }
+
+  recordAttempt(projectId: string, kind: GraphKind, fingerprint?: string): void {
+    const taskId = `cruise-first-${kind}`;
+    this.checkpoints.saveCruiseTaskState({
+      projectId, taskId, taskVersion: 1,
+      lastStatus: fingerprint ? "no-change" : "idle", lastSourceFingerprint: fingerprint
+    });
+  }
 
   plan(projectId: string, input?: MaintenanceInput): GraphPlan {
     const settings = input ? undefined : this.store.getGraphSettings(projectId);

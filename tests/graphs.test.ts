@@ -1,16 +1,69 @@
-import { expect, it } from "vitest";
-import { createMemoryMaintenanceCruiseTask, runMaintenance } from "../src/app/cruise";
+import { expect, it, vi } from "vitest";
+import { createMemoryMaintenanceCruiseTask, runMaintenance, sourceFingerprint } from "../src/app/cruise";
 import { GraphService } from "../src/app/graphService";
 import { MemoryService } from "../src/app/memory/MemoryService";
 import { AgentRuntime, createProjectContextContributors, createStoreProjectReader, FakeProvider, toolCallEvents } from "../src/runtime";
 import { createGraphTools } from "../src/runtime/graphTools";
 import { SqliteStore } from "../src/storage/SqliteStore";
 
+it.each(["no-change", "failed"] as const)("does not repeat a first read after %s until the work or switch changes", async (status) => {
+  const store = new SqliteStore(":memory:");
+  try {
+    const project = store.createProject({ template: "single", projectTitle: "例稿" });
+    const id = project.project.id;
+    const graphs = new GraphService(store.story, store);
+    graphs.setGraphMaintenance(id, "characters", true);
+    const runtime = new AgentRuntime({
+      provider: new FakeProvider(status === "failed" ? [] : [toolCallEvents("done", "finish_memory_maintenance", {})]),
+      tools: createGraphTools(graphs), executionJournal: store,
+      contextContributors: createProjectContextContributors(createStoreProjectReader(store))
+    });
+    const task = createMemoryMaintenanceCruiseTask(runtime, new MemoryService(store), graphs);
+    const last = { projectId: id, taskId: task.id, taskVersion: task.version,
+      lastStatus: status, lastSourceFingerprint: status === "failed" ? undefined : sourceFingerprint(project) };
+    expect(task.shouldRun(project, last)).toBe(true);
+    const run = task.run(project, new AbortController().signal, () => {});
+    if (status === "failed") await expect(run).rejects.toThrow();
+    else await expect(run).resolves.toBe("no-change");
+    expect(task.shouldRun(project, last)).toBe(false);
+    const changed = structuredClone(project);
+    changed.documents[0].revision++;
+    expect(task.shouldRun(changed, last)).toBe(true);
+    graphs.setGraphMaintenance(id, "characters", false);
+    graphs.setGraphMaintenance(id, "characters", true);
+    expect(task.shouldRun(project, last)).toBe(true);
+  } finally { store.close(); }
+});
+
+it.each(["failed", "deferred"] as const)("keeps the graph when Memory is %s without reporting cruise success", async (status) => {
+  const store = new SqliteStore(":memory:");
+  try {
+    const project = store.createProject({ template: "single", projectTitle: "例稿" });
+    const graphs = new GraphService(store.story, store);
+    graphs.setGraphMaintenance(project.project.id, "plot", true);
+    const memory = new MemoryService(store);
+    vi.spyOn(memory, "takeCompletion").mockReturnValue({ status });
+    const source = "flowchart LR\n A --> B";
+    const runtime = new AgentRuntime({
+      provider: new FakeProvider([
+        toolCallEvents("plot", "write_graph", { kind: "plot", source }),
+        toolCallEvents("save", "commit_graph_changes", {}),
+        toolCallEvents("done", "finish_memory_maintenance", {})
+      ]),
+      tools: createGraphTools(graphs), executionJournal: store,
+      contextContributors: createProjectContextContributors(createStoreProjectReader(store))
+    });
+    const task = createMemoryMaintenanceCruiseTask(runtime, memory, graphs);
+    await expect(task.run(project, new AbortController().signal, () => {})).resolves.toBe(status);
+    expect(store.story.getGraph(project.project.id, "plot")?.source).toBe(source);
+  } finally { store.close(); }
+});
+
 it("builds both graphs on one cruise and preserves the old graph through a cancelled rebuild", async () => {
   const store = new SqliteStore(":memory:");
   const project = store.createProject({ template: "single", projectTitle: "例稿" });
   const id = project.project.id;
-  const graphs = new GraphService(store.story);
+  const graphs = new GraphService(store.story, store);
   const memory = new MemoryService(store);
   const source = 'flowchart LR\n A["甲"] -->|认识| B["乙"]';
   const provider = new FakeProvider([
