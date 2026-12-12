@@ -1,6 +1,5 @@
-import { app, BrowserWindow, screen, shell } from "electron";
+import { app, BrowserWindow, Menu, screen, shell } from "electron";
 import { join } from "node:path";
-
 import { readFileSync, writeFileSync } from "node:fs";
 
 function readBounds(path: string) {
@@ -21,6 +20,8 @@ export function createWindow(): BrowserWindow {
     minWidth: 960,
     minHeight: 640,
     show: false,
+    titleBarStyle: "hidden",
+    titleBarOverlay: { color: "#00000000", symbolColor: "#544c41", height: 32 },
     backgroundColor: "#f6f2e9",
     title: "Hobbes",
     icon: join(__dirname, "../../resources/hobbes.ico"),
@@ -32,6 +33,18 @@ export function createWindow(): BrowserWindow {
     }
   });
 
+  window.setMenu(null);
+  window.webContents.on("context-menu", (_event, params) => {
+    if (!params.isEditable && !params.selectionText) return;
+    const { canCut, canCopy, canPaste, canSelectAll } = params.editFlags;
+    const menu = Menu.buildFromTemplate([
+      { label: "剪切", role: "cut", enabled: canCut },
+      { label: "复制", role: "copy", enabled: canCopy },
+      { label: "粘贴", role: "paste", enabled: canPaste },
+      { label: "全选", role: "selectAll", enabled: canSelectAll }
+    ]);
+    menu.popup({ window });
+  });
   window.once("ready-to-show", () => {
     if (maximized) window.maximize();
     window.show();
