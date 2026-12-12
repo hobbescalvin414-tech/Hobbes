@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { CruiseMode, CruiseStatus, CruiseStatusView, CruiseTaskState } from "../domain/cruise";
+import type { CruiseMode, CruiseState, CruiseStatus, CruiseStatusView, CruiseTaskState } from "../domain/cruise";
 import type { ProjectData } from "../domain/project";
 import { maintenanceTask, memoryMaintenanceTask } from "../runtime/cruiseTasks";
 import type { GraphPlan, GraphService } from "./graphService";
@@ -48,12 +48,12 @@ type Clock = { now(): number; setTimeout(callback: () => void, ms: number): Retu
 export class CruiseController {
   private activeProjectId: string | null = null;
   private interactiveProjectId: string | null = null;
-  private systemAvailable = true;
+  private readonly systemBlocks = new Set<"locked" | "suspended">();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private longTimer: ReturnType<typeof setTimeout> | null = null;
   private running: { projectId: string; controller: AbortController; done: Promise<void> } | null = null;
   private readonly savedProjects = new Set<string>();
-  private readonly saveFailedProjects = new Set<string>();
+  private readonly failedDocuments = new Map<string, Set<string>>();
   private readonly initializedProjects = new Set<string>();
   private readonly listeners = new Set<(status: CruiseStatusView) => void>();
 
@@ -132,16 +132,20 @@ export class CruiseController {
 
   status(projectId: string): CruiseStatusView { return this.view(projectId); }
 
-  noteSuccessfulSave(projectId: string): void {
+  noteSuccessfulSave(projectId: string, documentId: string): void {
     this.savedProjects.add(projectId);
-    this.saveFailedProjects.delete(projectId);
+    const failed = this.failedDocuments.get(projectId);
+    failed?.delete(documentId);
+    if (failed?.size === 0) this.failedDocuments.delete(projectId);
     this.log(projectId, "scheduler.save-observed", "检测到正文保存成功");
     if (projectId !== this.activeProjectId) return;
     this.schedule(projectId);
   }
 
-  noteSaveFailure(projectId: string): void {
-    this.saveFailedProjects.add(projectId);
+  noteSaveFailure(projectId: string, documentId: string): void {
+    const failed = this.failedDocuments.get(projectId) ?? new Set<string>();
+    failed.add(documentId);
+    this.failedDocuments.set(projectId, failed);
     this.log(projectId, "scheduler.save-blocked", "正文保存失败，暂停新巡航", undefined, "warning");
     if (projectId === this.activeProjectId) {
       this.clearTimer();
@@ -190,9 +194,12 @@ export class CruiseController {
     }
   }
 
-  setSystemAvailable(available: boolean): void {
-    this.systemAvailable = available;
-    if (!available) {
+  setSystemBlock(reason: "locked" | "suspended", blocked: boolean): void {
+    const wasBlocked = this.systemBlocks.size > 0;
+    if (blocked) this.systemBlocks.add(reason);
+    else this.systemBlocks.delete(reason);
+    if (wasBlocked === (this.systemBlocks.size > 0)) return;
+    if (blocked) {
       void this.cancel("System is unavailable for background work");
       if (this.activeProjectId) {
         try { this.saveState(this.activeProjectId, "idle"); } catch { this.schedulingFailed(this.activeProjectId); }
@@ -214,8 +221,8 @@ export class CruiseController {
   private schedule(projectId: string): void {
     this.clearTimer();
     try {
-      if (!this.canSchedule(projectId)) return;
-      const state = this.store.getCruiseState(projectId);
+      const state = this.eligibleState(projectId);
+      if (!state) return;
       const cooldownDelay = state.nextEligibleAt ? Math.max(0, Date.parse(state.nextEligibleAt) - this.clock.now()) : 0;
       const delayMs = Math.max(this.timing.pauseMs, cooldownDelay);
       this.saveState(projectId, "waiting");
@@ -238,7 +245,9 @@ export class CruiseController {
 
   private async runNext(projectId: string): Promise<void> {
     this.timer = null;
-    if (!this.canEnter(projectId)) {
+    const state = this.eligibleState(projectId);
+    const ready = !state?.nextEligibleAt || Date.parse(state.nextEligibleAt) <= this.clock.now();
+    if (!state || !ready) {
       if (projectId === this.activeProjectId) this.saveState(projectId, this.store.getCruiseSettings(projectId).mode === "off" ? "disabled" : "idle");
       return;
     }
@@ -250,7 +259,6 @@ export class CruiseController {
       return;
     }
     const startedAt = new Date(this.clock.now()).toISOString();
-    const state = this.store.getCruiseState(projectId);
     this.store.saveCruiseState({ ...state, lastStatus: "running", lastStartedAt: startedAt, sessionRunCount: state.sessionRunCount + 1 });
     this.store.saveCruiseTaskState({ projectId, taskId: task.id, taskVersion: task.version, lastStatus: "running", lastStartedAt: startedAt });
     this.log(projectId, "scheduler.invocation-started", `开始巡航任务：${task.id}`, { taskId: task.id, taskVersion: task.version });
@@ -298,23 +306,16 @@ export class CruiseController {
     this.emit(this.view(project.project.id));
   }
 
-  private canEnter(projectId: string): boolean {
-    if (!this.canSchedule(projectId)) return false;
-    const state = this.store.getCruiseState(projectId);
-    if (state.sessionRunCount >= this.timing.maxRunsPerSession) return false;
-    return !state.nextEligibleAt || Date.parse(state.nextEligibleAt) <= this.clock.now();
-  }
-
-  private canSchedule(projectId: string): boolean {
+  private eligibleState(projectId: string): CruiseState | null {
     // This runs on every manuscript save. Reject cheap gates before touching
     // storage, and never deserialize the manuscript just to schedule a timer.
     if (projectId !== this.activeProjectId || !this.savedProjects.has(projectId)
-      || this.saveFailedProjects.has(projectId) || this.interactiveProjectId
-      || !this.systemAvailable || this.running) return false;
+      || this.failedDocuments.has(projectId) || this.interactiveProjectId
+      || this.systemBlocks.size || this.running) return null;
     const settings = this.store.getCruiseSettings(projectId);
-    if (settings.mode !== "quiet" || !this.modelAdmission(settings.confirmedAt)) return false;
+    if (settings.mode !== "quiet" || !this.modelAdmission(settings.confirmedAt)) return null;
     const state = this.store.getCruiseState(projectId);
-    return state.sessionRunCount < this.timing.maxRunsPerSession && !this.store.hasProjectRecovery(projectId);
+    return state.sessionRunCount < this.timing.maxRunsPerSession && !this.store.hasProjectRecovery(projectId) ? state : null;
   }
 
   private saveState(projectId: string, status: CruiseStatus): void {

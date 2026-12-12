@@ -218,12 +218,12 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     const input = saveDocumentSchema.parse(value);
     try {
       const result = services.document.save(input.id, input.content, input.expectedRevision, input.baseContent);
-      if (result.status === "saved") services.cruise.noteSuccessfulSave(result.document.projectId);
-      else services.cruise.noteSaveFailure(result.document.projectId);
+      if (result.status === "saved") services.cruise.noteSuccessfulSave(result.document.projectId, input.id);
+      else services.cruise.noteSaveFailure(result.document.projectId, input.id);
       return result;
     } catch (error) {
       const document = services.document.get(input.id);
-      if (document) services.cruise.noteSaveFailure(document.projectId);
+      if (document) services.cruise.noteSaveFailure(document.projectId, input.id);
       throw error;
     }
   });
@@ -236,7 +236,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     assertSender(event, window);
     const input = resolveDocumentRecoverySchema.parse(value);
     const result = services.document.resolveRecovery(input.projectId, input.documentId, input.action, input.expectedRevision);
-    services.cruise.noteSuccessfulSave(input.projectId);
+    services.cruise.noteSuccessfulSave(input.projectId, input.documentId);
     return result;
   });
   ipcMain.handle(channels.createDocument, (event, value: unknown) => {

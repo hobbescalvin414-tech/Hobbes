@@ -74,7 +74,7 @@ describe("model activation through persistent settings and cruise admission", ()
     tick();
     await h.confirm();
     expect(h.cruise.settings(h.projectId).mode).toBe("quiet");
-    h.cruise.noteSuccessfulSave(h.projectId);
+    h.cruise.noteSuccessfulSave(h.projectId, "chapter-a");
     expect(h.clock.timers.size).toBe(1);
 
     const reopenedModel = new ModelSettingsService(new ModelSettingsStore(h.path, h.encryption));
@@ -91,7 +91,7 @@ describe("model activation through persistent settings and cruise admission", ()
     await h.detect();
     tick();
     await h.confirm();
-    h.cruise.noteSuccessfulSave(h.projectId);
+    h.cruise.noteSuccessfulSave(h.projectId, "chapter-a");
     const confirmedAt = h.projects.getCruiseSettings(h.projectId).confirmedAt;
     tick();
     await h.model.save({ ...draft, apiKey: "", expectedRevision: 1 });
@@ -105,7 +105,7 @@ describe("model activation through persistent settings and cruise admission", ()
     await h.detect();
     tick();
     await h.confirm();
-    h.cruise.noteSuccessfulSave(h.projectId);
+    h.cruise.noteSuccessfulSave(h.projectId, "chapter-a");
     tick();
     await h.detect("new-model", { model: "gpt-6-astra" });
     expect(h.model.isReady()).toBe(true);
@@ -149,7 +149,7 @@ describe("model activation through persistent settings and cruise admission", ()
     await h.detect();
     tick();
     await h.confirm();
-    h.cruise.noteSuccessfulSave(h.projectId);
+    h.cruise.noteSuccessfulSave(h.projectId, "chapter-a");
     const before = h.model.view();
     h.encryption.encrypt.mockRejectedValueOnce(new Error("synthetic private storage failure"));
     const result = await h.detect("disk-failure", { model: "gpt-6-astra" });
@@ -194,7 +194,7 @@ describe("model activation through persistent settings and cruise admission", ()
   it("does not scan manuscript contents on successful saves while cruising is off", async () => {
     const h = await setup();
     const loadProject = vi.spyOn(h.projects, "getProject");
-    for (let i = 0; i < 20; i++) h.cruise.noteSuccessfulSave(h.projectId);
+    for (let i = 0; i < 20; i++) h.cruise.noteSuccessfulSave(h.projectId, "chapter-a");
     expect(loadProject).not.toHaveBeenCalled();
     expect(h.encryption.decrypt).not.toHaveBeenCalled();
     expect(h.clock.timers.size).toBe(0);

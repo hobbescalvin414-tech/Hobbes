@@ -74,10 +74,10 @@ app.whenReady().then(async () => {
     (confirmedAt) => modelSettings.allowsCruise(confirmedAt)
   );
   modelSettings.subscribe(() => cruise.modelChanged());
-  powerMonitor.on("suspend", () => cruise.setSystemAvailable(false));
-  powerMonitor.on("lock-screen", () => cruise.setSystemAvailable(false));
-  powerMonitor.on("resume", () => cruise.setSystemAvailable(true));
-  powerMonitor.on("unlock-screen", () => cruise.setSystemAvailable(true));
+  powerMonitor.on("suspend", () => cruise.setSystemBlock("suspended", true));
+  powerMonitor.on("lock-screen", () => cruise.setSystemBlock("locked", true));
+  powerMonitor.on("resume", () => cruise.setSystemBlock("suspended", false));
+  powerMonitor.on("unlock-screen", () => cruise.setSystemBlock("locked", false));
   let lastExport: string | undefined;
   const services = {
     story: {

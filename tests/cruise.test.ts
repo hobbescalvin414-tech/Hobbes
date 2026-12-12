@@ -53,13 +53,13 @@ describe("cruising foundation", () => {
     const controller = new CruiseController(store, [], undefined, clock);
     await controller.activate(projectId);
     const getProject = vi.spyOn(store, "getProject");
-    for (let i = 0; i < 20; i++) controller.noteSuccessfulSave(projectId);
+    for (let i = 0; i < 20; i++) controller.noteSuccessfulSave(projectId, "chapter-a");
     expect(getProject).not.toHaveBeenCalled();
     await controller.updateSettings(projectId, "quiet", true);
     expect(clock.timers.size).toBe(1);
     controller.modelChanged();
     expect(clock.timers.size).toBe(1);
-    for (let i = 0; i < 20; i++) controller.noteSuccessfulSave(projectId);
+    for (let i = 0; i < 20; i++) controller.noteSuccessfulSave(projectId, "chapter-a");
     expect(getProject).not.toHaveBeenCalled();
   });
   it("keeps interactive admission usable when cruise status persistence fails", async () => {
@@ -82,14 +82,14 @@ describe("cruising foundation", () => {
     const controller = new CruiseController(store, [{ id: "memory", version: 1, activity: "reading", shouldRun: () => true, run }], undefined, clock);
     await controller.activate(projectId);
     await controller.updateSettings(projectId, "quiet", true);
-    controller.noteSuccessfulSave(projectId);
+    controller.noteSuccessfulSave(projectId, "chapter-a");
     const load = vi.spyOn(store, "getProject").mockImplementationOnce(() => { throw new Error("snapshot unavailable"); });
     clock.advance(15_000);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(run).not.toHaveBeenCalled();
     expect(clock.timers.size).toBe(0);
     load.mockRestore();
-    controller.noteSuccessfulSave(projectId);
+    controller.noteSuccessfulSave(projectId, "chapter-a");
     expect(clock.timers.size).toBe(1);
     await controller.deactivate(projectId);
   });
@@ -102,7 +102,7 @@ describe("cruising foundation", () => {
     await controller.activate(projectId);
     expect(() => controller.subscribe(() => { throw new Error("renderer gone"); })).not.toThrow();
     await controller.updateSettings(projectId, "quiet", true);
-    expect(() => controller.noteSuccessfulSave(projectId)).not.toThrow();
+    expect(() => controller.noteSuccessfulSave(projectId, "chapter-a")).not.toThrow();
     await controller.beginInteractive(projectId);
     expect(() => controller.endInteractive(projectId)).not.toThrow();
     await controller.deactivate(projectId);
@@ -149,10 +149,26 @@ describe("cruising foundation", () => {
     controller.updateSettings(projectId, "quiet", true);
     clock.advance(20);
     expect(run).not.toHaveBeenCalled();
-    controller.noteSuccessfulSave(projectId);
+    controller.noteSuccessfulSave(projectId, "chapter-a");
     clock.advance(10);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
     expect(store.getCruiseTaskState(projectId, "memory")).toMatchObject({ lastStatus: "no-change" });
+  });
+
+  it("keeps cruising paused when the computer wakes while locked", async () => {
+    const store = new MemoryStore();
+    const projectId = store.listProjects()[0].id;
+    const clock = new TestClock();
+    const controller = new CruiseController(store, [], undefined, clock);
+    await controller.activate(projectId);
+    await controller.updateSettings(projectId, "quiet", true);
+    controller.noteSuccessfulSave(projectId, "chapter-a");
+    controller.setSystemBlock("locked", true);
+    controller.setSystemBlock("suspended", true);
+    controller.setSystemBlock("suspended", false);
+    expect(clock.timers.size).toBe(0);
+    controller.setSystemBlock("locked", false);
+    expect(clock.timers.size).toBe(1);
   });
 
   it("withdraws queued admission after a save failure and deactivates cleanly", async () => {
@@ -163,11 +179,13 @@ describe("cruising foundation", () => {
     const controller = new CruiseController(store, [{ id: "memory", version: 1, activity: "reading", shouldRun: () => true, run }], { pauseMs: 10, cooldownMs: 100, longWorkMs: 50, maxRunsPerSession: 2 }, clock);
     await controller.activate(projectId);
     await controller.updateSettings(projectId, "quiet", true);
-    controller.noteSuccessfulSave(projectId);
-    controller.noteSaveFailure(projectId);
+    controller.noteSuccessfulSave(projectId, "chapter-a");
+    controller.noteSaveFailure(projectId, "chapter-a");
+    controller.noteSuccessfulSave(projectId, "chapter-b");
     clock.advance(20);
     expect(run).not.toHaveBeenCalled();
-    controller.noteSuccessfulSave(projectId);
+    controller.noteSuccessfulSave(projectId, "chapter-a");
+    expect(clock.timers.size).toBe(1);
     await controller.deactivate(projectId);
     clock.advance(20);
     expect(run).not.toHaveBeenCalled();
@@ -187,7 +205,7 @@ describe("cruising foundation", () => {
     const controller = new CruiseController(store, [{ id: "memory", version: 1, activity: "reading", shouldRun: () => true, run }], { pauseMs: 5, cooldownMs: 20, longWorkMs: 50, maxRunsPerSession: 2 }, clock);
     await controller.activate(projectId);
     await controller.updateSettings(projectId, "quiet", true);
-    controller.noteSuccessfulSave(projectId);
+    controller.noteSuccessfulSave(projectId, "chapter-a");
     clock.advance(5);
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(store.getCruiseState(projectId).lastStatus).toBe("waiting"));
@@ -207,7 +225,7 @@ describe("cruising foundation", () => {
     const controller = new CruiseController(store, [], { pauseMs: 5, longWorkMs: 50, maxRunsPerSession: 2 }, clock);
     await controller.activate(projectId);
     await controller.updateSettings(projectId, "quiet", true);
-    controller.noteSuccessfulSave(projectId);
+    controller.noteSuccessfulSave(projectId, "chapter-a");
     store.saveCruiseState({
       ...store.getCruiseState(projectId),
       lastCompletedAt: new Date(clock.now()).toISOString(),
@@ -237,7 +255,7 @@ describe("cruising foundation", () => {
     const controller = new CruiseController(store, [task], { pauseMs: 1, cooldownMs: 100, longWorkMs: 50, maxRunsPerSession: 2 }, clock);
     await controller.activate(projectId);
     controller.updateSettings(projectId, "quiet", true);
-    controller.noteSuccessfulSave(projectId);
+    controller.noteSuccessfulSave(projectId, "chapter-a");
     clock.advance(1);
     const preemption = controller.beginInteractive(projectId);
     await Promise.resolve();
