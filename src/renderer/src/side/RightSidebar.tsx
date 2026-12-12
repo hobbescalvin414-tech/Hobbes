@@ -19,7 +19,7 @@ type Props = {
 };
 
 export const titles: Record<SidebarTab, string> = {
-  tools: "作品旁边", annotations: "批注", hobbes: "和 Hobbes 交换意见", review: "评稿", memory: "Memory",
+  tools: "作品旁边", annotations: "批注", hobbes: "卡住了？", review: "评稿", memory: "Memory",
   characters: "人物关系图", plot: "情节图", reader: "模拟读者"
 };
 

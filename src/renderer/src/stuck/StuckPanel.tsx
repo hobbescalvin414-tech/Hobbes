@@ -8,12 +8,11 @@ export function StuckPanel({ session }: Props): React.JSX.Element {
   if (!question) {
     return (
       <section className="stuck-panel quiet-panel">
-        <h2>和 Hobbes 交换一下意见</h2>
-        <p>选择一段正文，再说说你卡在哪里。</p>
+        <p>选中正文，说说卡在哪儿。</p>
         <textarea
           value={difficulty}
           onChange={(event) => session.setDifficulty(event.target.value)}
-          placeholder="例如：我知道这两个场景要连起来，但过渡总像在交代背景。"
+          placeholder="比如，这两场戏怎么衔接？"
           rows={5}
           disabled={busy}
         />
@@ -39,7 +38,6 @@ export function StuckPanel({ session }: Props): React.JSX.Element {
 
   return (
     <section className="stuck-panel">
-      <h2>和 Hobbes 交换一下意见</h2>
       <p className="recognition">{draft?.recognition ?? question.recognition}</p>
       {!draft ? (
         <>
@@ -48,7 +46,7 @@ export function StuckPanel({ session }: Props): React.JSX.Element {
             autoFocus
             value={answer}
             onChange={(event) => session.setAnswer(event.target.value)}
-            placeholder="用自己的话回答…"
+            placeholder="你的回答…"
             rows={5}
           />
           <div className="actions">
@@ -61,11 +59,11 @@ export function StuckPanel({ session }: Props): React.JSX.Element {
         </>
       ) : (
         <>
-          <p className="label">候选文边标注</p>
+          <p className="label">批注草稿</p>
           <p className="note-draft">{draft.draft.text}</p>
           <div className="actions">
             <button className="secondary" onClick={session.discard}>放弃</button>
-            <button disabled={busy} onClick={() => void session.save()}>{busy ? "保存中" : "保存标注"}</button>
+            <button disabled={busy} onClick={() => void session.save()}>{busy ? "保存中" : "保存批注"}</button>
           </div>
         </>
       )}

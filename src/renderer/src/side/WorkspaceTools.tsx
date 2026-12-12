@@ -26,16 +26,16 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
   return <div className="workspace-tools">
     <section aria-label="和 Hobbes 互动">
       <h2>和 Hobbes</h2>
-      <button onClick={() => onSelect("hobbes")}><span>卡住了？</span><small>从眼前这段文字聊起</small></button>
-      <button onClick={() => onSelect("reader")}><span>模拟读者</span><small>看看初读时的感受和猜测</small></button>
-      <button onClick={() => onSelect("review")}><span>评稿</span><small>听Hobbes谈谈作品面对的问题</small></button>
+      <button onClick={() => onSelect("hobbes")}>卡住了？</button>
+      <button onClick={() => onSelect("reader")}>模拟读者</button>
+      <button onClick={() => onSelect("review")}>评稿</button>
     </section>
     <section aria-label="作品工具">
       <h2>作品</h2>
       <button onClick={onStory}>故事信息</button>
       <button onClick={() => onSelect("annotations")}>作者批注</button>
       {graphKinds.map((kind) => <button key={kind} onClick={() => onSelect(kind)}>{titles[kind]}</button>)}
-      <button onClick={() => onSelect("memory")}>Hobbes 的 Memory</button>
+      <button onClick={() => onSelect("memory")}>Memory</button>
       <button onClick={onExport}>导出稿件</button>
       <button onClick={onTrash}>废稿箱</button>
     </section>
@@ -54,7 +54,7 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
             自动维护{titles[kind]}<span className="switch-track" aria-hidden="true"><span /></span>
           </button>
         ))}
-        {graphKinds.some((kind) => !story.data?.graphs[kind]) && <small>首次生成会通读全文，费用较高。</small>}
+        {graphKinds.some((kind) => !story.data?.graphs[kind]) && <small>首次生成需通读全文，费用较高。</small>}
       </div>}
     </section>
     <details>

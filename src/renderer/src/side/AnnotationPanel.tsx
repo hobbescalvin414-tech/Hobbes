@@ -105,7 +105,7 @@ export function AnnotationPanel({ annotations, positions, focusedId, onDelete }:
   }, [focusedId, placement]);
 
   if (annotations.length === 0) {
-    return <section className="sidebar-empty"><p>这一章还没有批注。</p><p>选择正文后，可以从文字旁添加批注。</p></section>;
+    return <section className="sidebar-empty"><p>选中正文即可添加批注。</p></section>;
   }
 
   return (

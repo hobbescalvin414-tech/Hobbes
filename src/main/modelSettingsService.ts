@@ -101,8 +101,8 @@ export class ModelSettingsService {
     return {
       provider: view.provider, model: view.model, configurationRevision: view.revision,
       sentData: ["活动正文", "故事信息", "作者批注", "相关 Memory", "人物关系图和情节图"],
-      excludedData: ["废稿", "recovery", "其他项目", "界面偏好", "API key"],
-      notice: `${this.isReady() ? "" : "模型尚未验证；请先前往“模型与隐私”。"}请求发送至 ${view.baseURL}。安静巡航会发送上述内容并产生费用。模型服务或中转站可能保留输入；本地加密不等于服务端零留存。`
+      excludedData: ["废稿", "恢复副本", "其他项目", "界面偏好", "API key"],
+      notice: `${this.isReady() ? "" : "请先在“模型与隐私”中验证模型。"}请求发送至 ${view.baseURL}。巡航会产生费用，服务商或中转站可能留存输入。`
     };
   }
 

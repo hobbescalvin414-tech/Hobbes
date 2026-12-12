@@ -129,8 +129,8 @@ app.whenReady().then(async () => {
       provider: "unavailable",
       model: "unavailable",
       sentData: ["活动正文", "故事信息", "作者批注", "相关 Memory", "人物关系图和情节图"],
-      excludedData: ["废稿", "recovery", "其他项目", "界面偏好", "API key"],
-      notice: "安静巡航会向外部模型发送上述项目内容，Provider 可能缓存或保留输入，并会产生额外费用。关闭巡航会取消当前任务并阻止新请求。"
+      excludedData: ["废稿", "恢复副本", "其他项目", "界面偏好", "API key"],
+      notice: "巡航会产生费用，服务商可能留存输入。关闭巡航会取消当前任务。"
     }
   };
   const openWindow = (): void => {

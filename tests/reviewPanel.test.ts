@@ -24,7 +24,7 @@ describe("review history panel", () => {
     expect(html).toContain('<details class="review-report">');
     expect(html).toContain("车铃为何没有带来行动");
     expect(html).toContain("迟疑的后果还没有落到人物身上。");
-    expect(html).not.toContain("结束这次交流");
+    expect(html).not.toContain(">结束</button>");
   });
 
   it("opens the new saved report and offers end without removing its history", () => {
@@ -33,9 +33,9 @@ describe("review history panel", () => {
     current.result = { sessionId: report.id, title: report.title, content: report.content, createdAt: report.createdAt, source: report.source, saved: true };
     const html = renderToStaticMarkup(createElement(ReviewPanel, { session: current, documents: [], manuscriptMode: "single" }));
     expect(html).toContain('<details class="review-report" open="">');
-    expect(html).toContain("结束这次交流");
+    expect(html).toContain(">结束</button>");
     expect(html).toContain("历史报告");
-    expect(html).toContain("按意见修订报告");
+    expect(html).toContain("修订报告");
     expect(html).toContain('id="review-feedback"');
     expect(html).not.toContain('id="review-scope"');
     expect(html).not.toContain('id="review-focus"');

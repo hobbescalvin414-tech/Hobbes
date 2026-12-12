@@ -71,7 +71,7 @@ export function GraphView({ graph, documents }: { graph: StoryGraph; documents: 
         fit() { Object.assign(box, full); select(null); },
         find(text) {
           const hits = nodes.filter((node) => node.textContent?.toLowerCase().includes(text.toLowerCase()));
-          if (!hits.length) return setHint("没有找到这个节点");
+          if (!hits.length) return setHint("未找到节点");
           const node = hits[(hits.indexOf(selectedNode as SVGGElement) + 1) % hits.length];
           select(node);
           const rect = node.getBoundingClientRect();
@@ -101,7 +101,7 @@ export function GraphView({ graph, documents }: { graph: StoryGraph; documents: 
         };
         area.onlostpointercapture = () => { area.onpointermove = area.onpointerup = null; };
       }, { signal });
-    }).catch(() => { if (!signal.aborted) setHint("这张图暂时无法显示"); });
+    }).catch(() => { if (!signal.aborted) setHint("暂时无法显示"); });
     return () => events.abort();
   }, [graph.source]);
 
@@ -116,7 +116,7 @@ export function GraphView({ graph, documents }: { graph: StoryGraph; documents: 
   function jump(documentId: string, paragraph: number) {
     const section = document.getElementById(`document-${documentId}`);
     const target = section?.querySelector(`[data-paragraph-number="${paragraph}"]`);
-    if (!target) return setHint("找不到这段原文");
+    if (!target) return setHint("未找到原文");
     if (expanded) expand(false);
     target.scrollIntoView({ block: "center" });
     target.animate([{ backgroundColor: "#eadfb8" }, { backgroundColor: "transparent" }], 1800);

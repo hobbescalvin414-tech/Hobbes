@@ -9,13 +9,13 @@ export function CruiseConsentDialog({ disclosure, busy, onCancel, onConfirm }: {
   return <div className="story-overlay" role="presentation">
     <section className="cruise-consent" role="dialog" aria-modal="true" aria-labelledby="cruise-consent-title">
       <h2 id="cruise-consent-title">唤醒 Hobbes？</h2>
-      <p>Hobbes 会在你保存正文并停顿后，使用 {disclosure.provider} / {disclosure.model} 安静阅读作品，整理自己的理解。</p>
+      <p>停笔后，Hobbes 会用 {disclosure.provider} / {disclosure.model} 在后台阅读已保存的正文。</p>
       <p><strong>会发送：</strong>{disclosure.sentData.join("、")}。</p>
       <p><strong>不会发送：</strong>{disclosure.excludedData.join("、")}。</p>
       <p>{disclosure.notice}</p>
       <div className="actions">
-        <button disabled={busy} onClick={onCancel}>暂不开启</button>
-        <button disabled={busy} onClick={onConfirm}>理解并开启</button>
+        <button disabled={busy} onClick={onCancel}>取消</button>
+        <button disabled={busy} onClick={onConfirm}>开启巡航</button>
       </div>
     </section>
   </div>;
