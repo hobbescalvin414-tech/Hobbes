@@ -13,6 +13,7 @@ import type { DeveloperLogEvent, DeveloperLogSnapshot } from "../domain/develope
 import type { ReviewReport } from "../domain/reviewReport";
 import type { ReviewStartInput, ReviewResult, ReviewActivityMessage } from "./review";
 import type { ExportManuscriptInput, ExportResult } from "./export";
+import { graphKinds, type GraphKind, type StoryData, type StoryTaskInput } from "./story";
 export { channels } from "./channels";
 
 export const jsonSchema: z.ZodType<JsonValue> = z.lazy(() =>
@@ -154,6 +155,16 @@ export const clearMemorySchema = z.object({
   }).strict()).max(256)
 }).strict();
 export const getMemorySchema = z.object({ projectId: idSchema }).strict();
+export const graphMaintenanceSchema = z.strictObject({ projectId: idSchema, kind: z.enum(graphKinds), enabled: z.boolean() });
+export const storyRequestSchema = z.strictObject({ requestId: idSchema });
+export const storyTaskSchema = storyRequestSchema.extend({
+  projectId: idSchema,
+  input: z.union([
+    z.strictObject({ target: z.literal("reader"), mode: z.enum(["continue", "restart"]) }),
+    z.strictObject({ target: z.literal("memory"), mode: z.literal("check"), guidance: z.string().optional() }),
+    z.strictObject({ target: z.enum(graphKinds), mode: z.enum(["check", "rebuild"]), guidance: z.string().optional() })
+  ])
+});
 export const getCruiseSchema = z.object({ projectId: idSchema }).strict();
 export const updateCruiseSettingsSchema = z.object({
   projectId: idSchema,
@@ -190,6 +201,10 @@ export const developerLogSnapshotSchema: z.ZodType<DeveloperLogSnapshot> = z.obj
 }).strict();
 
 export interface HobbesApi extends ModelSettingsApi {
+  getStoryData(projectId: string): Promise<StoryData>;
+  setGraphMaintenance(projectId: string, kind: GraphKind, enabled: boolean): Promise<void>;
+  runStoryTask(projectId: string, requestId: string, input: StoryTaskInput): Promise<void>;
+  cancelStoryTask(requestId: string): Promise<void>;
   exportManuscript(input: ExportManuscriptInput): Promise<ExportResult>;
   listReviewReports(input: { projectId: string }): Promise<ReviewReport[]>;
   saveReviewReport(input: { projectId: string; sessionId: string }): Promise<ReviewResult>;

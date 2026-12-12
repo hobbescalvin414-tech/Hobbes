@@ -17,6 +17,7 @@ import { exportManuscriptSchema, type ExportManuscriptInput, type ExportResult }
 import { channels } from "../shared/channels";
 import type { StuckDraft, StuckQuestion, StuckSaveResult } from "../shared/stuck";
 import type { RuntimeActivityEvent } from "../runtime/types";
+import type { GraphKind, StoryData, StoryTaskInput } from "../shared/story";
 import {
   addTagSchema,
   cancelStuckSchema,
@@ -28,6 +29,9 @@ import {
   editorPreferencesSchema,
   getDocumentRecoverySchema,
   getMemorySchema,
+  graphMaintenanceSchema,
+  storyRequestSchema,
+  storyTaskSchema,
   listTrashedDocumentsSchema,
   listTrashedTagsSchema,
   moveDocumentToTrashSchema,
@@ -52,6 +56,11 @@ import {
 } from "../shared/ipc";
 
 type Services = {
+  story: {
+    get(projectId: string): StoryData;
+    setGraphMaintenance(projectId: string, kind: GraphKind, enabled: boolean): void;
+    run(projectId: string, input: StoryTaskInput, signal: AbortSignal): Promise<void>;
+  };
   project: ProjectService;
   document: DocumentService;
   stuck: {
@@ -82,6 +91,41 @@ function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
 export function registerIpc(window: BrowserWindow, services: Services, closeWindow: (quit: boolean) => void): void {
   if (services.modelSettings) registerModelSettingsIpc(window, services.modelSettings);
   const cancelReviews = registerReviewIpc(window, services.review, services.cruise);
+  let storyTask: { requestId: string; controller: AbortController; done: Promise<void> } | undefined;
+  const cancelStory = async () => {
+    const task = storyTask;
+    task?.controller.abort();
+    await task?.done.catch(() => undefined);
+  };
+  ipcMain.handle(channels.getStoryData, (event, value: unknown) => {
+    assertSender(event, window);
+    return services.story.get(openProjectSchema.parse(value).projectId);
+  });
+  ipcMain.handle(channels.setGraphMaintenance, (event, value: unknown) => {
+    assertSender(event, window);
+    const { projectId, kind, enabled } = graphMaintenanceSchema.parse(value);
+    services.story.setGraphMaintenance(projectId, kind, enabled);
+    services.cruise.modelChanged();
+  });
+  ipcMain.handle(channels.runStoryTask, async (event, value: unknown) => {
+    assertSender(event, window);
+    const { projectId, requestId, input } = storyTaskSchema.parse(value);
+    if (storyTask) throw new Error("请先结束当前任务。");
+    const controller = new AbortController();
+    const done = services.cruise.beginInteractive(projectId).then(async () => {
+      try {
+        await services.story.run(projectId, input, controller.signal);
+      } finally {
+        services.cruise.endInteractive(projectId);
+      }
+    }).finally(() => { storyTask = undefined; });
+    storyTask = { requestId, controller, done };
+    return done;
+  });
+  ipcMain.handle(channels.cancelStoryTask, (event, value: unknown) => {
+    assertSender(event, window);
+    if (storyRequestSchema.parse(value).requestId === storyTask?.requestId) return cancelStory();
+  });
   ipcMain.handle(channels.exportManuscript, (event, value: unknown) => {
     assertSender(event, window);
     return services.exportManuscript(exportManuscriptSchema.parse(value));
@@ -131,7 +175,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.openProject, async (event, value: unknown) => {
     assertSender(event, window);
     const projectId = openProjectSchema.parse(value).projectId;
-    await Promise.all([cancelReviews(), projectId !== services.project.lastOpened() ? cancelStucks() : Promise.resolve()]);
+    await Promise.all([cancelReviews(), cancelStory(), projectId !== services.project.lastOpened() ? cancelStucks() : Promise.resolve()]);
     await services.cruise.activate(projectId);
     const result = services.project.open(projectId);
     return result;
@@ -139,7 +183,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.createProject, async (event, value: unknown) => {
     assertSender(event, window);
     const input = createProjectSchema.parse(value);
-    await Promise.all([cancelReviews(), cancelStucks()]);
+    await Promise.all([cancelReviews(), cancelStory(), cancelStucks()]);
     const result = services.project.create(input.template, input.projectTitle);
     await services.cruise.activate(result.project.id);
     return result;
@@ -212,7 +256,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.closeReady, async (event, value: unknown) => {
     assertSender(event, window);
     const input = closeReadySchema.parse(value);
-    await Promise.all([cancelReviews(), cancelStucks()]);
+    await Promise.all([cancelReviews(), cancelStory(), cancelStucks()]);
     services.review.flushReports();
     const projectId = services.project.lastOpened();
     if (projectId) await services.cruise.deactivate(projectId);
@@ -340,7 +384,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.cancelCruise, async (event, value: unknown) => {
     assertSender(event, window);
     const input = getCruiseSchema.parse(value);
-    await Promise.all([cancelReviews(), cancelStucks()]);
+    await Promise.all([cancelReviews(), cancelStory(), cancelStucks()]);
     await services.cruise.deactivate(input.projectId);
   });
   ipcMain.handle(channels.getDeveloperLog, (event, value: unknown) => {
@@ -356,6 +400,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   window.once("closed", () => {
     void cancelReviews();
+    void cancelStory();
     for (const active of activeStuck.values()) active.controller.abort();
     activeStuck.clear();
     services.stuck.discardAll();

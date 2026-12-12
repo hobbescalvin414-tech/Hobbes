@@ -25,7 +25,11 @@ import { MemoryService } from "../app/memory/MemoryService";
 import { clearIpc, registerIpc } from "./ipc";
 import { cleanExpiredRuntimeJournals, scheduleRuntimeJournalCleanup } from "./runtimeJournalCleanup";
 import { createWindow } from "./window";
-import { CruiseController, createMemoryMaintenanceCruiseTask } from "../app/cruise";
+import { CruiseController, createMemoryMaintenanceCruiseTask, runMaintenance } from "../app/cruise";
+import { GraphService } from "../app/graphService";
+import { ReaderService } from "../app/reader";
+import { createGraphTools } from "../runtime/graphTools";
+import { graphKinds, type StoryTaskInput } from "../shared/story";
 import { DeveloperLog } from "./developerLog";
 
 let closeStore: (() => void) | null = null;
@@ -48,9 +52,11 @@ app.whenReady().then(async () => {
   void modelSettings.initialize();
   const projectReader = createStoreProjectReader(store);
   const agentMemory = new MemoryService(store);
+  const graphs = new GraphService(store.story);
+  const reader = new ReaderService(store.story);
   const runtime = new ModelRuntime(() => modelSettings.provider(), {
-    tools: [...createProjectReadTools(projectReader), ...createMemoryTools(agentMemory)],
-    contextContributors: [...createProjectContextContributors(projectReader), stuckSessionContextContributor, reviewContextContributor],
+    tools: [...createProjectReadTools(projectReader), ...createMemoryTools(agentMemory), ...createGraphTools(graphs), ...reader.tools],
+    contextContributors: [...createProjectContextContributors(projectReader), stuckSessionContextContributor, reviewContextContributor, reader.context],
     executionJournal: store,
     contentReferenceStore: store,
     auditLog: store,
@@ -58,7 +64,7 @@ app.whenReady().then(async () => {
   });
   const cruise = new CruiseController(
     store,
-    [createMemoryMaintenanceCruiseTask(runtime, agentMemory)],
+    [createMemoryMaintenanceCruiseTask(runtime, agentMemory, graphs)],
     undefined,
     undefined,
     (event) => developerLog?.recordCruise(event),
@@ -70,6 +76,29 @@ app.whenReady().then(async () => {
   powerMonitor.on("resume", () => cruise.setSystemAvailable(true));
   powerMonitor.on("unlock-screen", () => cruise.setSystemAvailable(true));
   const services = {
+    story: {
+      get(projectId: string) {
+        return {
+          graphs: Object.fromEntries(graphKinds.flatMap(kind => {
+            const graph = store.story.getGraph(projectId, kind);
+            return graph ? [[kind, graph]] : [];
+          })),
+          settings: store.story.getGraphSettings(projectId),
+          reader: reader.get(store.getProject(projectId))
+        };
+      },
+      setGraphMaintenance: store.story.setGraphMaintenance.bind(store.story),
+      async run(projectId: string, input: StoryTaskInput, signal: AbortSignal) {
+        signal.throwIfAborted();
+        if (store.hasProjectRecovery(projectId)) throw new Error("请先处理正文恢复。");
+        const snapshot = store.getProject(projectId);
+        if (input.target === "reader") {
+          await reader.start(runtime.capture(), snapshot, input.mode === "restart", signal);
+        } else {
+          await runMaintenance(runtime, agentMemory, graphs, snapshot, input, signal);
+        }
+      }
+    },
     review: new RuntimeReviewService(store, runtime, agentMemory),
     exportManuscript: async (input: ExportManuscriptInput) => {
       const project = store.getProject(input.projectId);
@@ -99,7 +128,7 @@ app.whenReady().then(async () => {
     cruiseDisclosure: {
       provider: "unavailable",
       model: "unavailable",
-      sentData: ["活动正文", "StoryInfo", "活动作者批注", "相关 Project Memory"],
+      sentData: ["活动正文", "故事信息", "作者批注", "相关 Memory", "人物关系图和情节图"],
       excludedData: ["废稿", "recovery", "其他项目", "界面偏好", "API key"],
       notice: "安静巡航会向外部模型发送上述项目内容，Provider 可能缓存或保留输入，并会产生额外费用。关闭巡航会取消当前任务并阻止新请求。"
     }
