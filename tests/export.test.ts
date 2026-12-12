@@ -5,6 +5,7 @@ import JSZip from "jszip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFileSymlink } from "./fileSymlink";
 import { ProjectService } from "../src/app/projectService";
+import { parseManuscript } from "../src/app/manuscriptImport";
 import { exportDocx } from "../src/app/docxExport";
 import { exportMarkdown, exportPlainText, prepareManuscriptExport } from "../src/app/manuscriptExport";
 import { getDocumentText } from "../src/domain/manuscript";
@@ -78,6 +79,19 @@ describe("canonical manuscript export", () => {
     expect(markdown).toContain("````\n```代码\n第二行\n````");
     expect(markdown).toContain("<https://example.org>");
     expect(markdown).toContain("# 第二章（空）");
+  });
+
+  it("keeps a centered paragraph and struck text across a Word round trip", async () => {
+    const project = new ProjectService(new MemoryStore([])).create("single");
+    project.documents[0].content.value = { type: "doc", content: [
+      { type: "paragraph", attrs: { textAlign: "center" }, content: [
+        { type: "text", text: "原句", marks: [{ type: "strike" }] },
+        { type: "text", text: "新句" }
+      ] }
+    ] };
+    const bytes = await exportDocx(prepareManuscriptExport(project, { projectId: project.project.id, format: "docx" }));
+    const imported = await parseManuscript("样稿.docx", bytes);
+    expect(imported.single.value).toEqual(project.documents[0].content.value);
   });
 
   it("creates a valid DOCX package preserving manuscript text, numbering and formatting", async () => {

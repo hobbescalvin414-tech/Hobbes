@@ -61,7 +61,16 @@ button:disabled { cursor: default; opacity: 0.45; }
 .document-heading-row { display: flex; align-items: center; gap: 10px; }
 ::highlight(find-all) { background: #f6e4a2; }
 ::highlight(find-current) { background: #eba45e; color: #302316; }
-.find-text { position: sticky; top: 82px; z-index: 15; display: flex; align-items: center; margin: -24px auto 8px; width: min(100%, 400px); padding: 5px 7px; border: 1px solid #ded4c4; border-radius: 10px; background: #fffdf8; box-shadow: 0 5px 18px #40341e12; }
+.find-text { position: sticky; top: 82px; z-index: 11; display: flex; align-items: center; margin: -24px auto 8px; width: min(100%, 400px); padding: 5px 7px; border: 1px solid #ded4c4; border-radius: 10px; background: #fffdf8; box-shadow: 0 5px 18px #40341e12; }
+.format-menu { position: relative; }
+.format-menu summary { list-style: none; font: 17px Georgia, serif; }
+.format-menu[open] summary, .format-menu summary:hover { background: #f0ebe2; }
+.format-menu > div { position: absolute; top: 40px; right: 0; width: 188px; padding: 5px; background: #fffdf8; border: 1px solid #ded4c4; border-radius: 9px; box-shadow: 0 6px 18px #40341e13; }
+.format-menu button { display: flex; justify-content: space-between; width: 100%; padding: 9px; border-radius: 5px; font-size: 14px; }
+.format-menu small { color: #81796d; font-family: system-ui, sans-serif; }
+.format-menu button:last-child { border-top: 1px solid #ede7dd !important; }
+.hide-strike .manuscript s { display: none; }
+.hide-strike .format-menu summary { text-decoration: underline dotted; text-underline-offset: 4px; }
 .find-text input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; padding: 4px; }
 .find-text span { font-size: 12px; color: #766e60; margin: 0 8px; }
 .find-text button { width: 30px; height: 30px; border-radius: 6px; }

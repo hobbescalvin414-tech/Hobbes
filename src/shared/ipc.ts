@@ -243,7 +243,7 @@ export interface HobbesApi extends ModelSettingsApi {
   updateEditorPreferences(input: z.input<typeof editorPreferencesSchema>): Promise<EditorPreferences>;
   onCloseRequested(callback: () => void): () => void;
   closeReady(input?: { quit?: boolean }): Promise<void>;
-  selectionMenu(): Promise<boolean>;
+  selectionMenu(): Promise<"note" | "strike" | "center" | null>;
   addTag(input: z.input<typeof addTagSchema>): Promise<AuthorTag>;
   updateTag(input: z.input<typeof updateTagSchema>): Promise<Annotation>;
   deleteTag(input: z.input<typeof deleteTagSchema>): Promise<void>;

@@ -21,6 +21,7 @@ export async function exportDocx(snapshot: ManuscriptExport): Promise<Buffer> {
       case "codeBlock":
         paragraphs.push(new Paragraph({
           ...options,
+          ...(node.attrs?.textAlign === "center" ? { alignment: AlignmentType.CENTER } : {}),
           ...(node.type === "heading" ? { heading: heading(Number(node.attrs?.level)) } : {}),
           children: inline(children, node.type === "codeBlock")
         }));

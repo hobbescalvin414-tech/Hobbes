@@ -1,6 +1,7 @@
 import { NoteDialog } from "./NoteDialog";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { paragraphAlignment } from "../../../shared/formatting";
 import { ParagraphNumbers } from "./ParagraphNumbers";
 import Placeholder from "@tiptap/extension-placeholder";
 import type { EditorView } from "@tiptap/pm/view";
@@ -55,8 +56,8 @@ export function Editor({ editors, documentId, content, annotations, onChange, on
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const positionListener = useRef(onAnnotationPositions);
   positionListener.current = onAnnotationPositions;
-  const editor = useEditor({
-    extensions: [StarterKit, ParagraphNumbers, Placeholder.configure({ placeholder: "从这里开始写你的故事。" })],
+  const editor: ReturnType<typeof useEditor> = useEditor({
+    extensions: [StarterKit, paragraphAlignment, ParagraphNumbers, Placeholder.configure({ placeholder: "从这里开始写你的故事。" })],
     content: toEditorContent(content),
     editorProps: {
       attributes: {
@@ -65,7 +66,13 @@ export function Editor({ editors, documentId, content, annotations, onChange, on
       },
       scrollThreshold: { top: 85, right: 0, bottom: 72, left: 0 },
       scrollMargin: { top: 110, right: 0, bottom: 155, left: 0 },
-      handleKeyDown: handleManuscriptTab
+      handleKeyDown(view, event) {
+        if (event.ctrlKey && event.code === "KeyE" && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          return editor?.commands.toggleTextAlign("center") ?? false;
+        }
+        return handleManuscriptTab(view, event);
+      }
     },
     onUpdate: ({ editor: nextEditor }) => {
       onChange(fromEditorContent(nextEditor.getJSON()));
@@ -167,7 +174,11 @@ export function Editor({ editors, documentId, content, annotations, onChange, on
         if (!selection.current || !(event.target as Element).closest(".manuscript")) return;
         event.preventDefault();
         const selected = selection.current;
-        void window.hobbes.selectionMenu().then((add) => { if (add) setComposer(selected); });
+        void window.hobbes.selectionMenu().then((action) => {
+          if (action === "note") setComposer(selected);
+          if (action === "strike") editor?.chain().focus().toggleStrike().run();
+          if (action === "center") editor?.chain().focus().toggleTextAlign("center").run();
+        });
       }}
     >
       <EditorContent editor={editor} />

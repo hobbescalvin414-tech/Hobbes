@@ -2,6 +2,7 @@ import { getSchema, type JSONContent } from "@tiptap/core";
 import { DOMParser } from "@tiptap/pm/model";
 import { StarterKit } from "@tiptap/starter-kit";
 import JSZip from "jszip";
+import { paragraphAlignment } from "../shared/formatting";
 import { SaxesParser } from "saxes";
 import { getDocumentText, type DocumentContent } from "../domain/document";
 
@@ -70,14 +71,14 @@ async function markdownBlocks(text: string): Promise<JSONContent[]> {
     body.querySelectorAll("script,style,iframe,object,template").forEach((el) => el.remove());
     body.querySelectorAll("a").forEach((el) => el.removeAttribute("href"));
     body.querySelectorAll("img").forEach((el) => el.replaceWith(el.alt));
-    const doc = DOMParser.fromSchema(getSchema([StarterKit])).parse(body, { preserveWhitespace: true });
+    const doc = DOMParser.fromSchema(getSchema([StarterKit, paragraphAlignment])).parse(body, { preserveWhitespace: true });
     const blocks: JSONContent[] = doc.toJSON().content;
     // A novel often uses a single newline between paragraphs, including chapter titles.
     return blocks.flatMap((block) => {
       if (block.type !== "paragraph") return [block];
-      const lines: JSONContent[] = [{ type: "paragraph", content: [] }];
+      const lines: JSONContent[] = [{ ...block, content: [] }];
       for (const part of block.content ?? []) {
-        if (part.type === "hardBreak") lines.push({ type: "paragraph", content: [] });
+        if (part.type === "hardBreak") lines.push({ ...block, content: [] });
         else lines.at(-1)!.content!.push(part);
       }
       return lines;
@@ -118,9 +119,10 @@ async function wordBlocks(bytes: Buffer): Promise<JSONContent[]> {
       const level = /^(?:heading|标题)\s*([1-6])$/iu.exec(styles.get(value) ?? value);
       if (level) {
         paragraph.type = "heading";
-        paragraph.attrs = { level: Number(level[1]) };
+        paragraph.attrs = { ...paragraph.attrs, level: Number(level[1]) };
       }
     }
+    if (name === "w:jc" && value === "center") paragraph.attrs = { ...paragraph.attrs, textAlign: "center" };
     if (name === "w:r") marks = [];
     const mark = wordMarks[name.slice(2)];
     if (mark && !["false", "0", "none", "off"].includes(value)) marks.push({ type: mark });

@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
-export function WritingHeader({ onSave, navHidden, onToggleNav, manuscriptMode, title, counts, saveState, saveLabel, saveError, sidebarOpen, onFind, onOpenTools }: {
+export function WritingHeader({ format, onSave, navHidden, onToggleNav, manuscriptMode, title, counts, saveState, saveLabel, saveError, sidebarOpen, onFind, onOpenTools }: {
+  format: ReactNode;
   navHidden: boolean;
   onToggleNav(): void;
   manuscriptMode: "single" | "chapters";
@@ -30,6 +31,7 @@ export function WritingHeader({ onSave, navHidden, onToggleNav, manuscriptMode, 
         <div className="writing-meta"><span>{counts.selected > 0 && `选中 ${counts.selected} 字 · `}{manuscriptMode === "chapters" ? `本章 ${counts.active} 字 · ` : ""}全文 {counts.total} 字</span><button className={`save-state ${saveState}`} title={saveError || "保存正文和章名 (Ctrl + S)"} onClick={onSave}>
           {saveState === "saving" && !waiting ? "" : saveLabel}{saveState === "error" && " · 重试"}
         </button></div>
+        {format}
         <button className="tools-toggle" title="查找正文 (Ctrl + F)" onClick={onFind}>
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
         </button>

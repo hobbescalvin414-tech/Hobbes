@@ -19,6 +19,7 @@ import { WorkspaceTools } from "../side/WorkspaceTools";
 import { GraphPanel, ReaderPanel } from "../story/StoryPanels";
 import type { StorySession } from "../story/useStorySession";
 import { FindText, findRanges, textRange } from "./FindText";
+import { FormatMenu } from "./FormatMenu";
 import { WritingHeader } from "./WritingHeader";
 
 export function WritingScreen({ data, active, annotations, counts, onSave, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, story, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onEditAnnotation, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
@@ -75,6 +76,11 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
   children?: ReactNode;
 }): React.JSX.Element {
   const editors = useWritingPlace(data.project.id, active.id);
+  const [hideStrike, setHideStrike] = useState(() => localStorage.getItem("hobbes.hideStrike") === "true");
+  const toggleStrikeView = () => {
+    localStorage.setItem("hobbes.hideStrike", String(!hideStrike));
+    setHideStrike(!hideStrike);
+  };
   const [navHidden, setNavHidden] = useState(() => localStorage.getItem("hobbes.hideNav") === "true");
   const [find, setFind] = useState<string | null>(null);
   const closeFind = () => {
@@ -94,13 +100,13 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
       const overlay = Array.from(document.querySelectorAll(".story-overlay")).at(-1);
       if (overlay) {
         if (event.key === "Escape") overlay.querySelector<HTMLButtonElement>("[data-dismiss]")?.click();
-        if (event.ctrlKey && event.code === "KeyS") {
+        if (event.ctrlKey && !event.shiftKey && event.code === "KeyS") {
           event.preventDefault();
           overlay.querySelector<HTMLButtonElement>("[data-save]")?.click();
         }
         return;
       }
-      if (event.ctrlKey && event.code === "KeyS") {
+      if (event.ctrlKey && !event.shiftKey && event.code === "KeyS") {
         event.preventDefault();
         void onSave();
       }
@@ -116,7 +122,7 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
     return () => window.removeEventListener("keydown", shortcut);
   });
   const title = data.storyInfo.title || data.project.title;
-  return <div inert={closing} aria-busy={closing} className={`app-shell ${navHidden ? "nav-hidden" : ""} mode-${data.project.manuscriptMode} font-${preferences.font} size-${preferences.fontSize} line-${preferences.lineHeight} width-${preferences.width}`} style={{ "--sidebar-width": sidebarOpen ? `${sidebarWidth}px` : "0px" } as React.CSSProperties}>
+  return <div inert={closing} aria-busy={closing} className={`app-shell ${hideStrike ? "hide-strike" : ""} ${navHidden ? "nav-hidden" : ""} mode-${data.project.manuscriptMode} font-${preferences.font} size-${preferences.fontSize} line-${preferences.lineHeight} width-${preferences.width}`} style={{ "--sidebar-width": sidebarOpen ? `${sidebarWidth}px` : "0px" } as React.CSSProperties}>
     {!navHidden && <ChapterNav
       title={title}
       mode={data.project.manuscriptMode}
@@ -130,6 +136,7 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
     />}
     <main className="writing-space">
       <WritingHeader
+        format={<FormatMenu current={() => editors.get(active.id)} hidden={hideStrike} toggle={toggleStrikeView} />}
         manuscriptMode={data.project.manuscriptMode}
         title={title}
         navHidden={navHidden}

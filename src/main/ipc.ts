@@ -289,16 +289,18 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   ipcMain.handle(channels.selectionMenu, (event) => {
     assertSender(event, window);
-    return new Promise<boolean>((resolve) => {
+    return new Promise((resolve) => {
       const menu = Menu.buildFromTemplate([
-        { label: "添加批注", accelerator: "Ctrl+Alt+M", click: () => resolve(true) },
+        { label: "删除线", accelerator: "Ctrl+Shift+S", click: () => resolve("strike") },
+        { label: "段落居中", accelerator: "Ctrl+E", click: () => resolve("center") },
+        { label: "添加批注", accelerator: "Ctrl+Alt+M", click: () => resolve("note") },
         { type: "separator" },
         { label: "剪切", role: "cut" },
         { label: "复制", role: "copy" },
         { label: "粘贴", role: "paste" },
         { label: "全选", role: "selectAll" }
       ]);
-      menu.popup({ window, callback: () => resolve(false) });
+      menu.popup({ window, callback: () => resolve(null) });
     });
   });
   ipcMain.handle(channels.addTag, (event, value: unknown) => {
