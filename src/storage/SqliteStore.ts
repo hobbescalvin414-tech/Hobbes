@@ -33,7 +33,7 @@ import {
 } from "./SqliteRows";
 import { SqliteRuntimePersistence } from "./SqliteRuntimePersistence";
 import { SqliteMemoryFileStore } from "./SqliteMemoryFileStore";
-import type { Store } from "./Store";
+import { DocumentRevisionConflict, type Store } from "./Store";
 import type { ContentRef, RuntimeAuditEvent, RuntimePersistence } from "../runtime/persistence";
 import type { ExecutionJournalEvent } from "../runtime/types";
 import type { CruiseMode, CruiseSettings, CruiseState, CruiseStatus, CruiseTaskState } from "../domain/cruise";
@@ -69,9 +69,7 @@ export class SqliteStore implements Store, RuntimePersistence {
     const rows = this.database.prepare("SELECT * FROM projects ORDER BY updated_at DESC, id").all() as unknown as ProjectRow[];
     return rows.map((row) => {
       const story = this.storyInfo(row.id);
-      const documents = this.database
-        .prepare("SELECT * FROM documents WHERE project_id = ? AND status = 'active' ORDER BY order_index, id")
-        .all(row.id) as unknown as DocumentRow[];
+      const documents = this.activeDocuments(row.id);
       return {
         id: row.id,
         projectTitle: row.title,
@@ -87,11 +85,7 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   getProject(projectId: string): ProjectData {
-    const projectRow = this.database.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
-    if (!projectRow) throw new Error("Project not found");
-    const documentRows = this.database
-      .prepare("SELECT * FROM documents WHERE project_id = ? AND status = 'active' ORDER BY order_index, id")
-      .all(projectId) as unknown as DocumentRow[];
+    const structure = this.structureResult(projectId);
     const annotationRows = this.database
       .prepare(`SELECT annotations.* FROM annotations
                 JOIN documents ON documents.id = annotations.document_id
@@ -99,19 +93,17 @@ export class SqliteStore implements Store, RuntimePersistence {
                 ORDER BY annotations.created_at`)
       .all(projectId) as unknown as AnnotationRow[];
     return {
-      project: projectFromRow(projectRow),
+      ...structure,
       storyInfo: storyInfoFromRow(this.storyInfo(projectId)),
-      documents: documentRows.map(documentFromRow),
       annotations: annotationRows.map(annotationFromRow),
-      memory: this.safeMemoryDirectory(projectId, projectRow.updated_at)
+      memory: this.safeMemoryDirectory(projectId, structure.project.updatedAt)
     };
   }
 
   createProject(input: NewProject): ProjectData {
     const projectId = randomUUID();
     const now = new Date().toISOString();
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
+    this.transaction(() => {
       this.database.prepare(
         `INSERT INTO projects
          (id, title, manuscript_mode, structure_revision, created_at, updated_at)
@@ -133,17 +125,12 @@ export class SqliteStore implements Store, RuntimePersistence {
       this.memoryFiles.initializeProject(projectId, now);
       this.database.prepare("INSERT INTO project_cruise_settings (project_id, mode, updated_at) VALUES (?, 'off', ?)").run(projectId, now);
       this.database.prepare("INSERT INTO project_cruise_state (project_id, last_status, session_run_count) VALUES (?, 'disabled', 0)").run(projectId);
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
+    });
     return this.getProject(projectId);
   }
 
   createDocument(input: { projectId: string; afterDocumentId: string; expectedStructureRevision: number }): ProjectStructureResult {
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
+    this.transaction(() => {
       const project = this.structureProject(input.projectId, input.expectedStructureRevision);
       if (project.manuscriptMode === "single") throw new Error("Single-manuscript projects cannot create chapters");
       const after = this.database.prepare("SELECT order_index FROM documents WHERE id = ? AND project_id = ? AND status = 'active'")
@@ -164,17 +151,12 @@ export class SqliteStore implements Store, RuntimePersistence {
       this.database.prepare(
         "UPDATE projects SET structure_revision = structure_revision + 1, updated_at = ? WHERE id = ?"
       ).run(now, input.projectId);
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
+    });
     return this.structureResult(input.projectId);
   }
 
   renameDocument(input: { projectId: string; documentId: string; title: string; expectedStructureRevision: number }): ProjectStructureResult {
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
+    this.transaction(() => {
       this.structureProject(input.projectId, input.expectedStructureRevision);
       const row = this.database.prepare("SELECT title FROM documents WHERE id = ? AND project_id = ? AND status = 'active'")
         .get(input.documentId, input.projectId) as { title: string } | undefined;
@@ -186,11 +168,7 @@ export class SqliteStore implements Store, RuntimePersistence {
           "UPDATE projects SET structure_revision = structure_revision + 1, updated_at = ? WHERE id = ?"
         ).run(now, input.projectId);
       }
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
+    });
     return this.structureResult(input.projectId);
   }
 
@@ -203,8 +181,7 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   moveDocumentToTrash(input: { projectId: string; documentId: string; expectedStructureRevision: number }): ProjectStructureResult {
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
+    this.transaction(() => {
       const project = this.structureProject(input.projectId, input.expectedStructureRevision);
       if (project.manuscriptMode === "single") throw new Error("Single-manuscript projects cannot trash their document");
       const document = this.database
@@ -224,17 +201,12 @@ export class SqliteStore implements Store, RuntimePersistence {
       this.database.prepare(
         "UPDATE projects SET structure_revision = structure_revision + 1, updated_at = ? WHERE id = ?"
       ).run(now, input.projectId);
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
+    });
     return this.structureResult(input.projectId);
   }
 
   restoreDocument(input: { projectId: string; documentId: string; expectedStructureRevision: number }): ProjectStructureResult {
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
+    this.transaction(() => {
       this.structureProject(input.projectId, input.expectedStructureRevision);
       const document = this.database
         .prepare("SELECT order_index FROM documents WHERE id = ? AND project_id = ? AND status = 'trashed'")
@@ -257,18 +229,13 @@ export class SqliteStore implements Store, RuntimePersistence {
       this.database.prepare(
         "UPDATE projects SET structure_revision = structure_revision + 1, updated_at = ? WHERE id = ?"
       ).run(now, input.projectId);
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
+    });
     return this.structureResult(input.projectId);
   }
 
   updateStoryInfo(input: { projectId: string; title: string; description: string; expectedRevision: number }): StoryInfo {
     const now = new Date().toISOString();
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
+    this.transaction(() => {
       const result = this.database.prepare(
         `UPDATE project_story_info
          SET title = ?, description = ?, revision = revision + 1, updated_at = ?
@@ -279,11 +246,7 @@ export class SqliteStore implements Store, RuntimePersistence {
         throw new Error("Story info revision conflict");
       }
       this.database.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(now, input.projectId);
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
+    });
     return storyInfoFromRow(this.storyInfo(input.projectId));
   }
 
@@ -336,26 +299,20 @@ export class SqliteStore implements Store, RuntimePersistence {
 
   saveDocument(id: string, content: DocumentContent, expectedRevision: number): Document {
     const now = new Date().toISOString();
-    const result = this.database
-      .prepare(
-        "UPDATE documents SET content_json = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ? AND status = 'active'"
-      )
-      .run(JSON.stringify(content), now, id, expectedRevision);
-    if (result.changes !== 1) {
-      const current = this.getDocument(id);
-      if (!current) {
-        throw new Error("Document not found");
+    const json = JSON.stringify(content);
+    return this.transaction(() => {
+      const row = this.database.prepare(
+        `UPDATE documents SET content_json = ?, revision = revision + 1, updated_at = ?
+         WHERE id = ? AND revision = ? AND status = 'active' RETURNING *`
+      ).get(json, now, id, expectedRevision) as DocumentRow | undefined;
+      if (!row) {
+        const current = this.getDocument(id);
+        if (!current) throw new Error("Document not found");
+        throw new DocumentRevisionConflict(expectedRevision, current);
       }
-      throw new Error(`Document revision conflict: expected ${expectedRevision}, current ${current.revision}`);
-    }
-    this.database.prepare(
-      "UPDATE projects SET updated_at = ? WHERE id = (SELECT project_id FROM documents WHERE id = ?)"
-    ).run(now, id);
-    const document = this.getDocument(id);
-    if (!document) {
-      throw new Error("Document not found after save");
-    }
-    return document;
+      this.database.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(now, row.project_id);
+      return documentFromRow(row);
+    });
   }
 
   getDocumentRecovery(documentId: string): DocumentRecovery | null {
@@ -661,8 +618,7 @@ export class SqliteStore implements Store, RuntimePersistence {
     const now = new Date().toISOString();
     const projectId = randomUUID();
     const documentId = randomUUID();
-    this.database.exec("BEGIN IMMEDIATE;");
-    try {
+    this.transaction(() => {
       this.database.prepare(
         "INSERT INTO projects (id, title, manuscript_mode, structure_revision, created_at, updated_at) VALUES (?, ?, 'chapters', 1, ?, ?)"
       ).run(projectId, "未命名项目", now, now);
@@ -680,11 +636,7 @@ export class SqliteStore implements Store, RuntimePersistence {
           "INSERT INTO documents (id, project_id, kind, title, order_index, content_json, revision, updated_at) VALUES (?, ?, 'chapter', ?, 0, ?, 1, ?)"
         )
         .run(documentId, projectId, "第一章", JSON.stringify(emptyDocumentContent()), now);
-      this.database.exec("COMMIT;");
-    } catch (error) {
-      this.database.exec("ROLLBACK;");
-      throw error;
-    }
+    });
   }
 
   private storyInfo(projectId: string): StoryInfoRow {
@@ -693,17 +645,36 @@ export class SqliteStore implements Store, RuntimePersistence {
     return row;
   }
 
-  private structureProject(projectId: string, expectedRevision: number): Project {
+  private transaction<T>(write: () => T): T {
+    this.database.exec("BEGIN IMMEDIATE;");
+    try {
+      const result = write();
+      this.database.exec("COMMIT;");
+      return result;
+    } catch (error) {
+      if (this.database.isTransaction) this.database.exec("ROLLBACK;");
+      throw error;
+    }
+  }
+
+  private activeDocuments(projectId: string): DocumentRow[] {
+    return this.database.prepare("SELECT * FROM documents WHERE project_id = ? AND status = 'active' ORDER BY order_index, id")
+      .all(projectId) as unknown as DocumentRow[];
+  }
+
+  private projectFor(projectId: string): Project {
     const row = this.database.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
     if (!row) throw new Error("Project not found");
-    const project = projectFromRow(row);
+    return projectFromRow(row);
+  }
+
+  private structureProject(projectId: string, expectedRevision: number): Project {
+    const project = this.projectFor(projectId);
     if (project.structureRevision !== expectedRevision) throw new Error("Project structure revision conflict");
     return project;
   }
 
   private structureResult(projectId: string): ProjectStructureResult {
-    const data = this.getProject(projectId);
-    return { project: data.project, documents: data.documents };
+    return { project: this.projectFor(projectId), documents: this.activeDocuments(projectId).map(documentFromRow) };
   }
-
 }

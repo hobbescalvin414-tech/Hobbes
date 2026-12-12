@@ -1,6 +1,6 @@
 import type { Document, DocumentContent, DocumentRecovery, SaveDocumentResult, TrashedDocument } from "../domain/document";
 import type { ProjectStructureResult } from "../domain/project";
-import type { Store } from "../storage/Store";
+import { DocumentRevisionConflict, type Store } from "../storage/Store";
 
 export class DocumentService {
   constructor(private readonly store: Store) {}
@@ -9,9 +9,8 @@ export class DocumentService {
     try {
       return { status: "saved", document: this.store.saveDocument(id, content, expectedRevision) };
     } catch (cause) {
-      if (!(cause instanceof Error) || !cause.message.includes("revision conflict")) throw cause;
-      const current = this.store.getDocument(id);
-      if (!current) throw new Error("Document not found", { cause });
+      if (!(cause instanceof DocumentRevisionConflict)) throw cause;
+      const { current } = cause;
       if (sameContent(current.content, content)) return { status: "saved", document: current };
       if (baseContent && sameContent(current.content, baseContent)) {
         return { status: "saved", document: this.store.saveDocument(id, content, current.revision) };

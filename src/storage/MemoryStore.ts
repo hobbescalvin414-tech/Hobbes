@@ -13,7 +13,7 @@ import type { InvocationRecord } from "../domain/invocation";
 import type { CommitMemoryChangesInput, MemoryCommitResult, MemoryDirectorySnapshot } from "../domain/memoryFiles";
 import type { CruiseMode, CruiseSettings, CruiseState, CruiseTaskState } from "../domain/cruise";
 import { InMemoryMemoryFileStore } from "./MemoryFileStore";
-import type { Store } from "./Store";
+import { DocumentRevisionConflict, type Store } from "./Store";
 
 export class MemoryStore implements Store {
   private readonly reviewReports = new MemoryReviewReportStore((id) => { this.projectFor(id); });
@@ -86,9 +86,8 @@ export class MemoryStore implements Store {
   getProject(projectId: string): ProjectData {
     const project = this.projectFor(projectId);
     return {
-      project: structuredClone(project),
+      ...this.structureResult(project),
       storyInfo: structuredClone(this.storyInfoFor(projectId)),
-      documents: this.documents.filter((document) => document.projectId === projectId && document.status === "active").sort((a, b) => a.order - b.order).map((document) => this.publicDocument(document)),
       annotations: this.annotations.filter((annotation) => annotation.projectId === projectId && annotation.status === "active" && this.isDocumentActive(annotation.documentId)).map((annotation) => this.publicAnnotation(annotation)),
       memory: this.getMemoryDirectory(projectId)
     };
@@ -273,7 +272,7 @@ export class MemoryStore implements Store {
       throw new Error("Document not found");
     }
     if (document.revision !== expectedRevision) {
-      throw new Error(`Document revision conflict: expected ${expectedRevision}, current ${document.revision}`);
+      throw new DocumentRevisionConflict(expectedRevision, this.publicDocument(document));
     }
     document.content = structuredClone(content);
     document.revision += 1;

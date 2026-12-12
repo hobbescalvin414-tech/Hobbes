@@ -10,6 +10,12 @@ import type { CruiseSettings, CruiseState, CruiseTaskState, CruiseMode } from ".
 
 import type { ReviewReportStore } from "./ReviewReportStore";
 
+export class DocumentRevisionConflict extends Error {
+  constructor(expectedRevision: number, readonly current: Document) {
+    super(`Document revision conflict: expected ${expectedRevision}, current ${current.revision}`);
+  }
+}
+
 export interface Store extends ReviewReportStore {
   listProjects(): ProjectSummary[];
   getProject(projectId: string): ProjectData;

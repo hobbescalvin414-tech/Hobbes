@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { SqliteStore } from "../src/storage/SqliteStore";
+import { DocumentService } from "../src/app/documentService";
 import { emptyDocumentContent } from "../src/domain/document";
 import { migrations } from "../src/storage/migrations";
 
@@ -91,6 +92,33 @@ describe("SqliteStore", () => {
     second.close();
   });
 
+  it("rolls back the manuscript if a project update fails, even with a conflict-like error", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-rollback-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const store = new SqliteStore(path, { seed: true });
+    const database = new DatabaseSync(path);
+    try {
+      const document = store.openProject().documents[0];
+      const service = new DocumentService(store);
+      const content = { schemaVersion: 1 as const, value: { type: "doc", content: [] } };
+      database.exec(`CREATE TRIGGER reject_update BEFORE UPDATE ON projects
+        BEGIN SELECT RAISE(ABORT, 'metadata revision conflict'); END;`);
+
+      expect(() => service.save(document.id, content, document.revision)).toThrow("metadata revision conflict");
+      expect(store.getDocument(document.id)).toEqual(document);
+      expect(store.getDocumentRecovery(document.id)).toBeNull();
+
+      database.exec("DROP TRIGGER reject_update");
+      expect(service.save(document.id, content, document.revision)).toMatchObject({
+        status: "saved", document: { content, revision: document.revision + 1 }
+      });
+    } finally {
+      database.close();
+      store.close();
+    }
+  });
+
   it("rejects a stale revision instead of overwriting newer manuscript content", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-test-"));
     paths.push(folder);
@@ -102,6 +130,11 @@ describe("SqliteStore", () => {
     const saved = store.saveDocument(document.id, newer, document.revision);
 
     expect(() => store.saveDocument(document.id, stale, document.revision)).toThrow("revision conflict");
+    const service = new DocumentService(store);
+    expect(service.save(document.id, newer, document.revision)).toEqual({ status: "saved", document: saved });
+    expect(service.save(document.id, stale, document.revision)).toMatchObject({
+      status: "recovered", document: saved, recovery: { content: stale }
+    });
     expect(store.getDocument(document.id)).toMatchObject({ revision: saved.revision, content: newer });
     store.close();
   });
