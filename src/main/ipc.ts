@@ -1,4 +1,4 @@
-import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { ipcMain, Menu, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { chooseManuscript } from "./importManuscript";
 import type { DocumentService } from "../app/documentService";
 import type { ProjectService } from "../app/projectService";
@@ -21,6 +21,7 @@ import type { RuntimeActivityEvent } from "../runtime/types";
 import type { GraphKind, StoryData, StoryTaskInput } from "../shared/story";
 import {
   addTagSchema,
+  updateTagSchema,
   cancelStuckSchema,
   clearMemorySchema,
   closeReadySchema,
@@ -286,9 +287,28 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     if (projectId) await services.cruise.deactivate(projectId);
     closeWindow(input?.quit ?? false);
   });
+  ipcMain.handle(channels.selectionMenu, (event) => {
+    assertSender(event, window);
+    return new Promise<boolean>((resolve) => {
+      const menu = Menu.buildFromTemplate([
+        { label: "添加批注", accelerator: "Ctrl+Alt+M", click: () => resolve(true) },
+        { type: "separator" },
+        { label: "剪切", role: "cut" },
+        { label: "复制", role: "copy" },
+        { label: "粘贴", role: "paste" },
+        { label: "全选", role: "selectAll" }
+      ]);
+      menu.popup({ window, callback: () => resolve(false) });
+    });
+  });
   ipcMain.handle(channels.addTag, (event, value: unknown) => {
     assertSender(event, window);
     return services.tag.add(addTagSchema.parse(value));
+  });
+  ipcMain.handle(channels.updateTag, (event, value: unknown) => {
+    assertSender(event, window);
+    const { projectId, id, text } = updateTagSchema.parse(value);
+    return services.tag.update(projectId, id, text);
   });
   ipcMain.handle(channels.deleteTag, (event, value: unknown) => {
     assertSender(event, window);

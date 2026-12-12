@@ -18,10 +18,10 @@ import { ManuscriptFlow } from "./ManuscriptFlow";
 import { WorkspaceTools } from "../side/WorkspaceTools";
 import { GraphPanel, ReaderPanel } from "../story/StoryPanels";
 import type { StorySession } from "../story/useStorySession";
-import { FindText } from "./FindText";
+import { FindText, findRanges, textRange } from "./FindText";
 import { WritingHeader } from "./WritingHeader";
 
-export function WritingScreen({ data, active, annotations, counts, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, story, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
+export function WritingScreen({ data, active, annotations, counts, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, story, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onEditAnnotation, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
   data: ProjectData;
   active: Document;
   annotations: Annotation[];
@@ -66,6 +66,7 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
   onSaveTag(documentId: string, text: string, selection: Selection): Promise<void>;
   onOpenAnnotation(documentId: string, annotationId: string): void;
   onAnnotationPositions(documentId: string, positions: Record<string, number>): void;
+  onEditAnnotation(item: Annotation, text: string): Promise<void>;
   onDeleteAnnotation(id: string): Promise<void>;
   onClearMemory(): Promise<void>;
   onQuit(): void;
@@ -165,6 +166,26 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
         annotations={annotations}
         positions={annotationPositions[active.id] ?? {}}
         focusedId={focusedAnnotationId}
+        onEdit={onEditAnnotation}
+        onJump={({ documentId, anchor }) => {
+          const editor = editors.get(documentId);
+          if (!editor) return;
+          const doc = editor.state.doc;
+          const exact = anchor.to <= doc.content.size && doc.textBetween(anchor.from, anchor.to, "\n") === anchor.quote;
+          const candidates = exact ? [anchor] : findRanges(doc, anchor.quote);
+          if (candidates.length !== 1) {
+            editor.view.domAtPos(Math.min(anchor.from, doc.content.size)).node.parentElement?.scrollIntoView({ block: "center" });
+            return;
+          }
+          const { from, to } = candidates[0];
+          const range = textRange(editor, from, to);
+          window.scrollBy(0, range.getBoundingClientRect().top - window.innerHeight * 0.45);
+          const highlight = new Highlight(range);
+          CSS.highlights.set("annotation-quote", highlight);
+          setTimeout(() => {
+            if (CSS.highlights.get("annotation-quote") === highlight) CSS.highlights.delete("annotation-quote");
+          }, 1800);
+        }}
         onDelete={onDeleteAnnotation}
       />,
       hobbes: <StuckPanel session={stuck} />,

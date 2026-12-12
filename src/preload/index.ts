@@ -153,7 +153,9 @@ const api: HobbesApi = {
     return () => ipcRenderer.removeListener(channels.closeRequested, listener);
   },
   closeReady: (input) => ipcRenderer.invoke(channels.closeReady, input),
+  selectionMenu: () => ipcRenderer.invoke(channels.selectionMenu),
   addTag: (input) => ipcRenderer.invoke(channels.addTag, input),
+  updateTag: (input) => ipcRenderer.invoke(channels.updateTag, input),
   deleteTag: (input) => ipcRenderer.invoke(channels.deleteTag, input),
   listTrashedTags: (input) => ipcRenderer.invoke(channels.listTrashedTags, input),
   restoreTag: (input) => ipcRenderer.invoke(channels.restoreTag, input),

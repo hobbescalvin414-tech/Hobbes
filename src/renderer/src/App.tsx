@@ -538,6 +538,12 @@ export function App(): React.JSX.Element {
       if (previous && keys.length === Object.keys(previous).length && keys.every((key) => previous[key] === positions[key])) return current;
       return { ...current, [documentId]: positions };
     })}
+    onEditAnnotation={async (item, text) => {
+      const updated = await window.hobbes.updateTag({ projectId: item.projectId, id: item.id, text });
+      setData((current) => current?.project.id === item.projectId ? {
+        ...current, annotations: current.annotations.map((note) => note.id === item.id ? updated : note)
+      } : current);
+    }}
     onDeleteAnnotation={async (id) => {
       setTrashConfirm({ kind: "annotation", id });
     }}

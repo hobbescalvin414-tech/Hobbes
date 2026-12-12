@@ -398,6 +398,17 @@ export class SqliteStore implements Store, RuntimePersistence {
     return this.saveAnnotation(projectId, draft, "author-note") as AuthorTag;
   }
 
+  updateAnnotation(projectId: string, id: string, text: string): Annotation {
+    const row = this.database.prepare(
+      `UPDATE annotations SET text = ?
+       WHERE id = ? AND project_id = ? AND status = 'active'
+         AND EXISTS (SELECT 1 FROM documents WHERE documents.id = annotations.document_id AND documents.status = 'active')
+       RETURNING *`
+    ).get(text, id, projectId) as AnnotationRow | undefined;
+    if (!row) throw new Error("批注已移除。");
+    return annotationFromRow(row);
+  }
+
   deleteAnnotation(projectId: string, id: string): boolean {
     this.assertProject(projectId);
     return this.database.prepare(

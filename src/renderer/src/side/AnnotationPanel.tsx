@@ -1,15 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Annotation } from "../../../domain/annotation";
+import { NoteDialog } from "../editor/NoteDialog";
 
 type Props = {
   annotations: Annotation[];
   positions: Record<string, number>;
   focusedId: string | null;
+  onJump(item: Annotation): void;
+  onEdit(item: Annotation, text: string): Promise<void>;
   onDelete(id: string): Promise<void>;
 };
 
-export function AnnotationPanel({ annotations, positions, focusedId, onDelete }: Props): React.JSX.Element {
+export function AnnotationPanel({ annotations, positions, focusedId, onJump, onEdit, onDelete }: Props): React.JSX.Element {
   const canvas = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState<Annotation | null>(null);
   const [viewportOffset, setViewportOffset] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [expandedAnnotations, setExpandedAnnotations] = useState<ReadonlySet<string>>(() => new Set());
@@ -30,7 +34,7 @@ export function AnnotationPanel({ annotations, positions, focusedId, onDelete }:
       window.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
     };
-  }, []);
+  }, [annotations.length]);
 
   useLayoutEffect(() => {
     if (!canvas.current) return;
@@ -44,7 +48,7 @@ export function AnnotationPanel({ annotations, positions, focusedId, onDelete }:
       if (ids.length === Object.keys(current).length && ids.every((id) => current[id] === measured[id])) return current;
       return measured;
     });
-  }, [annotations, expandedAnnotations, expandedGroup]);
+  }, [annotations, expandedAnnotations, expandedGroup, viewportOffset]);
 
   const placement = useMemo(() => {
     const sorted = [...annotations].sort((left, right) =>
@@ -93,9 +97,10 @@ export function AnnotationPanel({ annotations, positions, focusedId, onDelete }:
       return;
     }
     if (handledFocusedId.current === focusedId) return;
-    handledFocusedId.current = focusedId;
     const group = placement.find((item) => item.items.some((annotation) => annotation.id === focusedId));
-    if (group && group.items.length > 1) setExpandedGroup(group.id);
+    if (!group) return;
+    handledFocusedId.current = focusedId;
+    if (group.items.length > 1) setExpandedGroup(group.id);
     setExpandedAnnotations((current) => {
       if (current.has(focusedId)) return current;
       const next = new Set(current);
@@ -105,11 +110,12 @@ export function AnnotationPanel({ annotations, positions, focusedId, onDelete }:
   }, [focusedId, placement]);
 
   if (annotations.length === 0) {
-    return <section className="sidebar-empty"><p>选中正文即可添加批注。</p></section>;
+    return <section className="sidebar-empty"><p>选中正文，右键添加批注。</p></section>;
   }
 
   return (
     <div className="annotation-canvas" ref={canvas}>
+      {editing && <NoteDialog quote={editing.anchor.quote} initial={editing.text} onSave={(text) => onEdit(editing, text)} onClose={() => setEditing(null)} />}
       {placement.map((group) => (
         <div
           className={`annotation-stack${group.items.length > 1 ? " grouped" : ""}${group.expanded ? " expanded" : ""}`}
@@ -117,7 +123,7 @@ export function AnnotationPanel({ annotations, positions, focusedId, onDelete }:
           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setExpandedGroup(null); }}
           onFocus={() => setExpandedGroup(group.id)}
           onMouseEnter={() => setExpandedGroup(group.id)}
-          onMouseLeave={() => setExpandedGroup(null)}
+          onMouseLeave={(event) => { if (!event.currentTarget.matches(":focus-within")) setExpandedGroup(null); }}
           style={{ top: group.top, height: group.height }}
         >
           {group.items.length > 1 && <span className="annotation-stack-count">{group.items.length}</span>}
@@ -136,7 +142,8 @@ export function AnnotationPanel({ annotations, positions, focusedId, onDelete }:
               >
                 <div className="annotation-card-header">
                   <button
-                    className="annotation-summary"
+                    className="annotation-toggle"
+                    aria-label={isCollapsed ? "展开批注" : "收起批注"}
                     aria-expanded={!isCollapsed}
                     onClick={() => setExpandedAnnotations((current) => {
                       const next = new Set(current);
@@ -145,9 +152,12 @@ export function AnnotationPanel({ annotations, positions, focusedId, onDelete }:
                       return next;
                     })}
                   >
-                    <span>{isCollapsed ? "›" : "⌄"}</span>
+                    {isCollapsed ? "›" : "⌄"}
+                  </button>
+                  <button className="annotation-summary" title="定位原文" onClick={() => onJump(annotation)}>
                     <span>{annotation.anchor.quote ? `“${annotation.anchor.quote}”` : "批注"}</span>
                   </button>
+                  <button className="annotation-edit" aria-label="编辑批注" onClick={() => setEditing(annotation)}>编辑</button>
                   <button className="annotation-delete" aria-label="将批注移到废稿箱" title="移到废稿箱" onClick={() => void onDelete(annotation.id)}>×</button>
                 </div>
                 <p className="annotation-body">{annotation.text}</p>

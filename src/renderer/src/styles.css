@@ -90,14 +90,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 .annotation-bookmark:hover, .annotation-bookmark:focus-visible { opacity: 1; }
 .bookmark-shape { width: 9px; height: 13px; background: currentColor; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%); }
 .annotation-bookmark small { font-size: 10px; }
-.text-menu { position: absolute; z-index: 20; padding: 5px; border: 1px solid #cbc2b4; border-radius: 8px; background: #fffdf8; box-shadow: 0 10px 30px rgb(63 55 44 / 18%); }
-.text-menu button { padding: 7px 11px; border: 0; border-radius: 5px; background: transparent; color: #3f3931; }
-.text-menu button:hover { background: #eee8dd; }
-.text-compose { position: absolute; z-index: 19; width: min(320px, 80%); padding: 12px; border: 1px solid #b9aa8c; border-radius: 9px; background: #fffdf8; box-shadow: 0 12px 34px rgb(63 55 44 / 18%); }
-.text-compose > p { margin: 0 0 8px; color: #81796d; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.text-compose textarea { width: 100%; resize: vertical; padding: 9px; border: 1px solid #cfc6b8; border-radius: 6px; background: white; line-height: 1.5; }
-.text-compose button { padding: 8px 12px; border-radius: 6px; background: #514a40; color: white; }
-.text-compose button.secondary { background: transparent; color: #514a40; }
+::highlight(annotation-quote) { background-color: #ead799; }
 
 .right-sidebar { padding-top: 32px; position: sticky; top: 0; height: 100vh; min-width: 0; overflow: hidden; border-left: 1px solid #d8d0c4; background: #f5f0e7; }
 .sidebar-resize { position: absolute; z-index: 5; top: 0; bottom: 0; left: -5px; width: 10px; cursor: col-resize; touch-action: none; }
@@ -122,8 +115,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 .annotation-summary { display: flex; min-width: 0; flex: 1; align-items: flex-start; gap: 6px; padding: 2px; color: #81796d; text-align: left; }
 .annotation-summary span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .annotation-delete { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 5px; color: #8b8377; font-size: 17px; }
-.annotation-body::before { content: ""; position: fixed; inset: 0 0 auto; height: 32px; z-index: 40; -webkit-app-region: drag; }
-body { margin: 9px 2px 2px; color: #4f4940; line-height: 1.6; overflow-wrap: anywhere; }
+.annotation-body { margin: 9px 2px 2px; color: #4f4940; line-height: 1.6; overflow-wrap: anywhere; }
 .annotation-card.collapsed .annotation-body { display: -webkit-box; margin-top: 5px; overflow: hidden; color: #71695f; font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
 .stuck-panel { flex: 0 0 auto; min-height: 0; padding: 24px; }
 .stuck-panel h2 { margin: 0 0 20px; font-size: 20px; font-weight: 600; }
@@ -260,7 +252,7 @@ button:hover:not(:disabled) { background: rgb(98 91 81 / 9%) !important; }
 button:active:not(:disabled) { background: rgb(98 91 81 / 15%) !important; }
 .chapter-row.active { background: rgb(255 250 240 / 88%) !important; }
 .error-toast { background: #a33b32 !important; color: white; }
-.stuck-panel button, .text-compose button, .create-project button { color: #514a40; font-weight: 600; }
+.stuck-panel button, .create-project button { color: #514a40; font-weight: 600; }
 
 /* A single quiet entrance keeps tools beside the manuscript. */
 .tools-toggle { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 7px; color: inherit; background: transparent; cursor: pointer; }

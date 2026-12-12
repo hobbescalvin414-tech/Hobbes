@@ -1,3 +1,4 @@
+import { NoteDialog } from "./NoteDialog";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { ParagraphNumbers } from "./ParagraphNumbers";
@@ -31,9 +32,6 @@ type Props = {
   onAnnotationPositions(positions: Record<string, number>): void;
 };
 
-type Menu = Selection & { x: number; y: number };
-type Composer = Selection & { x: number; y: number };
-
 type Bookmark = { key: string; top: number; annotations: Annotation[] };
 
 export function handleManuscriptTab(view: EditorView, event: KeyboardEvent): boolean {
@@ -53,12 +51,7 @@ export function handleManuscriptTab(view: EditorView, event: KeyboardEvent): boo
 export function Editor({ editors, documentId, content, annotations, onChange, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions }: Props): React.JSX.Element {
   const selection = useRef<Selection | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
-  const [menu, setMenu] = useState<Menu | null>(null);
-  const [composer, setComposer] = useState<Composer | null>(null);
-  const [tagText, setTagText] = useState("");
-  const [tagBusy, setTagBusy] = useState(false);
-  const [tagError, setTagError] = useState<string | null>(null);
-  const tagInput = useRef<HTMLTextAreaElement>(null);
+  const [composer, setComposer] = useState<Selection | null>(null);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const positionListener = useRef(onAnnotationPositions);
   positionListener.current = onAnnotationPositions;
@@ -157,36 +150,6 @@ export function Editor({ editors, documentId, content, annotations, onChange, on
     };
   }, [annotations, editor]);
 
-  useEffect(() => {
-    if (!menu) return;
-    const close = (): void => setMenu(null);
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("scroll", close);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("scroll", close);
-    };
-  }, [menu]);
-
-  useEffect(() => {
-    if (composer) tagInput.current?.focus();
-  }, [composer]);
-
-  const saveTag = async (): Promise<void> => {
-    if (!composer || !tagText.trim()) return;
-    setTagBusy(true);
-    setTagError(null);
-    try {
-      await onSaveTag(tagText, selectionPayload(composer));
-      setComposer(null);
-      setTagText("");
-    } catch (cause) {
-      setTagError(cause instanceof Error ? cause.message : "无法保存");
-    } finally {
-      setTagBusy(false);
-    }
-  };
-
   return (
     <div
       className="editor-wrap"
@@ -194,11 +157,17 @@ export function Editor({ editors, documentId, content, annotations, onChange, on
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) editor?.commands.focus("end");
       }}
+      onKeyDown={(event) => {
+        if (event.ctrlKey && event.altKey && event.code === "KeyM" && !event.nativeEvent.isComposing && selection.current) {
+          event.preventDefault();
+          setComposer(selection.current);
+        }
+      }}
       onContextMenu={(event) => {
-        if (!selection.current) return;
+        if (!selection.current || !(event.target as Element).closest(".manuscript")) return;
         event.preventDefault();
-        const bounds = event.currentTarget.getBoundingClientRect();
-        setMenu({ ...selection.current, x: event.clientX - bounds.left, y: event.clientY - bounds.top });
+        const selected = selection.current;
+        void window.hobbes.selectionMenu().then((add) => { if (add) setComposer(selected); });
       }}
     >
       <EditorContent editor={editor} />
@@ -215,50 +184,8 @@ export function Editor({ editors, documentId, content, annotations, onChange, on
           {bookmark.annotations.length > 1 && <small>{bookmark.annotations.length}</small>}
         </button>
       ))}
-      {menu && (
-        <div
-          className="text-menu"
-          style={{ left: menu.x, top: menu.y }}
-          onPointerDown={(event) => event.stopPropagation()}
-        >
-          <button
-            onClick={() => {
-              setComposer({ ...menu, x: Math.max(0, menu.x - 24), y: menu.y + 16 });
-              setMenu(null);
-            }}
-          >
-            添加标签
-          </button>
-        </div>
-      )}
-      {composer && (
-        <div className="text-compose" style={{ left: composer.x, top: composer.y }}>
-          <p>“{composer.quote}”</p>
-          <textarea
-            ref={tagInput}
-            value={tagText}
-            onChange={(event) => setTagText(event.target.value)}
-            placeholder="写下批注…"
-            rows={3}
-          />
-          <div className="actions">
-            <button
-              className="secondary"
-              onClick={() => {
-                setComposer(null);
-                setTagText("");
-                setTagError(null);
-              }}
-            >
-              取消
-            </button>
-            <button disabled={!tagText.trim() || tagBusy} onClick={() => void saveTag()}>
-              {tagBusy ? "保存中…" : "保存"}
-            </button>
-          </div>
-          {tagError && <p className="error">{tagError}</p>}
-        </div>
-      )}
+      {composer && <NoteDialog quote={composer.quote} onClose={() => setComposer(null)}
+        onSave={(text) => onSaveTag(text, selectionPayload(composer))} />}
     </div>
   );
 }

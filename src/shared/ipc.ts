@@ -105,6 +105,7 @@ export const addTagSchema = z.object({
   selection: selectionSchema
 }).strict();
 
+export const updateTagSchema = z.object({ projectId: idSchema, id: idSchema, text: addTagSchema.shape.text }).strict();
 export const deleteTagSchema = z.object({
   projectId: idSchema,
   id: z.string().min(1)
@@ -242,7 +243,9 @@ export interface HobbesApi extends ModelSettingsApi {
   updateEditorPreferences(input: z.input<typeof editorPreferencesSchema>): Promise<EditorPreferences>;
   onCloseRequested(callback: () => void): () => void;
   closeReady(input?: { quit?: boolean }): Promise<void>;
+  selectionMenu(): Promise<boolean>;
   addTag(input: z.input<typeof addTagSchema>): Promise<AuthorTag>;
+  updateTag(input: z.input<typeof updateTagSchema>): Promise<Annotation>;
   deleteTag(input: z.input<typeof deleteTagSchema>): Promise<void>;
   listTrashedTags(input: z.input<typeof listTrashedTagsSchema>): Promise<TrashedAnnotation[]>;
   restoreTag(input: z.input<typeof restoreTagSchema>): Promise<Annotation>;

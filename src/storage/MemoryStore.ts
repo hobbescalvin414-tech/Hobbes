@@ -311,6 +311,13 @@ export class MemoryStore implements Store {
     return this.saveAnnotation(projectId, draft, "author-note") as AuthorTag;
   }
 
+  updateAnnotation(projectId: string, id: string, text: string): Annotation {
+    const item = this.annotations.find((a) => a.projectId === projectId && a.id === id && a.status === "active");
+    if (!item || !this.isDocumentActive(item.documentId)) throw new Error("批注已移除。");
+    item.text = text;
+    return this.publicAnnotation(item);
+  }
+
   deleteAnnotation(projectId: string, id: string): boolean {
     this.projectFor(projectId);
     const annotation = this.annotations.find((item) => item.id === id && item.projectId === projectId && item.status === "active");

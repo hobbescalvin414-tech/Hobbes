@@ -34,6 +34,7 @@ export interface Store extends ReviewReportStore {
   deleteDocumentRecovery(documentId: string): void;
   listAnnotations(documentId: string): Annotation[];
   saveTag(projectId: string, draft: TagDraft): AuthorTag;
+  updateAnnotation(projectId: string, id: string, text: string): Annotation;
   deleteAnnotation(projectId: string, id: string): boolean;
   listTrashedAnnotations(projectId: string): TrashedAnnotation[];
   restoreAnnotation(projectId: string, id: string): Annotation;

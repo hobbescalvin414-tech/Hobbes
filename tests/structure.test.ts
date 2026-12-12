@@ -130,6 +130,28 @@ describe("project structure and StoryInfo", () => {
     reopened.close();
   });
 
+  it.each(["sqlite", "memory"])("edits only the text of an active annotation in its project (%s)", (type) => {
+    const store = type === "sqlite" ? new SqliteStore(":memory:") : new MemoryStore();
+    try {
+      const { project, documents } = store.createProject({ template: "single", projectTitle: "A" });
+      const document = documents[0];
+      const tag = store.saveTag(project.id, {
+        text: "初稿",
+        anchor: { documentId: document.id, revision: document.revision, from: 0, to: 0, quote: "" }
+      });
+      expect(() => store.updateAnnotation("other", tag.id, "无关")).toThrow();
+      const edited = store.updateAnnotation(project.id, tag.id, "新想法");
+      expect(edited).toEqual({ ...tag, text: "新想法" });
+      expect(store.listAnnotations(document.id)).toEqual([edited]);
+      expect(store.getDocument(document.id)).toEqual(document);
+      store.deleteAnnotation(project.id, tag.id);
+      expect(() => store.updateAnnotation(project.id, tag.id, "误改")).toThrow();
+      expect(store.restoreAnnotation(project.id, tag.id)).toEqual(edited);
+    } finally {
+      if (store instanceof SqliteStore) store.close();
+    }
+  });
+
   it("does not delete an annotation through another project ID", () => {
     const store = new SqliteStore(":memory:");
     const first = store.createProject({ template: "chapters", projectTitle: "A" });

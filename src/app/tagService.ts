@@ -27,6 +27,10 @@ export class TagService {
     return this.store.saveTag(document.projectId, { text: input.text.trim(), anchor });
   }
 
+  update(projectId: string, id: string, text: string): Annotation {
+    return this.store.updateAnnotation(projectId, id, text);
+  }
+
   delete(projectId: string, id: string): void {
     if (!this.store.deleteAnnotation(projectId, id)) {
       throw new Error("Annotation not found");
