@@ -17,7 +17,7 @@ PowerShell 可用 `$env:npm_config_cache` 和 `$env:electron_config_cache` 指�
 
 ## 开始写作
 
-创建全文或分章项目即可开始。正文自动保存到本机。功能侧边栏集中提供批注、故事信息、阅读与排版、废稿箱、导出和 Hobbes 互动。没有模型也能写作。
+创建全文或分章项目，或在「所有项目」中导入 Word（.docx）和 Markdown（.md）文稿。正文自动保存到本机。功能侧边栏集中提供批注、故事信息、阅读与排版、废稿箱、导出和 Hobbes 互动。没有模型也能写作。
 
 在「模型与隐私」里选择模型，填写服务地址和凭据，点击「检测并保存」。桌面端支持 DeepSeek、OpenAI、Anthropic、Qwen 和 Doubao。使用 HTTPS 中转时，先确认服务地址可信。开启「唤醒 Hobbes」后，后台阅读会向该服务发送作品资料并产生费用。
 
