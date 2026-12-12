@@ -70,7 +70,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 .format-menu > div { position: absolute; top: 40px; right: 0; width: 188px; padding: 5px; background: #fffdf8; box-shadow: 0 6px 18px #40341e13; }
 .format-menu button { display: flex; justify-content: space-between; width: 100%; padding: 9px; font-size: 14px; }
 .format-menu small { color: #81796d; font-family: system-ui, sans-serif; }
-.format-menu button:last-child { border-top: 1px solid #ede7dd !important; }
+.format-menu .view-mode { border-top: 1px solid #ede7dd !important; }
 .hide-strike .manuscript s { display: none; }
 .hide-strike .format-menu summary { text-decoration: underline dotted; text-underline-offset: 4px; }
 .find-text input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; padding: 4px; }
@@ -303,5 +303,13 @@ button:active:not(:disabled) { background: rgb(98 91 81 / 15%) !important; }
   user-select: none;
   pointer-events: none;
 }
+
+:root:has(.immersive) { scrollbar-width: none; }
+.app-shell.immersive { display: block; }
+.immersive :is(.chapters, .document-header, .chapter-title, .annotation-bookmark),
+.immersive .manuscript [data-paragraph-number]::before { display: none; }
+.immersive .writing-space { padding-top: 7vh; }
+.immersive .chapter-section { border: 0; }
+.immersive .find-text { top: 36px; }
 
 .workspace-exit { margin-top: 12px; border-top: 1px solid #ded7cb; }

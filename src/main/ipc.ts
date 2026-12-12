@@ -287,6 +287,10 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     if (projectId) await services.cruise.deactivate(projectId);
     closeWindow(input?.quit ?? false);
   });
+  ipcMain.handle(channels.toggleFullScreen, (event) => {
+    assertSender(event, window);
+    window.setFullScreen(!window.isFullScreen());
+  });
   ipcMain.handle(channels.selectionMenu, (event) => {
     assertSender(event, window);
     return new Promise((resolve) => {

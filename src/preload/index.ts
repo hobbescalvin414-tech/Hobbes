@@ -153,6 +153,7 @@ const api: HobbesApi = {
     return () => ipcRenderer.removeListener(channels.closeRequested, listener);
   },
   closeReady: (input) => ipcRenderer.invoke(channels.closeReady, input),
+  toggleFullScreen: () => ipcRenderer.invoke(channels.toggleFullScreen),
   selectionMenu: () => ipcRenderer.invoke(channels.selectionMenu),
   addTag: (input) => ipcRenderer.invoke(channels.addTag, input),
   updateTag: (input) => ipcRenderer.invoke(channels.updateTag, input),

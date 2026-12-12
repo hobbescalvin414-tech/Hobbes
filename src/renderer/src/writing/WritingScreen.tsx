@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useWritingPlace } from "./useWritingPlace";
+import { keepWritingPlace, useWritingPlace } from "./useWritingPlace";
 import type { Annotation } from "../../../domain/annotation";
 import type { Document, DocumentContent } from "../../../domain/document";
 import type { EditorPreferences } from "../../../domain/preferences";
@@ -83,6 +83,16 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
   };
   const [navHidden, setNavHidden] = useState(() => localStorage.getItem("hobbes.hideNav") === "true");
   const [find, setFind] = useState<string | null>(null);
+  const [immersive, setImmersive] = useState(false);
+  const toggleImmersive = () => {
+    const editor = editors.get(active.id);
+    if (editor) keepWritingPlace(editor);
+    setFind(null);
+    setImmersive(!immersive);
+  };
+  useEffect(() => {
+    if (saveStatus.state === "error") setImmersive(false);
+  }, [saveStatus.state]);
   const closeFind = () => {
     setFind(null);
     editors.get(active.id)?.view.focus();
@@ -110,11 +120,15 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
         event.preventDefault();
         void onSave();
       }
-      if (event.ctrlKey && event.code === "KeyF") {
+      if (event.key === "F9") {
+        event.preventDefault();
+        if (!event.repeat) toggleImmersive();
+      } else if (event.ctrlKey && event.code === "KeyF") {
         event.preventDefault();
         openFind();
       } else if (event.key === "Escape") {
         if (find !== null) closeFind();
+        else if (immersive) toggleImmersive();
         else if (sidebarOpen) onCloseSidebar();
       }
     };
@@ -122,7 +136,7 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
     return () => window.removeEventListener("keydown", shortcut);
   });
   const title = data.storyInfo.title || data.project.title;
-  return <div inert={closing} aria-busy={closing} className={`app-shell ${hideStrike ? "hide-strike" : ""} ${navHidden ? "nav-hidden" : ""} mode-${data.project.manuscriptMode} font-${preferences.font} size-${preferences.fontSize} line-${preferences.lineHeight} width-${preferences.width}`} style={{ "--sidebar-width": sidebarOpen ? `${sidebarWidth}px` : "0px" } as React.CSSProperties}>
+  return <div inert={closing} aria-busy={closing} className={`app-shell ${immersive ? "immersive" : ""} ${hideStrike ? "hide-strike" : ""} ${navHidden ? "nav-hidden" : ""} mode-${data.project.manuscriptMode} font-${preferences.font} size-${preferences.fontSize} line-${preferences.lineHeight} width-${preferences.width}`} style={{ "--sidebar-width": sidebarOpen ? `${sidebarWidth}px` : "0px" } as React.CSSProperties}>
     {!navHidden && <ChapterNav
       title={title}
       mode={data.project.manuscriptMode}
@@ -136,7 +150,7 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
     />}
     <main className="writing-space">
       <WritingHeader
-        format={<FormatMenu current={() => editors.get(active.id)} hidden={hideStrike} toggle={toggleStrikeView} />}
+        format={<FormatMenu current={() => editors.get(active.id)} hidden={hideStrike} toggle={toggleStrikeView} onImmerse={toggleImmersive} />}
         manuscriptMode={data.project.manuscriptMode}
         title={title}
         navHidden={navHidden}
@@ -172,7 +186,7 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
       />
     </main>
     <RightSidebar
-      hidden={!sidebarOpen}
+      hidden={immersive || !sidebarOpen}
       activeTab={sidebarTab}
       width={sidebarWidth}
       annotationCount={annotations.length}

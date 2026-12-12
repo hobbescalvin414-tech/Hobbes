@@ -22,6 +22,7 @@ export const channels = {
   updateStoryInfo: "story-info:update",
   getEditorPreferences: "preferences:get-editor",
   updateEditorPreferences: "preferences:update-editor",
+  toggleFullScreen: "window:toggle-full-screen",
   closeRequested: "window:close-requested",
   closeReady: "window:close-ready",
   selectionMenu: "manuscript:selection-menu",
