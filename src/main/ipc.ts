@@ -1,4 +1,5 @@
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { chooseManuscript } from "./importManuscript";
 import type { DocumentService } from "../app/documentService";
 import type { ProjectService } from "../app/projectService";
 import { StuckActivityProjector } from "../app/stuckActivity";
@@ -187,11 +188,27 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     const result = services.project.open(projectId);
     return result;
   });
+  let pendingImport: Awaited<ReturnType<typeof chooseManuscript>> = null;
+  ipcMain.handle(channels.previewImport, async (event) => {
+    assertSender(event, window);
+    pendingImport = await chooseManuscript(window);
+    return pendingImport?.preview ?? null;
+  });
+  ipcMain.handle(channels.cancelImport, (event) => {
+    assertSender(event, window);
+    pendingImport = null;
+  });
   ipcMain.handle(channels.createProject, async (event, value: unknown) => {
     assertSender(event, window);
     const input = createProjectSchema.parse(value);
     await Promise.all([cancelReviews(), cancelStory(), cancelStucks()]);
-    const result = services.project.create(input.template, input.projectTitle);
+    const source = input.importId ? pendingImport : null;
+    if (input.importId && source?.preview.id !== input.importId) throw new Error("请重新选择文稿。");
+    const documents = source && input.template === "chapters" ? source.chapters
+      : source ? [{ title: "", content: source.single }] : undefined;
+    if (documents?.length === 0) throw new Error("没有识别到章节。");
+    const result = services.project.create(input.template, input.projectTitle, documents);
+    pendingImport = null;
     await services.cruise.activate(result.project.id);
     return result;
   });

@@ -1,4 +1,4 @@
-import type { ManuscriptMode, ProjectData, ProjectSummary } from "../domain/project";
+import type { ManuscriptMode, NewProject, ProjectData, ProjectSummary } from "../domain/project";
 import type { Store } from "../storage/Store";
 
 export class ProjectService {
@@ -12,9 +12,9 @@ export class ProjectService {
     return this.store.getLastOpenedProjectId();
   }
 
-  create(template: ManuscriptMode, projectTitle?: string): ProjectData {
+  create(template: ManuscriptMode, projectTitle?: string, documents?: NewProject["documents"]): ProjectData {
     const title = projectTitle?.trim() || "未命名项目";
-    const project = this.store.createProject({ template, projectTitle: title });
+    const project = this.store.createProject({ template, projectTitle: title, documents });
     this.store.setLastOpenedProjectId(project.project.id);
     return project;
   }

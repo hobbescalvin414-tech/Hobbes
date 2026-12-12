@@ -1,6 +1,7 @@
 import type { ReviewReport } from "../domain/reviewReport";
 import { MemoryReviewReportStore } from "./ReviewReportStore";
 import { randomUUID } from "node:crypto";
+import type { NewProject } from "../domain/project";
 import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import { emptyDocumentContent, getDocumentText, type Document, type DocumentContent, type DocumentRecovery, type TrashedDocument } from "../domain/document";
 import type { Project, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
@@ -93,7 +94,7 @@ export class MemoryStore implements Store {
     };
   }
 
-  createProject(input: { template: Project["manuscriptMode"]; projectTitle: string }): ProjectData {
+  createProject(input: NewProject): ProjectData {
     const now = new Date().toISOString();
     const project: Project = {
       id: randomUUID(),
@@ -105,10 +106,11 @@ export class MemoryStore implements Store {
     };
     this.projects.push(project);
     this.storyInfo.push({ projectId: project.id, title: "", description: "", revision: 1, updatedAt: now });
-    this.documents.push({
-      id: randomUUID(), projectId: project.id, kind: "chapter", title: "", order: 0,
-      content: emptyDocumentContent(), revision: 1, updatedAt: now, status: "active"
-    });
+    const documents = input.documents ?? [{ title: "", content: emptyDocumentContent() }];
+    documents.forEach(({ title, content }, order) => this.documents.push({
+      id: randomUUID(), projectId: project.id, kind: "chapter", title, order,
+      content: structuredClone(content), revision: 1, updatedAt: now, status: "active"
+    }));
     this.memoryFiles.initializeProject(project.id);
     this.initializeCruise(project.id, now);
     return this.getProject(project.id);

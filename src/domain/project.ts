@@ -5,6 +5,12 @@ import type { StoryInfo } from "./storyInfo";
 
 export type ManuscriptMode = "single" | "chapters";
 
+export type NewProject = {
+  template: ManuscriptMode;
+  projectTitle: string;
+  documents?: Pick<Document, "title" | "content">[];
+};
+
 export type Project = {
   id: string;
   title: string;

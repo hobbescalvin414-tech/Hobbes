@@ -6,9 +6,10 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { NewProject } from "../domain/project";
 import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import { emptyDocumentContent, getDocumentText, type Document, type DocumentContent, type DocumentRecovery, type TrashedDocument } from "../domain/document";
-import type { ManuscriptMode, Project, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
+import type { Project, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
 import type { StoryInfo } from "../domain/storyInfo";
 import type { EditorPreferences } from "../domain/preferences";
 import { countManuscriptWords } from "../domain/wordCount";
@@ -106,9 +107,8 @@ export class SqliteStore implements Store, RuntimePersistence {
     };
   }
 
-  createProject(input: { template: ManuscriptMode; projectTitle: string }): ProjectData {
+  createProject(input: NewProject): ProjectData {
     const projectId = randomUUID();
-    const documentId = randomUUID();
     const now = new Date().toISOString();
     this.database.exec("BEGIN IMMEDIATE;");
     try {
@@ -120,11 +120,15 @@ export class SqliteStore implements Store, RuntimePersistence {
       this.database.prepare(
         "INSERT INTO project_story_info (project_id, title, description, revision, updated_at) VALUES (?, '', '', 1, ?)"
       ).run(projectId, now);
-      this.database.prepare(
+      const insert = this.database.prepare(
         `INSERT INTO documents
          (id, project_id, kind, title, order_index, content_json, revision, updated_at)
-         VALUES (?, ?, 'chapter', '', 0, ?, 1, ?)`
-      ).run(documentId, projectId, JSON.stringify(emptyDocumentContent()), now);
+         VALUES (?, ?, 'chapter', ?, ?, ?, 1, ?)`
+      );
+      const documents = input.documents ?? [{ title: "", content: emptyDocumentContent() }];
+      documents.forEach(({ title, content }, order) => {
+        insert.run(randomUUID(), projectId, title, order, JSON.stringify(content), now);
+      });
       this.database.prepare("INSERT INTO project_memory_state (project_id, generation) VALUES (?, 0)").run(projectId);
       this.memoryFiles.initializeProject(projectId, now);
       this.database.prepare("INSERT INTO project_cruise_settings (project_id, mode, updated_at) VALUES (?, 'off', ?)").run(projectId, now);

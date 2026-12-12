@@ -1,7 +1,7 @@
+import type { NewProject } from "../domain/project";
 import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import type { Document, DocumentContent, DocumentRecovery, TrashedDocument } from "../domain/document";
 import type { ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
-import type { ManuscriptMode } from "../domain/project";
 import type { EditorPreferences } from "../domain/preferences";
 import type { InvocationRecord } from "../domain/invocation";
 import type { StoryInfo } from "../domain/storyInfo";
@@ -13,7 +13,7 @@ import type { ReviewReportStore } from "./ReviewReportStore";
 export interface Store extends ReviewReportStore {
   listProjects(): ProjectSummary[];
   getProject(projectId: string): ProjectData;
-  createProject(input: { template: ManuscriptMode; projectTitle: string }): ProjectData;
+  createProject(input: NewProject): ProjectData;
   createDocument(input: { projectId: string; afterDocumentId: string; expectedStructureRevision: number }): ProjectStructureResult;
   renameDocument(input: { projectId: string; documentId: string; title: string; expectedStructureRevision: number }): ProjectStructureResult;
   listTrashedDocuments(projectId: string): TrashedDocument[];

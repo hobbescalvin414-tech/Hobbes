@@ -367,14 +367,14 @@ export function App(): React.JSX.Element {
   const modelSettingsPanel = modelSettingsOpen ? <ModelSettingsPanel api={window.hobbes} onChanged={refreshModelCruise} registerClose={registerModelClose} onClose={() => setModelSettingsOpen(false)} /> : null;
 
   if (screen === "booting" || screen === "opening-project") return <>{modelSettingsPanel}<main className="loading">正在打开项目…</main></>;
-  if (screen === "project-list" || !data || !active) return <>{modelSettingsPanel}<ProjectList onModelSettings={() => setModelSettingsOpen(true)} projects={projects} error={error} onOpen={openProject} onCreate={async (template, title) => {
+  if (screen === "project-list" || !data || !active) return <>{modelSettingsPanel}<ProjectList onModelSettings={() => setModelSettingsOpen(true)} projects={projects} error={error} onOpen={openProject} onCreate={async (template, title, importId) => {
     if (projectTransition.current) return;
     projectTransition.current = true;
     const token = ++openingToken.current;
     setScreen("opening-project");
     setError(null);
     try {
-      const created = await window.hobbes.createProject({ template, projectTitle: title || undefined });
+      const created = await window.hobbes.createProject({ template, projectTitle: title || undefined, importId });
       const projects = await window.hobbes.listProjects();
       if (token !== openingToken.current) return;
       setProjects(projects);

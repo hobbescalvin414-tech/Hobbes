@@ -38,7 +38,16 @@ export const saveDocumentSchema = z.object({
 }).strict();
 
 export const openProjectSchema = z.object({ projectId: idSchema }).strict();
+export type ImportPreview = {
+  id: string;
+  title: string;
+  excerpt: string;
+  words: number;
+  chapters: { title: string; words: number }[];
+};
+
 export const createProjectSchema = z.object({
+  importId: idSchema.optional(),
   template: z.enum(["single", "chapters"]),
   projectTitle: projectTitleSchema.optional()
 }).strict();
@@ -217,6 +226,8 @@ export interface HobbesApi extends ModelSettingsApi {
   listProjects(): Promise<ProjectSummary[]>;
   lastOpenedProject(): Promise<string | null>;
   openProject(input: z.input<typeof openProjectSchema>): Promise<ProjectData>;
+  previewImport(): Promise<ImportPreview | null>;
+  cancelImport(): Promise<void>;
   createProject(input: z.input<typeof createProjectSchema>): Promise<ProjectData>;
   saveDocument(input: z.input<typeof saveDocumentSchema>): Promise<SaveDocumentResult>;
   getDocumentRecovery(input: z.input<typeof getDocumentRecoverySchema>): Promise<DocumentRecovery | null>;

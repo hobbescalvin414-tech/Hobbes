@@ -1,0 +1,12 @@
+.projects-header, .import-sample div { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.projects-header button { padding: 10px 14px; border-radius: 7px; }
+.project-row strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-right: 16px; }
+.project-row span, .import-sample small { flex-shrink: 0; }
+.import-preview { border: 0; color: inherit; max-height: calc(100vh - 80px); }
+.import-preview::backdrop { background: rgb(43 41 37 / 28%); }
+.import-preview h2 { margin: 0; }
+.import-preview .import-split { display: flex; align-items: center; }
+.import-split input { width: auto; accent-color: #67523a; }
+.import-sample { background: #f5f0e7; padding: 16px; margin: 18px 0; max-height: 36vh; overflow: auto; white-space: pre-wrap; line-height: 1.85; overflow-wrap: anywhere; }
+.import-sample small, .import-preview header span { color: #796f61; }
+.import-preview button[type=submit] { font-weight: 600; }

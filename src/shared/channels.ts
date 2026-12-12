@@ -8,6 +8,8 @@ export const channels = {
   listProjects: "project:list",
   lastOpenedProject: "project:last-opened",
   openProject: "project:open",
+  previewImport: "project:preview-import",
+  cancelImport: "project:cancel-import",
   createProject: "project:create",
   saveDocument: "document:save",
   getDocumentRecovery: "document-recovery:get",
