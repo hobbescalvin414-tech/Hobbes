@@ -1,4 +1,5 @@
-import { ipcMain, type BrowserWindow } from "electron";
+import { windowIpc } from "./windowIpc";
+import type { BrowserWindow } from "electron";
 import { z } from "zod";
 import type { CruiseController } from "../app/cruise";
 import type { RuntimeReviewService } from "../app/runtimeReview";
@@ -24,23 +25,20 @@ const deleteReportSchema = projectSchema.extend({ id: z.string().min(1).max(500)
 const cancelSchema = z.object({ requestId: z.string().min(1).max(500) }).strict();
 
 export function registerReviewIpc(window: BrowserWindow, review: RuntimeReviewService, cruise: CruiseController): () => Promise<void> {
-  ipcMain.handle(channels.listReviewReports, (event, value: unknown) => {
-    assertSender(event, window);
+  const handle = windowIpc(window);
+  handle(channels.listReviewReports, (value) => {
     return review.list(projectSchema.parse(value).projectId);
   });
-  ipcMain.handle(channels.saveReviewReport, (event, value: unknown) => {
-    assertSender(event, window);
+  handle(channels.saveReviewReport, (value) => {
     const input = saveReportSchema.parse(value);
     return review.save(input.projectId, input.sessionId);
   });
-  ipcMain.handle(channels.deleteReviewReport, (event, value: unknown) => {
-    assertSender(event, window);
+  handle(channels.deleteReviewReport, (value) => {
     const input = deleteReportSchema.parse(value);
     return review.remove(input.projectId, input.id);
   });
   const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
-  ipcMain.handle(channels.startReview, async (event, value: unknown) => {
-    assertSender(event, window);
+  handle(channels.startReview, async (value) => {
     const input = startReviewSchema.parse(value);
     if (active.size) throw new Error("Hobbes 正在审阅，请先结束当前审查。");
     const controller = new AbortController();
@@ -67,8 +65,7 @@ export function registerReviewIpc(window: BrowserWindow, review: RuntimeReviewSe
       }
     }
   });
-  ipcMain.handle(channels.cancelReview, (event, value: unknown) => {
-    assertSender(event, window);
+  handle(channels.cancelReview, (value) => {
     active.get(cancelSchema.parse(value).requestId)?.controller.abort();
   });
   return async () => {
@@ -76,10 +73,4 @@ export function registerReviewIpc(window: BrowserWindow, review: RuntimeReviewSe
     for (const request of pending) request.controller.abort();
     await Promise.all(pending.map((request) => request.done));
   };
-}
-
-function assertSender(event: Electron.IpcMainInvokeEvent, window: BrowserWindow): void {
-  if (event.sender.id !== window.webContents.id || event.senderFrame !== event.sender.mainFrame) {
-    throw new Error("IPC sender is not allowed");
-  }
 }

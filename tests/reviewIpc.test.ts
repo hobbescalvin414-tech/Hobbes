@@ -37,7 +37,7 @@ describe("review IPC lifecycle", () => {
   });
   it("rejects untrusted senders before starting any work", async () => {
     const { start, begin } = setup();
-    await expect(invoke(channels.startReview, input, { ...event, senderFrame: {} } as IpcMainInvokeEvent)).rejects.toThrow("sender");
+    expect(() => invoke(channels.startReview, input, { ...event, senderFrame: {} } as IpcMainInvokeEvent)).toThrow("sender");
     expect(start).not.toHaveBeenCalled(); expect(begin).not.toHaveBeenCalled();
   });
   it("accepts revision feedback but never renderer-supplied report content", async () => {

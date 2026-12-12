@@ -31,7 +31,7 @@ function setup() {
   const close = vi.fn();
   const window = { webContents: { id: 1, isDestroyed: () => false, send: vi.fn() }, once: vi.fn() } as unknown as BrowserWindow;
   registerIpc(window, {
-    project: new ProjectService(store), document: new DocumentService(store), cruise, stuck,
+    project: new ProjectService(store), document: new DocumentService(store), cruise, stuck, tag: { delete: vi.fn() },
     review: { flushReports: vi.fn() }
   } as unknown as Parameters<typeof registerIpc>[1], close);
   return { store, project, cruise, stuck, close };
@@ -40,7 +40,7 @@ const startInput = (documentId: string) => ({ documentId, requestId: "request", 
 beforeEach(() => { handlers.clear(); vi.restoreAllMocks(); });
 
 describe("manuscript and Stuck IPC failure isolation", () => {
-  it.each(["cancel", "discard", "switch", "close"])("registers cancellation before cruise preemption: %s", async (action) => {
+  it.each(["cancel", "discard", "switch", "close", "delete"])("registers cancellation before cruise preemption: %s", async (action) => {
     const h = setup();
     const gate = deferred();
     vi.spyOn(h.cruise, "beginInteractive").mockReturnValueOnce(gate.promise);
@@ -54,12 +54,23 @@ describe("manuscript and Stuck IPC failure isolation", () => {
       const next = h.store.createProject({ template: "single", projectTitle: "Next" });
       transition = invoke(channels.openProject, { projectId: next.project.id });
     }
+    if (action === "delete") transition = invoke(channels.deleteTag, { projectId: h.project.project.id, id: "tag" });
     if (action === "close") transition = invoke(channels.closeReady, { quit: true });
     gate.resolve();
     expect(await outcome).toBe("cancelled");
     await transition;
     expect(h.stuck.start).not.toHaveBeenCalled();
     expect(end).toHaveBeenCalledExactlyOnceWith(h.project.project.id);
+  });
+
+  it("releases a waiting Stuck session after deleting a tag", async () => {
+    const h = setup();
+    const projectId = h.project.project.id;
+    await invoke(channels.startStuck, startInput(h.project.documents[0].id));
+    await invoke(channels.deleteTag, { projectId, id: "tag" });
+    expect(h.stuck.discardAll).toHaveBeenCalledOnce();
+    await h.cruise.beginInteractive(projectId);
+    h.cruise.endInteractive(projectId);
   });
 
   it("keeps committed manuscript saves successful when cruise status storage fails", async () => {
