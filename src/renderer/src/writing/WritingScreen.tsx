@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useWritingPlace } from "./useWritingPlace";
 import type { Annotation } from "../../../domain/annotation";
 import type { Document, DocumentContent } from "../../../domain/document";
@@ -18,6 +18,7 @@ import { ManuscriptFlow } from "./ManuscriptFlow";
 import { WorkspaceTools } from "../side/WorkspaceTools";
 import { GraphPanel, ReaderPanel } from "../story/StoryPanels";
 import type { StorySession } from "../story/useStorySession";
+import { FindText } from "./FindText";
 import { WritingHeader } from "./WritingHeader";
 
 export function WritingScreen({ data, active, annotations, counts, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, story, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
@@ -73,6 +74,32 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
 }): React.JSX.Element {
   const editors = useWritingPlace(data.project.id, active.id);
   const [navHidden, setNavHidden] = useState(() => localStorage.getItem("hobbes.hideNav") === "true");
+  const [find, setFind] = useState<string | null>(null);
+  const closeFind = () => {
+    setFind(null);
+    editors.get(active.id)?.view.focus();
+  };
+  const openFind = () => {
+    const input = document.querySelector<HTMLInputElement>(".find-text input");
+    if (input) return input.select();
+    const selection = window.getSelection();
+    const selected = selection?.anchorNode?.parentElement?.closest(".manuscript") ? selection.toString() : "";
+    setFind(selected.length <= 150 && !selected.includes("\n") ? selected : "");
+  };
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".story-overlay, .model-settings, dialog:modal, .developer-overlay")) return;
+      if (event.ctrlKey && event.code === "KeyF") {
+        event.preventDefault();
+        openFind();
+      } else if (event.key === "Escape") {
+        if (find !== null) closeFind();
+        else if (sidebarOpen) onCloseSidebar();
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  });
   const title = data.storyInfo.title || data.project.title;
   return <div inert={closing} aria-busy={closing} className={`app-shell ${navHidden ? "nav-hidden" : ""} mode-${data.project.manuscriptMode} font-${preferences.font} size-${preferences.fontSize} line-${preferences.lineHeight} width-${preferences.width}`} style={{ "--sidebar-width": sidebarOpen ? `${sidebarWidth}px` : "0px" } as React.CSSProperties}>
     {!navHidden && <ChapterNav
@@ -99,9 +126,11 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
         saveState={saveStatus.state}
         saveLabel={saveLabel}
         saveError={saveStatus.error}
+        onFind={openFind}
         sidebarOpen={sidebarOpen}
         onOpenTools={() => sidebarOpen ? onCloseSidebar() : onOpenSidebar("tools")}
       />
+      {find !== null && <FindText editors={editors} documents={data.documents} initial={find} onClose={closeFind} />}
       <ManuscriptFlow
         editors={editors}
         documents={data.documents}
