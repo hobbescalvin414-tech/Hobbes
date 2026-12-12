@@ -27,6 +27,7 @@ export const channels = {
   listTrashedTags: "tag-trash:list",
   restoreTag: "tag-trash:restore",
   exportManuscript: "manuscript:export",
+  revealExport: "manuscript:reveal-export",
   listReviewReports: "review:list-reports",
   saveReviewReport: "review:save-report",
   deleteReviewReport: "review:delete-report",

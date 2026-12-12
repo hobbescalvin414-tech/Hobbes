@@ -1,4 +1,4 @@
-import { app, BrowserWindow, powerMonitor, dialog } from "electron";
+import { app, BrowserWindow, powerMonitor, dialog, shell } from "electron";
 import { join } from "node:path";
 import { RuntimeReviewService } from "../app/runtimeReview";
 import { reviewContextContributor } from "../runtime/reviewTask";
@@ -75,6 +75,7 @@ app.whenReady().then(async () => {
   powerMonitor.on("lock-screen", () => cruise.setSystemAvailable(false));
   powerMonitor.on("resume", () => cruise.setSystemAvailable(true));
   powerMonitor.on("unlock-screen", () => cruise.setSystemAvailable(true));
+  let lastExport: string | undefined;
   const services = {
     story: {
       get(projectId: string, section: StoryData["section"]): StoryData {
@@ -95,6 +96,9 @@ app.whenReady().then(async () => {
       }
     },
     review: new RuntimeReviewService(store, runtime, agentMemory),
+    revealExport() {
+      if (lastExport) shell.showItemInFolder(lastExport);
+    },
     exportManuscript: async (input: ExportManuscriptInput) => {
       const project = store.getProject(input.projectId);
       const selected = input.documentIds ? new Set(input.documentIds) : null;
@@ -104,6 +108,7 @@ app.whenReady().then(async () => {
       return exportManuscript(project, input, {
         defaultDirectory: app.getPath("documents"),
         protectedDirectories: [app.getPath("userData")],
+        onSaved: (destination) => { lastExport = destination; },
         showSaveDialog: (options) => {
           const window = BrowserWindow.getFocusedWindow();
           return window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options);

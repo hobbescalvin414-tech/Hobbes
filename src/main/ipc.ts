@@ -81,6 +81,7 @@ type Services = {
   developerLog?: DeveloperLog;
   review: RuntimeReviewService;
   exportManuscript: (input: ExportManuscriptInput) => Promise<ExportResult>;
+  revealExport(): void;
 };
 
 function assertSender(event: IpcMainInvokeEvent, window: BrowserWindow): void {
@@ -131,6 +132,10 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   ipcMain.handle(channels.exportManuscript, (event, value: unknown) => {
     assertSender(event, window);
     return services.exportManuscript(exportManuscriptSchema.parse(value));
+  });
+  ipcMain.handle(channels.revealExport, (event) => {
+    assertSender(event, window);
+    services.revealExport();
   });
   const activeStuck = new Map<string, { controller: AbortController; sessionId?: string; done: Promise<void> }>();
   const interactiveProjects = new Map<string, string>();

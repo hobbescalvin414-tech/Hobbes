@@ -11,6 +11,7 @@ type ExportDesktopOptions = {
   defaultDirectory: string;
   protectedDirectories: string[];
   showSaveDialog(options: SaveDialogOptions): Promise<SaveDialogReturnValue>;
+  onSaved?(destination: string): void;
 };
 
 export async function exportManuscript(project: ProjectData, input: ExportManuscriptInput, desktop: ExportDesktopOptions): Promise<ExportResult> {
@@ -40,6 +41,7 @@ export async function exportManuscript(project: ProjectData, input: ExportManusc
       await file.close();
     }
     await rename(temporary, destination);
+    desktop.onSaved?.(destination);
     return { status: "saved", fileName: basename(destination) };
   } catch {
     throw new Error("无法写入导出文件，请检查保存位置和磁盘空间后重试。正文已保存，不受影响。");

@@ -1,0 +1,12 @@
+.export-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 6px;
+  font-size: 13px;
+  color: #625b51;
+}
+.export-summary span { margin-right: auto; overflow-wrap: anywhere; }
+.export-summary button { flex: none; border-radius: 5px; padding: 5px 8px; }
+.export-dialog .export-chapters .export-option { margin: 0; padding: 5px 0; cursor: pointer; overflow-wrap: anywhere; }
+.export-dialog .export-chapters small { margin-left: auto; white-space: nowrap; color: #81796d; }

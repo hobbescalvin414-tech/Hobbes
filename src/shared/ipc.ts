@@ -207,6 +207,7 @@ export interface HobbesApi extends ModelSettingsApi {
   runStoryTask(projectId: string, requestId: string, input: StoryTaskInput): Promise<void>;
   cancelStoryTask(requestId: string): Promise<void>;
   exportManuscript(input: ExportManuscriptInput): Promise<ExportResult>;
+  revealExport(): Promise<void>;
   listReviewReports(input: { projectId: string }): Promise<ReviewReport[]>;
   saveReviewReport(input: { projectId: string; sessionId: string }): Promise<ReviewResult>;
   deleteReviewReport(input: { projectId: string; id: string }): Promise<boolean>;

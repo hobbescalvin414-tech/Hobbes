@@ -112,6 +112,7 @@ const api: HobbesApi = {
   testModelSettings: (input) => ipcRenderer.invoke(channels.testModelSettings, input),
   cancelModelTest: (input) => ipcRenderer.invoke(channels.cancelModelTest, input),
   exportManuscript: (input) => ipcRenderer.invoke(channels.exportManuscript, input),
+  revealExport: () => ipcRenderer.invoke(channels.revealExport),
   listReviewReports: (input) => ipcRenderer.invoke(channels.listReviewReports, input),
   saveReviewReport: (input) => ipcRenderer.invoke(channels.saveReviewReport, input),
   deleteReviewReport: (input) => ipcRenderer.invoke(channels.deleteReviewReport, input),
