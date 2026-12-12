@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { PreferenceSelect } from "../writing/PreferenceSelect";
-import type { ProjectData } from "../../../domain/project";
+import { orderedDocuments, type ProjectData } from "../../../domain/project";
 import type { ExportManuscriptInput, ExportResult } from "../../../shared/export";
 import "./export.css";
 
@@ -26,7 +26,7 @@ export function ExportDialog({ project, currentDocumentId, onClose, onExport }: 
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const chapters = project.project.manuscriptMode === "chapters";
-  const documents = [...project.documents].sort((a, b) => a.order - b.order);
+  const documents = orderedDocuments(project);
   const toggle = (id: string, checked: boolean) => {
     const next = new Set(selected);
     if (checked) next.add(id);

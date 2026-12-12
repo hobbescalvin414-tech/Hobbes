@@ -1,3 +1,4 @@
+import { orderedDocuments } from "../domain/project";
 import { randomUUID } from "node:crypto";
 import { reviewTask } from "../runtime/reviewTask";
 import type { AgentRuntime } from "../runtime/runtime";
@@ -32,7 +33,7 @@ export class RuntimeReviewService {
     const scope = previous?.source.scope ?? input.scope;
     const documentIds = previous ? previous.source.documents?.map((document) => document.id) : input.documentIds;
     const snapshot = structuredClone(this.store.getProject(input.projectId));
-    const ordered = [...snapshot.documents].sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+    const ordered = orderedDocuments(snapshot);
     const requested = new Set(scope === "full" ? [] : documentIds ?? []);
     if (scope !== "full" && snapshot.project.manuscriptMode !== "chapters") throw new Error("Chapter review requires chapter mode");
     if (scope === "current" && requested.size !== 1) throw new Error("Choose one current chapter");

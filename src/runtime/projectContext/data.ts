@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getDocumentText, type Document } from "../../domain/document";
 import { projectManuscriptParagraphs, proseMirrorPositionToUtf16Offset, utf16OffsetToCodePointOffset } from "../../domain/manuscript";
-import type { ProjectData } from "../../domain/project";
+import { orderedDocuments, type ProjectData } from "../../domain/project";
 import type { Store } from "../../storage/Store";
 import type { ProjectContext, SourceVersion } from "../types";
 
@@ -59,10 +59,6 @@ export function projectDocument(data: ProjectData, documentId: string): Document
   const document = data.documents.find((item) => item.id === documentId && item.projectId === data.project.id);
   if (!document) throw new Error("文档不属于当前项目");
   return document;
-}
-
-export function orderedDocuments(data: ProjectData): Document[] {
-  return [...data.documents].filter((item) => item.projectId === data.project.id).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
 }
 
 export function selectDocuments(data: ProjectData, documentIds?: string[]): Document[] {

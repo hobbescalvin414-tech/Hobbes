@@ -43,3 +43,11 @@ export type ProjectStructureResult = {
   project: Project;
   documents: Document[];
 };
+
+export function compareDocuments(left: Document, right: Document): number {
+  return left.order - right.order || left.id.localeCompare(right.id);
+}
+
+export function orderedDocuments(data: ProjectStructureResult): Document[] {
+  return data.documents.filter((item) => item.projectId === data.project.id).sort(compareDocuments);
+}

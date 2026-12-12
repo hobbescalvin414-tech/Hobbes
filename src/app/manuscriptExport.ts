@@ -1,7 +1,7 @@
 import type { Annotation } from "../domain/annotation";
 import type { Document } from "../domain/document";
 import { getDocumentText } from "../domain/manuscript";
-import type { ProjectData } from "../domain/project";
+import { compareDocuments, type ProjectData } from "../domain/project";
 import type { JsonValue } from "../shared/json";
 import { exportManuscriptSchema, type ExportManuscriptInput, type ExportOptions } from "../shared/export";
 
@@ -21,7 +21,7 @@ export function prepareManuscriptExport(project: ProjectData, input: ExportManus
   if (project.project.id !== options.projectId) throw new Error("导出项目不匹配");
   const requested = options.documentIds ? new Set(options.documentIds) : null;
   const documents = project.documents.filter((document) => !requested || requested.has(document.id))
-    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    .sort(compareDocuments);
   if (!documents.length || (requested && documents.length !== requested.size)) throw new Error("要导出的章节已不在活动正文中，请重新选择");
   if (documents.some((document) => document.projectId !== options.projectId)) throw new Error("导出项目不匹配");
   const selected = new Set(documents.map((document) => document.id));

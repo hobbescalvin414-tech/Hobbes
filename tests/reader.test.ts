@@ -69,3 +69,29 @@ it("isolates reading pages, revisits edits and resets only the reader on restart
     store.close();
   }
 });
+
+it("reports a chapter deletion even when the remaining text is unchanged", async () => {
+  const store = new SqliteStore(":memory:");
+  try {
+    const snapshot = store.createProject({ template: "chapters", projectTitle: "续读" });
+    const { id, title, revision } = snapshot.documents[0];
+    store.story.saveReader(snapshot.project.id, {
+      notes: "待续", readAt: "2026-01-01", progress: "已读",
+      manuscript: [
+        { id, title, revision, text: "" },
+        { id: "removed", title: "废弃标题", revision: 1, text: "废弃内容" }
+      ]
+    });
+    const reader = new ReaderService(store.story);
+    const provider = new FakeProvider([toolCallEvents("update", "save_reading_notes", { notes: "已修正" })]);
+    await reader.start(new AgentRuntime({
+      provider, tools: reader.tools, contextContributors: [reader.context], executionJournal: store
+    }), snapshot, false);
+    const messages = JSON.stringify(provider.requests[0].messages);
+    expect(messages).toContain("原第 2 章已删");
+    expect(messages).not.toContain("废弃");
+    expect(reader.get(snapshot)).toMatchObject({ notes: "已修正", changed: false });
+  } finally {
+    store.close();
+  }
+});

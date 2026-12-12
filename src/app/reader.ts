@@ -1,9 +1,8 @@
 import { diffArrays } from "diff";
 import { getDocumentText } from "../domain/document";
-import type { ProjectData } from "../domain/project";
+import { orderedDocuments, type ProjectData } from "../domain/project";
 import type { ReaderChapter } from "../domain/reader";
 import { countManuscriptWords } from "../domain/wordCount";
-import { orderedDocuments } from "../runtime/projectContext/data";
 import { readerContext, readerNotesTool, readerTask } from "../runtime/readerTask";
 import type { AgentRuntime } from "../runtime/runtime";
 import type { ReaderNotes, ReaderView } from "../shared/story";
@@ -41,9 +40,10 @@ function* pages(text: string): Generator<string> {
   if (page.trim()) yield page;
 }
 
-function* readingPages(previous: string, current: string, hideDeleted: boolean): Generator<string> {
+function* readingPages(previous: string, current: string, hideDeleted: boolean, removedChapters: number[]): Generator<string> {
+  const deletion = removedChapters.length ? `原第 ${removedChapters.join("、")} 章已删。` : "";
   if (!previous) {
-    yield* pages(current);
+    yield* pages(deletion ? `前文改动\n${deletion}\n${current}` : current);
     return;
   }
   const changes = diffArrays(previous.split("\n"), current ? current.split("\n") : []);
@@ -51,7 +51,7 @@ function* readingPages(previous: string, current: string, hideDeleted: boolean):
   const replaced = changes.at(-2);
   const continuation = last?.added ? last.value.splice(replaced?.removed ? replaced.value.length : 0) : [];
   if (last?.added && !last.value.length) changes.pop();
-  const edits: string[] = [];
+  const edits: string[] = deletion ? [deletion] : [];
   for (const [index, change] of changes.entries()) {
     if (change.removed && hideDeleted) {
       edits.push("旧文已删");
@@ -106,11 +106,12 @@ export class ReaderService {
     const active = new Set(manuscript.map(chapter => chapter.id));
     const baseline = previous?.manuscript ?? [];
     // Legacy chapter snapshots have no IDs. Only send current text and deletion markers on transition.
+    const removed = typeof baseline === "string" ? [] : baseline.flatMap((chapter, index) => active.has(chapter.id) ? [] : [index + 1]);
     const before = typeof baseline === "string" ? baseline : manuscriptText(baseline.filter(chapter => active.has(chapter.id)), chaptered);
     const hideDeleted = chaptered && typeof baseline === "string";
     let notes = previous?.notes ?? "";
     const first = manuscript[0];
-    for (const page of readingPages(before, manuscriptText(manuscript, chaptered), hideDeleted)) {
+    for (const page of readingPages(before, manuscriptText(manuscript, chaptered), hideDeleted, removed)) {
       signal?.throwIfAborted();
       // No project snapshot or history is carried into the next page.
       const handle = runtime.start(readerTask, { notes, page }, {

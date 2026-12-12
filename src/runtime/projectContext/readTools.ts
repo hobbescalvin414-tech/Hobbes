@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { getDocumentText, type Document } from "../../domain/document";
 import { projectManuscriptParagraphs } from "../../domain/manuscript";
-import type { ProjectData } from "../../domain/project";
+import { orderedDocuments, type ProjectData } from "../../domain/project";
 import { countManuscriptWords } from "../../domain/wordCount";
 import { defineSchema } from "../schema";
 import type { SourceVersion, ToolContext, ToolDefinition } from "../types";
@@ -14,7 +14,6 @@ import {
   findMatches,
   invalid,
   makeCursor,
-  orderedDocuments,
   parseCursor,
   projectDocument,
   readProject,
