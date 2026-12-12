@@ -101,7 +101,7 @@ function parseCruiseStatus(value: unknown): CruiseStatusView {
 }
 
 const api: HobbesApi = {
-  getStoryData: (projectId) => ipcRenderer.invoke(channels.getStoryData, { projectId }),
+  getStoryData: (projectId, section) => ipcRenderer.invoke(channels.getStoryData, { projectId, section }),
   setGraphMaintenance: (projectId, kind, enabled) => ipcRenderer.invoke(channels.setGraphMaintenance, { projectId, kind, enabled }),
   runStoryTask: (projectId, requestId, input) => ipcRenderer.invoke(channels.runStoryTask, { projectId, requestId, input }),
   cancelStoryTask: (requestId) => ipcRenderer.invoke(channels.cancelStoryTask, { requestId }),

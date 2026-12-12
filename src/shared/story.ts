@@ -1,3 +1,5 @@
+import type { ReaderVersion } from "../domain/reader";
+
 export const graphKinds = ["characters", "plot"] as const;
 export type GraphKind = typeof graphKinds[number];
 
@@ -14,11 +16,10 @@ export type ReaderNotes = {
   changed: boolean;
 };
 
-export type StoryData = {
-  graphs: Partial<Record<GraphKind, StoryGraph>>;
-  settings: Record<GraphKind, boolean>;
-  reader: ReaderNotes | null;
-};
+export type StoryData =
+  | { section: "tools"; settings: Record<GraphKind, boolean>; hasMissingGraph: boolean }
+  | { section: GraphKind; graph: StoryGraph | null }
+  | { section: "reader"; reader: (ReaderNotes & { versions: ReaderVersion[] }) | null };
 
 export type MaintenanceInput = {
   target: GraphKind | "memory";

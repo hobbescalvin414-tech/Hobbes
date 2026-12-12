@@ -29,7 +29,7 @@ import { CruiseController, createMemoryMaintenanceCruiseTask, runMaintenance } f
 import { GraphService } from "../app/graphService";
 import { ReaderService } from "../app/reader";
 import { createGraphTools } from "../runtime/graphTools";
-import { graphKinds, type StoryTaskInput } from "../shared/story";
+import type { StoryData, StoryTaskInput } from "../shared/story";
 import { DeveloperLog } from "./developerLog";
 
 let closeStore: (() => void) | null = null;
@@ -77,15 +77,10 @@ app.whenReady().then(async () => {
   powerMonitor.on("unlock-screen", () => cruise.setSystemAvailable(true));
   const services = {
     story: {
-      get(projectId: string) {
-        return {
-          graphs: Object.fromEntries(graphKinds.flatMap(kind => {
-            const graph = store.story.getGraph(projectId, kind);
-            return graph ? [[kind, graph]] : [];
-          })),
-          settings: store.story.getGraphSettings(projectId),
-          reader: reader.get(store.getProject(projectId))
-        };
+      get(projectId: string, section: StoryData["section"]): StoryData {
+        if (section === "tools") return { section, ...store.story.getGraphSummary(projectId) };
+        if (section === "reader") return { section, reader: reader.getWithVersions(store.getProject(projectId)) };
+        return { section, graph: store.story.getGraph(projectId, section) };
       },
       setGraphMaintenance: store.story.setGraphMaintenance.bind(store.story),
       async run(projectId: string, input: StoryTaskInput, signal: AbortSignal) {

@@ -14,7 +14,7 @@ function Running({ story }: { story: StorySession }) {
 
 export function Maintenance({ story, target }: { story: StorySession; target: MaintenanceInput["target"] }) {
   if (story.active) return <Running story={story} />;
-  const missing = target !== "memory" && !story.data?.graphs[target];
+  const missing = target !== "memory" && story.data?.section === target && !story.data.graph;
   const guidance = story.guidance[target] ?? "";
   const start = (mode: MaintenanceInput["mode"]) => void story.run({ target, mode, guidance: guidance.trim() || undefined });
   return <div className="story-maintenance">
@@ -31,8 +31,8 @@ export function Maintenance({ story, target }: { story: StorySession; target: Ma
 }
 
 export function GraphPanel({ kind, story, documents }: { kind: GraphKind; story: StorySession; documents: Document[] }) {
-  if (!story.data) return null;
-  const graph = story.data.graphs[kind];
+  if (story.data?.section !== kind) return null;
+  const { graph } = story.data;
   return <section className="story-panel">
     {graph ? <GraphView key={kind} graph={graph} documents={documents} /> : (
       <p>首次生成需通读全文，费用较高。</p>
@@ -42,7 +42,7 @@ export function GraphPanel({ kind, story, documents }: { kind: GraphKind; story:
 }
 
 export function ReaderPanel({ story }: { story: StorySession }) {
-  if (!story.data) return null;
+  if (story.data?.section !== "reader") return null;
   const { reader } = story.data;
   return <section className="story-panel">
     {reader ? <p>{new Date(reader.readAt).toLocaleString("zh-CN")} · {reader.progress}

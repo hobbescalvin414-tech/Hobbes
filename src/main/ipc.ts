@@ -30,6 +30,7 @@ import {
   getDocumentRecoverySchema,
   getMemorySchema,
   graphMaintenanceSchema,
+  storyDataSchema,
   storyRequestSchema,
   storyTaskSchema,
   listTrashedDocumentsSchema,
@@ -57,7 +58,7 @@ import {
 
 type Services = {
   story: {
-    get(projectId: string): StoryData;
+    get(projectId: string, section: StoryData["section"]): StoryData;
     setGraphMaintenance(projectId: string, kind: GraphKind, enabled: boolean): void;
     run(projectId: string, input: StoryTaskInput, signal: AbortSignal): Promise<void>;
   };
@@ -99,7 +100,8 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   };
   ipcMain.handle(channels.getStoryData, (event, value: unknown) => {
     assertSender(event, window);
-    return services.story.get(openProjectSchema.parse(value).projectId);
+    const { projectId, section } = storyDataSchema.parse(value);
+    return services.story.get(projectId, section);
   });
   ipcMain.handle(channels.setGraphMaintenance, (event, value: unknown) => {
     assertSender(event, window);

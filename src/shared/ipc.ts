@@ -155,6 +155,7 @@ export const clearMemorySchema = z.object({
   }).strict()).max(256)
 }).strict();
 export const getMemorySchema = z.object({ projectId: idSchema }).strict();
+export const storyDataSchema = z.strictObject({ projectId: idSchema, section: z.enum(["tools", ...graphKinds, "reader"]) });
 export const graphMaintenanceSchema = z.strictObject({ projectId: idSchema, kind: z.enum(graphKinds), enabled: z.boolean() });
 export const storyRequestSchema = z.strictObject({ requestId: idSchema });
 export const storyTaskSchema = storyRequestSchema.extend({
@@ -201,7 +202,7 @@ export const developerLogSnapshotSchema: z.ZodType<DeveloperLogSnapshot> = z.obj
 }).strict();
 
 export interface HobbesApi extends ModelSettingsApi {
-  getStoryData(projectId: string): Promise<StoryData>;
+  getStoryData(projectId: string, section: StoryData["section"]): Promise<StoryData>;
   setGraphMaintenance(projectId: string, kind: GraphKind, enabled: boolean): Promise<void>;
   runStoryTask(projectId: string, requestId: string, input: StoryTaskInput): Promise<void>;
   cancelStoryTask(requestId: string): Promise<void>;

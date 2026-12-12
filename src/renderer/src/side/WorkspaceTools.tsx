@@ -22,7 +22,7 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
   onQuit(): void;
   closing: boolean;
 }): React.JSX.Element {
-  const settings = story.data?.settings;
+  const tools = story.data?.section === "tools" ? story.data : null;
   return <div className="workspace-tools">
     <section aria-label="和 Hobbes 互动">
       <h2>和 Hobbes</h2>
@@ -47,14 +47,14 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
         </button>
         <button className="cruise-clock" aria-label="设置阅读间隔" title="设置阅读间隔" onClick={onCruiseInterval}>◷</button>
       </div>
-      {cruiseMode === "quiet" && settings && <div className="graph-switches">
+      {cruiseMode === "quiet" && tools && <div className="graph-switches">
         {graphKinds.map((kind) => (
-          <button key={kind} className="cruise-switch" role="switch" aria-checked={settings[kind]}
-            onClick={() => void story.toggle(kind, !settings[kind])}>
+          <button key={kind} className="cruise-switch" role="switch" aria-checked={tools.settings[kind]}
+            onClick={() => void story.toggle(kind, !tools.settings[kind])}>
             自动维护{titles[kind]}<span className="switch-track" aria-hidden="true"><span /></span>
           </button>
         ))}
-        {graphKinds.some((kind) => !story.data?.graphs[kind]) && <small>首次生成需通读全文，费用较高。</small>}
+        {tools.hasMissingGraph && <small>首次生成需通读全文，费用较高。</small>}
       </div>}
     </section>
     <details>

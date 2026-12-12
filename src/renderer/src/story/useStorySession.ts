@@ -17,6 +17,7 @@ export function useStorySession(
   const [active, setActive] = useState<StoryTaskInput["target"] | null>(null);
   const [guidance, setGuidance] = useState<Partial<Record<MaintenanceInput["target"], string>>>({});
   const [revision, setRevision] = useState(0);
+  const graphUpdate = tab === "reader" ? undefined : lastCruise;
   const pending = useRef<string | null>(null);
   const refresh = () => setRevision((value) => value + 1);
 
@@ -34,13 +35,13 @@ export function useStorySession(
   }, [projectId]);
 
   useEffect(() => {
-    if (!projectId || !tab || !["tools", "characters", "plot", "reader"].includes(tab)) return;
+    if (!projectId || (tab !== "tools" && tab !== "characters" && tab !== "plot" && tab !== "reader")) return;
     let current = true;
-    void window.hobbes.getStoryData(projectId).then((result) => {
+    void window.hobbes.getStoryData(projectId, tab).then((result) => {
       if (current) setData(result);
     }).catch(() => { if (current) showError("暂时无法读取图和笔记。"); });
     return () => { current = false; };
-  }, [projectId, tab, lastCruise, revision]);
+  }, [projectId, tab, graphUpdate, revision]);
 
   async function toggle(kind: GraphKind, enabled: boolean) {
     if (!projectId) return;
