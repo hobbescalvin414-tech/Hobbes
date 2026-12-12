@@ -1,6 +1,7 @@
 import { importLegacyReviews } from "./importLegacyReviews";
 import type { ReviewReport } from "../domain/reviewReport";
 import { SqliteReviewReportStore } from "./SqliteReviewReportStore";
+import { SqliteStoryStore } from "./StoryStore";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -37,6 +38,7 @@ import type { ExecutionJournalEvent } from "../runtime/types";
 import type { CruiseMode, CruiseSettings, CruiseState, CruiseStatus, CruiseTaskState } from "../domain/cruise";
 
 export class SqliteStore implements Store, RuntimePersistence {
+  readonly story: SqliteStoryStore;
   private readonly database: DatabaseSync;
   private readonly reviewReports: SqliteReviewReportStore;
   private readonly runtime: SqliteRuntimePersistence;
@@ -45,6 +47,7 @@ export class SqliteStore implements Store, RuntimePersistence {
   constructor(path: string, options: { seed?: boolean } = {}) {
     mkdirSync(dirname(path), { recursive: true });
     this.database = new DatabaseSync(path);
+    this.story = new SqliteStoryStore(this.database);
     this.reviewReports = new SqliteReviewReportStore(this.database);
     this.runtime = new SqliteRuntimePersistence(this.database);
     this.memoryFiles = new SqliteMemoryFileStore(this.database);

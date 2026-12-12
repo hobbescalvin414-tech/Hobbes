@@ -603,5 +603,21 @@ export const migrations: Migration[] = [
         project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE
       );
     `
+  },
+  {
+    version: 13,
+    sql: `
+      CREATE TABLE story_graphs (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('characters', 'plot')),
+        enabled INTEGER NOT NULL DEFAULT 0,
+        graph_json TEXT,
+        PRIMARY KEY (project_id, kind)
+      );
+      CREATE TABLE reader_state (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        state_json TEXT NOT NULL
+      );
+    `
   }
 ];
