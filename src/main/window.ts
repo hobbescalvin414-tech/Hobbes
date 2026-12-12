@@ -1,10 +1,23 @@
-import { BrowserWindow, shell } from "electron";
+import { app, BrowserWindow, screen, shell } from "electron";
 import { join } from "node:path";
 
+import { readFileSync, writeFileSync } from "node:fs";
+
+function readBounds(path: string) {
+  try {
+    const { x, y, width, height, maximized } = JSON.parse(readFileSync(path, "utf8"));
+    if ([x, y, width, height].every(Number.isInteger) && screen.getAllDisplays().some(({ workArea: area }) =>
+      x + width > area.x + 120 && x < area.x + area.width - 120 && y >= area.y - 8 && y < area.y + area.height - 60
+    )) return { x, y, width, height, maximized: !!maximized };
+  } catch { /* First launch uses the default size. */ }
+  return { width: 1280, height: 820, maximized: false };
+}
+
 export function createWindow(): BrowserWindow {
+  const path = join(app.getPath("userData"), "window.json");
+  const { maximized, ...bounds } = readBounds(path);
   const window = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    ...bounds,
     minWidth: 960,
     minHeight: 640,
     show: false,
@@ -19,7 +32,21 @@ export function createWindow(): BrowserWindow {
     }
   });
 
-  window.once("ready-to-show", () => window.show());
+  window.once("ready-to-show", () => {
+    if (maximized) window.maximize();
+    window.show();
+  });
+  window.on("close", () => {
+    try {
+      writeFileSync(path, JSON.stringify({ ...window.getNormalBounds(), maximized: window.isMaximized() }));
+    } catch { /* Window preferences must not block closing. */ }
+  });
+  window.webContents.on("before-input-event", (event, input) => {
+    if (input.key === "F11" && input.type === "keyDown") {
+      event.preventDefault();
+      if (!input.isAutoRepeat) window.setFullScreen(!window.isFullScreen());
+    }
+  });
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("https://")) {
       void shell.openExternal(url);

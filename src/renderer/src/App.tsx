@@ -181,6 +181,7 @@ export function App(): React.JSX.Element {
     setFocusedAnnotationId(null);
     setAnnotationPositions({});
     setSidebarOpen(false);
+    setSidebarTab("tools");
     setTrashOpen(false);
     setTrashedDocuments([]);
     setTrashedAnnotations([]);
@@ -267,12 +268,13 @@ export function App(): React.JSX.Element {
   const documentIds = data?.documents.map((document) => document.id).join("|") ?? "";
   const annotations = useMemo(() => data?.annotations.filter((item) => item.documentId === activeId) ?? [], [activeId, data?.annotations]);
   const counts = useMemo(() => {
-    if (!data) return { active: 0, total: 0 };
+    if (!data) return { active: 0, total: 0, selected: 0 };
     return {
+      selected: selection ? countManuscriptWords(selection.quote) : 0,
       active: activeId ? wordCounts[activeId] ?? 0 : 0,
       total: data.documents.reduce((sum, document) => sum + (wordCounts[document.id] ?? 0), 0)
     };
-  }, [activeId, data, wordCounts]);
+  }, [activeId, data, wordCounts, selection]);
   const openedMemory = memoryRefresh.current;
   const refreshMemory = () => { void openedMemory?.refresh().catch(() => undefined); };
   const story = useStorySession(
@@ -340,10 +342,13 @@ export function App(): React.JSX.Element {
         .map((document) => ({ document, element: window.document.getElementById(`document-${document.id}`) }))
         .filter((item): item is { document: Document; element: HTMLElement } => item.element !== null);
       if (sections.length === 0) return;
-      const threshold = window.innerHeight * 0.3;
+      const bottom = window.scrollY > 0 && window.innerHeight + window.scrollY >= window.document.documentElement.scrollHeight - 2;
+      const threshold = bottom ? window.innerHeight : window.innerHeight * 0.3;
       const visible = sections.reduce((current, candidate) =>
         candidate.element.getBoundingClientRect().top <= threshold ? candidate : current
       , sections[0]);
+      const focused = window.document.activeElement?.closest(".chapter-section");
+      if (focused && !window.getSelection()?.isCollapsed && focused.getBoundingClientRect().bottom > 0) return;
       setActiveId((current) => {
         if (current === visible.document.id) return current;
         setSelection(null);
@@ -418,6 +423,7 @@ export function App(): React.JSX.Element {
   };
   const addAnnotation = (annotation: Annotation): void => setData((current) => current ? { ...current, annotations: [...current.annotations, annotation] } : current);
   return <>{modelSettingsPanel}<WritingScreen
+    key={data.project.id}
     data={data}
     active={active}
     annotations={annotations}
@@ -450,14 +456,14 @@ export function App(): React.JSX.Element {
     onOpenDeveloper={() => setDeveloperOpen(true)}
     onOpenModelSettings={() => setModelSettingsOpen(true)}
     onSelectDocument={(document) => {
-        if (document.id === activeId || projectTransition.current) return;
+        if (projectTransition.current) return;
         const token = openingToken.current;
         void queue?.flush(active.id).then(() => {
           if (!isCurrentProject(data.project.id, token)) return;
           setActiveId(document.id);
           setSelection(null);
           window.document.getElementById(`document-${document.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-        }).catch(() => undefined);
+        }).catch((cause) => setError(message(cause, "保存失败，暂时无法切换章节")));
     }}
     onCreateDocument={() => {
       if (projectTransition.current) return;
@@ -478,7 +484,11 @@ export function App(): React.JSX.Element {
         if (created) {
           setActiveId(created.id);
           setSelection(null);
-          requestAnimationFrame(() => window.document.getElementById(`document-${created.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+          requestAnimationFrame(() => {
+            const section = window.document.getElementById(`document-${created.id}`);
+            section?.scrollIntoView({ block: "start" });
+            section?.querySelector<HTMLInputElement>(".chapter-title")?.select();
+          });
         }
       }).catch((cause) => { if (isCurrentProject(data.project.id, token)) setError(message(cause, "无法新建章节")); });
     }}

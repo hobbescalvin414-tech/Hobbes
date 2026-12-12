@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { useWritingPlace } from "./useWritingPlace";
 import type { Annotation } from "../../../domain/annotation";
 import type { Document, DocumentContent } from "../../../domain/document";
 import type { EditorPreferences } from "../../../domain/preferences";
@@ -23,7 +24,7 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
   data: ProjectData;
   active: Document;
   annotations: Annotation[];
-  counts: { active: number; total: number };
+  counts: { active: number; total: number; selected: number };
   saveStatus: SaveStatus;
   saveLabel: string;
   preferences: EditorPreferences;
@@ -70,9 +71,12 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
   closing: boolean;
   children?: ReactNode;
 }): React.JSX.Element {
-  return <div inert={closing} aria-busy={closing} className={`app-shell mode-${data.project.manuscriptMode} font-${preferences.font} size-${preferences.fontSize} line-${preferences.lineHeight} width-${preferences.width}`} style={{ "--sidebar-width": sidebarOpen ? `${sidebarWidth}px` : "0px" } as React.CSSProperties}>
-    <ChapterNav
-      title={data.storyInfo.title || data.project.title}
+  const editors = useWritingPlace(data.project.id, active.id);
+  const [navHidden, setNavHidden] = useState(() => localStorage.getItem("hobbes.hideNav") === "true");
+  const title = data.storyInfo.title || data.project.title;
+  return <div inert={closing} aria-busy={closing} className={`app-shell ${navHidden ? "nav-hidden" : ""} mode-${data.project.manuscriptMode} font-${preferences.font} size-${preferences.fontSize} line-${preferences.lineHeight} width-${preferences.width}`} style={{ "--sidebar-width": sidebarOpen ? `${sidebarWidth}px` : "0px" } as React.CSSProperties}>
+    {!navHidden && <ChapterNav
+      title={title}
       mode={data.project.manuscriptMode}
       documents={data.documents}
       activeId={active.id}
@@ -81,11 +85,16 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
       onSelect={onSelectDocument}
       onCreate={onCreateDocument}
       onTrash={onTrashDocument}
-    />
+    />}
     <main className="writing-space">
       <WritingHeader
         manuscriptMode={data.project.manuscriptMode}
-        title={data.storyInfo.title}
+        title={title}
+        navHidden={navHidden}
+        onToggleNav={() => {
+          localStorage.setItem("hobbes.hideNav", String(!navHidden));
+          setNavHidden(!navHidden);
+        }}
         counts={counts}
         saveState={saveStatus.state}
         saveLabel={saveLabel}
@@ -94,6 +103,7 @@ export function WritingScreen({ data, active, annotations, counts, saveStatus, s
         onOpenTools={() => sidebarOpen ? onCloseSidebar() : onOpenSidebar("tools")}
       />
       <ManuscriptFlow
+        editors={editors}
         documents={data.documents}
         annotations={data.annotations}
         activeId={active.id}

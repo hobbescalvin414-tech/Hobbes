@@ -3,7 +3,8 @@ import StarterKit from "@tiptap/starter-kit";
 import { ParagraphNumbers } from "./ParagraphNumbers";
 import Placeholder from "@tiptap/extension-placeholder";
 import type { EditorView } from "@tiptap/pm/view";
-import { useEffect, useRef, useState } from "react";
+import type { Editors } from "../writing/useWritingPlace";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Annotation } from "../../../domain/annotation";
 import type { DocumentContent } from "../../../domain/document";
 import { fromEditorContent, toEditorContent } from "./content";
@@ -19,6 +20,8 @@ export function selectionPayload(selection: Selection): Selection {
 }
 
 type Props = {
+  editors: Editors;
+  documentId: string;
   content: DocumentContent;
   annotations: Annotation[];
   onChange(content: DocumentContent): void;
@@ -47,7 +50,7 @@ export function handleManuscriptTab(view: EditorView, event: KeyboardEvent): boo
   return true;
 }
 
-export function Editor({ content, annotations, onChange, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions }: Props): React.JSX.Element {
+export function Editor({ editors, documentId, content, annotations, onChange, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions }: Props): React.JSX.Element {
   const selection = useRef<Selection | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -67,6 +70,8 @@ export function Editor({ content, annotations, onChange, onSelection, onSaveTag,
         class: "manuscript",
         spellcheck: "true"
       },
+      scrollThreshold: { top: 85, right: 0, bottom: 72, left: 0 },
+      scrollMargin: { top: 110, right: 0, bottom: 155, left: 0 },
       handleKeyDown: handleManuscriptTab
     },
     onUpdate: ({ editor: nextEditor }) => {
@@ -85,6 +90,12 @@ export function Editor({ content, annotations, onChange, onSelection, onSaveTag,
       onSelection(selection.current);
     }
   });
+
+  useLayoutEffect(() => {
+    if (!editor) return;
+    editors.set(documentId, editor);
+    return () => { editors.delete(documentId); };
+  }, [editor, editors, documentId]);
 
   useEffect(() => {
     if (!editor || !wrap.current) return;

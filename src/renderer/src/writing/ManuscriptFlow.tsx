@@ -1,8 +1,10 @@
+import type { Editors } from "./useWritingPlace";
 import type { Annotation } from "../../../domain/annotation";
 import type { Document, DocumentContent } from "../../../domain/document";
 import { Editor, type Selection } from "../editor/Editor";
 
-export function ManuscriptFlow({ documents, annotations, activeId, manuscriptMode, recoveryKey, onActivate, onChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions }: {
+export function ManuscriptFlow({ editors, documents, annotations, activeId, manuscriptMode, recoveryKey, onActivate, onChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions }: {
+  editors: Editors;
   documents: Document[];
   annotations: Annotation[];
   activeId: string;
@@ -28,9 +30,16 @@ export function ManuscriptFlow({ documents, annotations, activeId, manuscriptMod
           placeholder="未命名章节"
           onFocus={() => onActivate(document.id)}
           onChange={(event) => onTitleChange(document.id, event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            editors.get(document.id)?.commands.focus("start");
+          }}
           onBlur={(event) => onTitleBlur(document.id, event.target.value)}
         />}
         <Editor
+          editors={editors}
+          documentId={document.id}
           key={recoveryKey(document)}
           content={document.content}
           annotations={documentAnnotations}
