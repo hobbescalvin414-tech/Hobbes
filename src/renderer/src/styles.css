@@ -1,14 +1,15 @@
 :root {
   color: #2b2925;
   background: #f6f2e9;
-  font-family: "Songti SC", STSong, SimSun, serif;
+  font-family: "STZhongsong", "华文中宋", "Songti SC", "Noto Serif SC", STSong, SimSun, serif;
   font-synthesis: none;
+  text-rendering: geometricPrecision;
 }
 
 * { box-sizing: border-box; }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: 32px; z-index: 40; -webkit-app-region: drag; }
 body { margin: 0; min-width: 900px; min-height: 100vh; }
-button, input, select, textarea { font: inherit; }
+button, input, select, textarea { font: inherit; text-rendering: inherit; }
 button { cursor: pointer; border: 0; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #8b6f3d; outline-offset: 2px; }
 button:disabled { cursor: default; opacity: 0.45; }
@@ -74,7 +75,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 .find-text input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; padding: 4px; }
 .find-text span { font-size: 12px; color: #766e60; margin: 0 8px; }
 .find-text button { width: 30px; height: 30px; border-radius: 6px; }
-.document-header h2 { margin: 4px 0 0; font-family: Georgia, "Songti SC", serif; font-size: 28px; font-weight: 500; }
+.document-header h2 { margin: 4px 0 0; font-size: 28px; font-weight: 500; }
 .eyebrow { margin: 0; }
 .save-state { padding: 0 3px; min-width: 44px; min-height: 16px; border-radius: 4px; color: #81796d; font-size: 12px; }
 .save-state.error { color: #a33b32; }
@@ -82,10 +83,9 @@ button:disabled { cursor: default; opacity: 0.45; }
 .sidebar-openers { display: flex; gap: 4px; }
 .sidebar-openers button { padding: 5px 8px; border-radius: 5px; color: #625b51; font-size: 12px; }
 .editor-wrap { position: relative; max-width: var(--manuscript-width, 760px); min-height: 70vh; margin: 0 auto; }
-.manuscript { min-height: 520px; outline: none; font-family: "STZhongsong", "华文中宋", "Songti SC", STSong, SimSun, serif; font-size: 19px; line-height: 1.95; }
+.manuscript { min-height: 520px; outline: none; font-size: 19px; line-height: 1.95; }
 .manuscript p.is-editor-empty:first-child::before { float: left; height: 0; color: #aaa196; content: attr(data-placeholder); pointer-events: none; }
 .font-system .manuscript { font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-.font-serif .manuscript { font-family: "STZhongsong", "华文中宋", "Songti SC", STSong, SimSun, serif; }
 .size-small .manuscript { font-size: 17px; }
 .size-large .manuscript { font-size: 21px; }
 .line-compact .manuscript { line-height: 1.7; }

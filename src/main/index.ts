@@ -32,6 +32,9 @@ import { createGraphTools } from "../runtime/graphTools";
 import type { StoryData, StoryTaskInput } from "../shared/story";
 import { DeveloperLog } from "./developerLog";
 
+// Use grayscale antialiasing so text doesn't depend on the monitor's subpixel layout.
+if (process.platform === "win32") app.commandLine.appendSwitch("disable-lcd-text");
+
 let closeStore: (() => void) | null = null;
 let stopRuntimeJournalCleanup: (() => void) | null = null;
 
