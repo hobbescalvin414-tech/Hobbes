@@ -1,6 +1,6 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import { DOMParser } from "@tiptap/pm/model";
-import StarterKit from "@tiptap/starter-kit";
+import { StarterKit } from "@tiptap/starter-kit";
 import JSZip from "jszip";
 import { SaxesParser } from "saxes";
 import { getDocumentText, type DocumentContent } from "../domain/document";
