@@ -1,4 +1,4 @@
-import type { ManuscriptMode, NewProject, ProjectData, ProjectSummary } from "../domain/project";
+import type { ManuscriptMode, NewProject, OpenedProject, ProjectData, ProjectSummary } from "../domain/project";
 import type { Store } from "../storage/Store";
 
 export class ProjectService {
@@ -19,11 +19,12 @@ export class ProjectService {
     return project;
   }
 
-  open(projectId?: string): ProjectData {
+  open(projectId?: string): OpenedProject {
     const resolved = projectId ?? this.store.getLastOpenedProjectId() ?? this.store.listProjects()[0]?.id;
     if (!resolved) throw new Error("Project not found");
     const project = this.store.getProject(resolved);
+    const recoveryDocumentIds = this.store.recoveryDocumentIds(resolved);
     this.store.setLastOpenedProjectId(resolved);
-    return project;
+    return { ...project, recoveryDocumentIds };
   }
 }

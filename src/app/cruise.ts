@@ -315,7 +315,7 @@ export class CruiseController {
     const settings = this.store.getCruiseSettings(projectId);
     if (settings.mode !== "quiet" || !this.modelAdmission(settings.confirmedAt)) return null;
     const state = this.store.getCruiseState(projectId);
-    return state.sessionRunCount < this.timing.maxRunsPerSession && !this.store.hasProjectRecovery(projectId) ? state : null;
+    return state.sessionRunCount < this.timing.maxRunsPerSession && this.store.recoveryDocumentIds(projectId).length === 0 ? state : null;
   }
 
   private saveState(projectId: string, status: CruiseStatus): void {

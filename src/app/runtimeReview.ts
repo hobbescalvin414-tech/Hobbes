@@ -40,7 +40,7 @@ export class RuntimeReviewService {
     if ([...requested].some((id) => !ordered.some((document) => document.id === id))) throw new Error("Review chapter does not belong to this project");
     const documents = scope === "full" ? ordered : ordered.filter((document) => requested.has(document.id));
     if (documents.length === 0) throw new Error("No manuscript to review");
-    if (ordered.some((document) => this.store.getDocumentRecovery(document.id))) {
+    if (this.store.recoveryDocumentIds(input.projectId).length) {
       throw new Error("Resolve manuscript recovery before starting review");
     }
     const targetDocuments = documents.map(({ id, title, revision }) => ({ id, title, revision }));

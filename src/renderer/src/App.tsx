@@ -35,11 +35,9 @@ import { cruiseErrorMessage } from "./cruise/cruiseError";
 type Screen = "booting" | "project-list" | "opening-project" | "writing" | "switching-project";
 
 async function openWithRecoveries(projectId: string) {
-  const project = await window.hobbes.openProject({ projectId });
-  const pending = await Promise.all(project.documents.map(async (document) =>
-    await window.hobbes.getDocumentRecovery({ projectId, documentId: document.id }) ? [document] : []
-  ));
-  return { project, recoveries: pending.flat() };
+  const { recoveryDocumentIds, ...project } = await window.hobbes.openProject({ projectId });
+  const pending = new Set(recoveryDocumentIds);
+  return { project, recoveries: project.documents.filter((document) => pending.has(document.id)) };
 }
 
 export function App(): React.JSX.Element {

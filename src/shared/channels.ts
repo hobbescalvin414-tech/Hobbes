@@ -12,7 +12,6 @@ export const channels = {
   cancelImport: "project:cancel-import",
   createProject: "project:create",
   saveDocument: "document:save",
-  getDocumentRecovery: "document-recovery:get",
   resolveDocumentRecovery: "document-recovery:resolve",
   createDocument: "document:create",
   renameDocument: "document:rename",

@@ -1,4 +1,4 @@
-import type { Document, DocumentContent, DocumentRecovery, SaveDocumentResult, TrashedDocument } from "../domain/document";
+import type { Document, DocumentContent, SaveDocumentResult, TrashedDocument } from "../domain/document";
 import type { ProjectStructureResult } from "../domain/project";
 import { DocumentRevisionConflict, type Store } from "../storage/Store";
 
@@ -21,16 +21,11 @@ export class DocumentService {
 
   get(id: string): Document | null { return this.store.getDocument(id); }
 
-  recovery(projectId: string, id: string): DocumentRecovery | null {
-    this.projectDocument(projectId, id);
-    return this.store.getDocumentRecovery(id);
-  }
   resolveRecovery(projectId: string, id: string, action: "use-recovery" | "discard-recovery", expectedRevision: number): Document {
-    this.projectDocument(projectId, id);
+    const current = this.projectDocument(projectId, id);
     const recovery = this.store.getDocumentRecovery(id);
     if (!recovery) throw new Error("Document recovery not found");
-    const document = action === "use-recovery" ? this.store.saveDocument(id, recovery.content, expectedRevision) : this.store.getDocument(id);
-    if (!document) throw new Error("Document not found");
+    const document = action === "use-recovery" ? this.store.saveDocument(id, recovery.content, expectedRevision) : current;
     this.store.deleteDocumentRecovery(id);
     return document;
   }

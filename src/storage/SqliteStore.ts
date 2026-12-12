@@ -320,10 +320,10 @@ export class SqliteStore implements Store, RuntimePersistence {
     return row ? documentRecoveryFromRow(row) : null;
   }
 
-  hasProjectRecovery(projectId: string): boolean {
-    return Boolean(this.database.prepare(`SELECT 1 FROM document_recovery r
+  recoveryDocumentIds(projectId: string): string[] {
+    return this.database.prepare(`SELECT r.document_id FROM document_recovery r
       JOIN documents d ON d.id = r.document_id
-      WHERE d.project_id = ? AND d.status = 'active' LIMIT 1`).get(projectId));
+      WHERE d.project_id = ? AND d.status = 'active'`).all(projectId).map((row) => row.document_id as string);
   }
 
   saveDocumentRecovery(documentId: string, baseRevision: number, content: DocumentContent): DocumentRecovery {

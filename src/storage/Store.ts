@@ -35,7 +35,7 @@ export interface Store extends ReviewReportStore {
   getDocument(id: string): Document | null;
   saveDocument(id: string, content: DocumentContent, expectedRevision: number): Document;
   getDocumentRecovery(documentId: string): DocumentRecovery | null;
-  hasProjectRecovery(projectId: string): boolean;
+  recoveryDocumentIds(projectId: string): string[];
   saveDocumentRecovery(documentId: string, baseRevision: number, content: DocumentContent): DocumentRecovery;
   deleteDocumentRecovery(documentId: string): void;
   listAnnotations(documentId: string): Annotation[];

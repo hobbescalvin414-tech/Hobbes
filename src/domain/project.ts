@@ -37,6 +37,8 @@ export type ProjectData = {
   memory: MemoryDirectorySnapshot;
 };
 
+export type OpenedProject = ProjectData & { recoveryDocumentIds: string[] };
+
 export type ProjectStructureResult = {
   project: Project;
   documents: Document[];

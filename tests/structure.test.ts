@@ -108,10 +108,10 @@ describe("project structure and StoryInfo", () => {
     const result = service.save(original.id, local, original.revision, original.content);
 
     expect(result).toMatchObject({ status: "recovered", document: { content: remote }, recovery: { content: local } });
-    expect(service.recovery(original.projectId, original.id)?.content).toEqual(local);
+    expect(store.getDocumentRecovery(original.id)?.content).toEqual(local);
     const resolved = service.resolveRecovery(original.projectId, original.id, "use-recovery", 2);
     expect(resolved).toMatchObject({ revision: 3, content: local });
-    expect(service.recovery(original.projectId, original.id)).toBeNull();
+    expect(store.getDocumentRecovery(original.id)).toBeNull();
   });
 
   it("keeps a divergent recovery snapshot across a SQLite restart", () => {

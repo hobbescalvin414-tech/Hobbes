@@ -38,12 +38,12 @@ describe("cruising foundation", () => {
     try {
       const project = store.getProject(store.listProjects()[0].id);
       const doc = project.documents[0];
-      expect(store.hasProjectRecovery(project.project.id)).toBe(false);
+      expect(store.recoveryDocumentIds(project.project.id)).toEqual([]);
       store.saveDocumentRecovery(doc.id, doc.revision, doc.content);
-      expect(store.hasProjectRecovery(project.project.id)).toBe(true);
-      expect(store.hasProjectRecovery("different-project")).toBe(false);
+      expect(store.recoveryDocumentIds(project.project.id)).toEqual([doc.id]);
+      expect(store.recoveryDocumentIds("different-project")).toEqual([]);
       store.deleteDocumentRecovery(doc.id);
-      expect(store.hasProjectRecovery(project.project.id)).toBe(false);
+      expect(store.recoveryDocumentIds(project.project.id)).toEqual([]);
     } finally { store.close(); }
   });
   it("never loads manuscript content to check save-time admission and resumes an eligible timer after a model refresh", async () => {

@@ -30,7 +30,6 @@ import {
   createProjectSchema,
   deleteTagSchema,
   editorPreferencesSchema,
-  getDocumentRecoverySchema,
   getMemorySchema,
   graphMaintenanceSchema,
   storyDataSchema,
@@ -208,10 +207,6 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
       if (document) services.cruise.noteSaveFailure(document.projectId, input.id);
       throw error;
     }
-  });
-  handle(channels.getDocumentRecovery, (value) => {
-    const input = getDocumentRecoverySchema.parse(value);
-    return services.document.recovery(input.projectId, input.documentId);
   });
   handle(channels.resolveDocumentRecovery, (value) => {
     const input = resolveDocumentRecoverySchema.parse(value);

@@ -137,7 +137,6 @@ const api: HobbesApi = {
   cancelImport: () => ipcRenderer.invoke(channels.cancelImport),
   createProject: (input) => ipcRenderer.invoke(channels.createProject, input),
   saveDocument: (input) => ipcRenderer.invoke(channels.saveDocument, input),
-  getDocumentRecovery: (input) => ipcRenderer.invoke(channels.getDocumentRecovery, input),
   resolveDocumentRecovery: (input) => ipcRenderer.invoke(channels.resolveDocumentRecovery, input),
   createDocument: (input) => ipcRenderer.invoke(channels.createDocument, input),
   renameDocument: (input) => ipcRenderer.invoke(channels.renameDocument, input),

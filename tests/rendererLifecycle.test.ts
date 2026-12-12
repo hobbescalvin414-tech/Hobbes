@@ -108,11 +108,10 @@ function fixture() {
     listProjects: vi.fn(async () => store.listProjects()), lastOpenedProject: vi.fn(async () => project.project.id),
     getEditorPreferences: vi.fn(async () => defaultEditorPreferences()),
     getDeveloperLog: vi.fn(async () => ({ available: false, events: [] })),
-    openProject: vi.fn(async ({ projectId }: { projectId: string }) => store.getProject(projectId)),
+    openProject: vi.fn(async ({ projectId }: { projectId: string }) => ({ ...store.getProject(projectId), recoveryDocumentIds: store.recoveryDocumentIds(projectId) })),
     createProject: vi.fn(async () => b),
     getCruiseSettings: vi.fn(async () => ({ settings: { mode: "off" }, disclosure: {} })),
     getCruiseStatus: vi.fn(async ({ projectId }: { projectId: string }) => ({ projectId })),
-    getDocumentRecovery: vi.fn(async ({ documentId }: { documentId: string }) => store.getDocumentRecovery(documentId)),
     resolveDocumentRecovery: vi.fn(async ({ projectId, documentId, action, expectedRevision }: {
       projectId: string; documentId: string; action: "use-recovery" | "discard-recovery"; expectedRevision: number;
     }) => documents.resolveRecovery(projectId, documentId, action, expectedRevision)),
@@ -150,13 +149,13 @@ describe("App project lifetimes", () => {
   it("waits for recovery checks before editing and allows deferring a choice until reopening", async () => {
     const { api, store, project } = fixture();
     const chapter = project.documents[0];
-    const backup = store.saveDocumentRecovery(chapter.id, chapter.revision, content("local"));
-    const check = deferred<typeof backup>();
-    api.getDocumentRecovery.mockReturnValueOnce(check.promise);
+    store.saveDocumentRecovery(chapter.id, chapter.revision, content("local"));
+    const check = deferred<Awaited<ReturnType<typeof api.openProject>>>();
+    api.openProject.mockReturnValueOnce(check.promise);
     await settle();
-    expect(api.getDocumentRecovery).toHaveBeenCalled();
+    expect(api.openProject).toHaveBeenCalled();
     expect(writing).toThrow("Element not found");
-    check.resolve(backup);
+    check.resolve({ ...project, recoveryDocumentIds: [chapter.id] });
     await settle();
     const dialog = () => find<Parameters<typeof RecoveryDialog>[0]>(render(App), RecoveryDialog);
     writing().onContentChange(chapter.id, content("blocked"));
@@ -193,7 +192,7 @@ describe("App project lifetimes", () => {
     expect(dialog().error).toBeNull();
     await dialog().onResolve("discard-recovery");
     expect(writing().closing).toBe(false);
-    expect(store.hasProjectRecovery(project.project.id)).toBe(false);
+    expect(store.recoveryDocumentIds(project.project.id)).toEqual([]);
     expect(writing().data.documents[0].content).toEqual(content("local"));
     expect(writing().data.documents[1]).toEqual(store.getDocument(project.documents[1].id));
   });
@@ -380,14 +379,14 @@ describe("App project lifetimes", () => {
     const trashed = store.listTrashedDocuments(project.project.id)[0];
     api.listTrashedDocuments.mockResolvedValue([trashed] as never);
     writing().onOpenTrash(); await settle();
-    const response = deferred<ProjectData>();
+    const response = deferred<ProjectData & { recoveryDocumentIds: string[] }>();
     api.openProject.mockReturnValue(response.promise);
     find<Parameters<typeof TrashDialog>[0]>(render(App), TrashDialog).onRestoreDocument(trashed);
     await settle();
     const snapshot = store.getProject(project.project.id);
     writing().onContentChange(project.documents[0].id, content("Kept during restore"));
     render(App); writing().onTitleChange(project.documents[0].id, "Kept title"); render(App);
-    response.resolve(snapshot); await settle();
+    response.resolve({ ...snapshot, recoveryDocumentIds: [] }); await settle();
     expect(writing().data.documents[0]).toMatchObject({ title: "Kept title", content: content("Kept during restore") });
     expect(writing().data.documents).toHaveLength(2);
   });

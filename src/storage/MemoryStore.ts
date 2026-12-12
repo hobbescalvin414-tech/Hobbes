@@ -286,8 +286,9 @@ export class MemoryStore implements Store {
     return recovery ? structuredClone(recovery) : null;
   }
 
-  hasProjectRecovery(projectId: string): boolean {
-    return this.documents.some((document) => document.projectId === projectId && document.status === "active" && this.recoveries.has(document.id));
+  recoveryDocumentIds(projectId: string): string[] {
+    return this.documents.filter((document) => document.projectId === projectId && document.status === "active" && this.recoveries.has(document.id))
+      .map((document) => document.id);
   }
 
   saveDocumentRecovery(documentId: string, baseRevision: number, content: DocumentContent): DocumentRecovery {

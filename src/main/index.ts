@@ -89,7 +89,7 @@ app.whenReady().then(async () => {
       setGraphMaintenance: graphs.setGraphMaintenance.bind(graphs),
       async run(projectId: string, input: StoryTaskInput, signal: AbortSignal) {
         signal.throwIfAborted();
-        if (store.hasProjectRecovery(projectId)) throw new Error("请先处理正文恢复。");
+        if (store.recoveryDocumentIds(projectId).length) throw new Error("请先处理正文恢复。");
         const snapshot = store.getProject(projectId);
         if (input.target === "reader") {
           await reader.start(runtime.capture(), snapshot, input.mode === "restart", signal);
@@ -105,7 +105,7 @@ app.whenReady().then(async () => {
     exportManuscript: async (input: ExportManuscriptInput) => {
       const project = store.getProject(input.projectId);
       const selected = input.documentIds ? new Set(input.documentIds) : null;
-      if (project.documents.some((document) => (!selected || selected.has(document.id)) && store.getDocumentRecovery(document.id))) {
+      if (store.recoveryDocumentIds(input.projectId).some((id) => !selected || selected.has(id))) {
         throw new Error("请先处理要导出正文的恢复内容，再导出稿件。");
       }
       return exportManuscript(project, input, {

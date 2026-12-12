@@ -2,9 +2,9 @@ import { z } from "zod";
 import type { ModelSettingsApi } from "./modelSettings";
 import type { Annotation, AuthorTag, TrashedAnnotation } from "../domain/annotation";
 import type { MemoryDirectorySnapshot } from "../domain/memoryFiles";
-import type { Document, DocumentContent, DocumentRecovery, SaveDocumentResult, TrashedDocument } from "../domain/document";
+import type { Document, DocumentContent, SaveDocumentResult, TrashedDocument } from "../domain/document";
 import type { EditorPreferences } from "../domain/preferences";
-import type { ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
+import type { OpenedProject, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
 import type { StoryInfo } from "../domain/storyInfo";
 import type { StuckActivityMessage, StuckDraft, StuckQuestion, StuckSaveResult } from "./stuck";
 import type { JsonValue } from "./json";
@@ -83,7 +83,6 @@ export const editorPreferencesSchema = z.object({
 }).strict();
 export const closeReadySchema = z.object({ quit: z.boolean().optional() }).strict().optional();
 
-export const getDocumentRecoverySchema = z.object({ projectId: idSchema, documentId: idSchema }).strict();
 export const resolveDocumentRecoverySchema = z.object({
   projectId: idSchema,
   documentId: idSchema,
@@ -226,12 +225,11 @@ export interface HobbesApi extends ModelSettingsApi {
   onReviewActivity(callback: (message: ReviewActivityMessage) => void): () => void;
   listProjects(): Promise<ProjectSummary[]>;
   lastOpenedProject(): Promise<string | null>;
-  openProject(input: z.input<typeof openProjectSchema>): Promise<ProjectData>;
+  openProject(input: z.input<typeof openProjectSchema>): Promise<OpenedProject>;
   previewImport(): Promise<ImportPreview | null>;
   cancelImport(): Promise<void>;
   createProject(input: z.input<typeof createProjectSchema>): Promise<ProjectData>;
   saveDocument(input: z.input<typeof saveDocumentSchema>): Promise<SaveDocumentResult>;
-  getDocumentRecovery(input: z.input<typeof getDocumentRecoverySchema>): Promise<DocumentRecovery | null>;
   resolveDocumentRecovery(input: z.input<typeof resolveDocumentRecoverySchema>): Promise<Document>;
   createDocument(input: z.input<typeof createDocumentSchema>): Promise<ProjectStructureResult>;
   renameDocument(input: z.input<typeof renameDocumentSchema>): Promise<ProjectStructureResult>;
