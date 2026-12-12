@@ -215,6 +215,9 @@ export type AccessScope =
   | "author-annotations:read"
   | "project-memory:read"
   | "project-memory:write"
+  | "reader:read"
+  | "graph:read"
+  | "graph:write"
   | "story-info:read"
   | "runtime-content:read"
   | "application-action:request";

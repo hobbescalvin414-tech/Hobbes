@@ -20,13 +20,18 @@
     "@tiptap/pm": "3.30.5",
     "@tiptap/react": "3.30.5",
     "@tiptap/starter-kit": "3.30.5",
+    "diff": "9.0.0",
     "docx": "9.7.1",
+    "dompurify": "3.5.1",
+    "jsdom": "31.2.0",
+    "mermaid": "12.4.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "zod": "4.5.2"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@types/jsdom": "30.0.0",
     "@types/node": "26.4.0",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.5",

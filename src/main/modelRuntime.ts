@@ -8,8 +8,11 @@ export class ModelRuntime {
     private readonly components: Omit<RuntimeComponents, "provider">
   ) {}
 
+  capture(): AgentRuntime {
+    return new AgentRuntime({ ...this.components, provider: this.provider() });
+  }
+
   start<Input, Result>(task: TaskProfile<Input, Result>, input: Input, project: ProjectContext): RuntimeHandle<Result> {
-    const provider = this.provider();
-    return new AgentRuntime({ ...this.components, provider }).start(task, input, project);
+    return this.capture().start(task, input, project);
   }
 }

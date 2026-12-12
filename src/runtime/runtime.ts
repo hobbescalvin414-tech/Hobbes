@@ -624,7 +624,6 @@ export class AgentRuntime {
     return [
       task.objective,
       ...task.instructions.map((section) => section.text),
-      "仅在有助于收集上下文、核验理解、追踪人物或叙事关系、或读取相关 Memory 时使用普通工具。不要仅为满足协议而调用无关工具。",
       `只能通过调用 ${task.primaryTerminal.name} 完成任务，并且必须单独调用这个主要结束工具。结果准备好后直接调用它，不要另行返回文字回答。`
     ].join("\n\n");
   }
