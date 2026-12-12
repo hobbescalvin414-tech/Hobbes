@@ -19,4 +19,4 @@ PowerShell 可用 `$env:npm_config_cache` 和 `$env:electron_config_cache` 指�
 
 在「模型与隐私」里选择模型，填写服务地址和凭据，点击「检测并保存」。桌面端支持 DeepSeek、OpenAI、Anthropic、Qwen 和 Doubao。使用 HTTPS 中转时，先确认服务地址可信。开启「唤醒 Hobbes」后，后台阅读会向该服务发送作品资料并产生费用。
 
-[项目文档](docs/README.md) 收录当前产品、技术设计和本轮开发范围。
+[项目文档](docs/README.md) 收录产品愿景、使用方式、技术设计和实现状态。
