@@ -4,7 +4,9 @@ Hobbes 是一个本地小说写作环境。正文始终在中心，作者需要�
 
 ## 在 Windows 上运行
 
-使用 Node.js 和 npm。本项目在 Windows x64 上使用 Node.js 26.13 和 npm 11.20。首次安装后，日常开发只需第二条命令。
+安装 Node.js 后，双击项目目录里的 `Hobbes.cmd` 即可启动。首次运行会安装依赖并构建，之后直接打开。更新源码后，运行 `npm.cmd run build` 刷新版本。
+
+开发时使用以下命令。本项目在 Windows x64 上使用 Node.js 26.13 和 npm 11.20。
 
 ```powershell
 npm.cmd ci
