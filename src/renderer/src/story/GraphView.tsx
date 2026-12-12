@@ -20,11 +20,12 @@ async function draw(source: string) {
   return { svg, edges: (diagram.db as FlowDB).getEdges() };
 }
 
-export function GraphView({ graph, documents }: { graph: StoryGraph; documents: Document[] }) {
+export function GraphView({ graph: latest, documents }: { graph: StoryGraph; documents: Document[] }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState("");
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState<StoryGraph | null>(null);
+  const graph = expanded ?? latest;
   const [hint, setHint] = useState("");
   const [query, setQuery] = useState("");
   const controls = useRef<{ zoom(factor: number): void; fit(): void; find(text: string): void } | null>(null);
@@ -57,6 +58,7 @@ export function GraphView({ graph, documents }: { graph: StoryGraph; documents: 
         setHint("");
       }
 
+      select(nodes.find(node => id(node) === selected) ?? null);
       const box = image.viewBox.baseVal;
       const full = { x: box.x, y: box.y, width: box.width, height: box.height };
       const point = (x: number, y: number) => new DOMPoint(x, y).matrixTransform(image.getScreenCTM()!.inverse());
@@ -110,7 +112,7 @@ export function GraphView({ graph, documents }: { graph: StoryGraph; documents: 
     view.close();
     if (open) view.showModal();
     else view.show();
-    setExpanded(open);
+    setExpanded(open ? graph : null);
   }
 
   function jump(documentId: string, paragraph: number) {

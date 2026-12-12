@@ -34,7 +34,7 @@ export function GraphPanel({ kind, story, documents }: { kind: GraphKind; story:
   if (!story.data) return null;
   const graph = story.data.graphs[kind];
   return <section className="story-panel">
-    {graph ? <GraphView key={graph.source} graph={graph} documents={documents} /> : (
+    {graph ? <GraphView key={kind} graph={graph} documents={documents} /> : (
       <p>首次生成需通读全文，费用较高。</p>
     )}
     <Maintenance story={story} target={kind} />
