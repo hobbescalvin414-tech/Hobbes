@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, AuthorTag, TrashedAnnotation } from "../../domain/annotation";
-import { getDocumentText, type Document, type DocumentContent, type DocumentRecovery, type TrashedDocument } from "../../domain/document";
+import { getDocumentText, type Document, type DocumentContent, type TrashedDocument } from "../../domain/document";
 import type { ProjectData, ProjectStructureResult, ProjectSummary } from "../../domain/project";
 import type { EditorPreferences } from "../../domain/preferences";
 import { defaultEditorPreferences } from "../../domain/preferences";
@@ -34,6 +34,14 @@ import { cruiseErrorMessage } from "./cruise/cruiseError";
 
 type Screen = "booting" | "project-list" | "opening-project" | "writing" | "switching-project";
 
+async function openWithRecoveries(projectId: string) {
+  const project = await window.hobbes.openProject({ projectId });
+  const pending = await Promise.all(project.documents.map(async (document) =>
+    await window.hobbes.getDocumentRecovery({ projectId, documentId: document.id }) ? [document] : []
+  ));
+  return { project, recoveries: pending.flat() };
+}
+
 export function App(): React.JSX.Element {
   const [screen, setScreen] = useState<Screen>("booting");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -57,7 +65,10 @@ export function App(): React.JSX.Element {
   const modelCruiseRequest = useRef(0);
   const registerModelClose = useCallback((close: ModelSettingsClose | null) => { modelCloseGuard.current = close; }, []);
   const [storyOpen, setStoryOpen] = useState(false);
-  const [recovery, setRecovery] = useState<{ value: DocumentRecovery; document: Document } | null>(null);
+  const [recoveries, setRecoveries] = useState<Document[]>([]);
+  const recovery = recoveries[0];
+  const [resolving, setResolving] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [trashedDocuments, setTrashedDocuments] = useState<TrashedDocument[]>([]);
   const [trashedAnnotations, setTrashedAnnotations] = useState<TrashedAnnotation[]>([]);
@@ -157,12 +168,12 @@ export function App(): React.JSX.Element {
     } : current),
     (id, status) => setSaveStates((current) => ({ ...current, [id]: status })),
     500,
-    (value, document) => setRecovery({ value, document })
+    (_value, document) => setRecoveries((items) => [...items, document])
   );
 
-  const applyProject = (project: ProjectData): void => {
+  const applyProject = (project: ProjectData, pending: Document[] = []): void => {
     setCruiseError(null);
-    const recoveryToken = ++openingToken.current;
+    const token = ++openingToken.current;
     trackMemory(project.project.id);
     saves.current?.dispose();
     const queue = makeQueue();
@@ -170,7 +181,9 @@ export function App(): React.JSX.Element {
     saves.current = queue;
     dataRef.current = project;
     pendingTitles.current.clear();
-    setRecovery(null);
+    setRecoveries(pending);
+    setResolving(false);
+    setRecoveryError(null);
     setSaveStates({});
     setTitleSave({ state: "saved" });
     setWordCounts(Object.fromEntries(project.documents.map((document) => [
@@ -201,17 +214,10 @@ export function App(): React.JSX.Element {
       window.hobbes.getCruiseSettings({ projectId: project.project.id }),
       window.hobbes.getCruiseStatus({ projectId: project.project.id })
     ]).then(([result, status]) => {
-      if (recoveryToken !== openingToken.current || dataRef.current?.project.id !== project.project.id) return;
+      if (!isCurrentProject(project.project.id, token)) return;
       setCruiseSettings(result.settings);
       setCruiseDisclosure(result.disclosure);
       receiveCruiseStatus(status);
-    }).catch(() => undefined);
-    void Promise.all(project.documents.map(async (document) => ({
-      document,
-      recovery: await window.hobbes.getDocumentRecovery({ projectId: project.project.id, documentId: document.id })
-    }))).then((items) => {
-      const found = items.find((item) => item.recovery);
-      if (recoveryToken === openingToken.current && found?.recovery) setRecovery({ value: found.recovery, document: found.document });
     }).catch(() => undefined);
   };
 
@@ -223,9 +229,9 @@ export function App(): React.JSX.Element {
     setScreen(data ? "switching-project" : "opening-project");
     setError(null);
     try {
-      await Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
-      const project = await window.hobbes.openProject({ projectId });
-      if (token === openingToken.current) applyProject(project);
+      await flushManuscript();
+      const { project, recoveries } = await openWithRecoveries(projectId);
+      if (token === openingToken.current) applyProject(project, recoveries);
     } catch (cause) {
       if (token !== openingToken.current) return;
       if (dataRef.current) {
@@ -247,8 +253,8 @@ export function App(): React.JSX.Element {
       setPreferences(prefs);
       setDeveloperAvailable(developer.available);
       if (lastOpened && items.some((project) => project.id === lastOpened)) {
-        const project = await window.hobbes.openProject({ projectId: lastOpened });
-        if (!cancelled) applyProject(project);
+        const { project, recoveries } = await openWithRecoveries(lastOpened);
+        if (!cancelled) applyProject(project, recoveries);
       } else {
         setScreen("project-list");
       }
@@ -397,14 +403,13 @@ export function App(): React.JSX.Element {
   const saveLabel = saveStatus.state === "saving" ? "保存中" : saveStatus.state === "error"
     ? saveStatus.error?.includes("revision conflict") ? "保存冲突" : "保存失败" : "已保存";
   const saveDocumentNow = async (documentId: string): Promise<void> => { if (!queue) throw new Error("Save queue unavailable"); await queue.flush(documentId); };
-  const saveNow = async (): Promise<void> => saveDocumentNow(active.id);
   const returnToProjects = async (): Promise<void> => {
     if (projectTransition.current) return;
     projectTransition.current = true;
     openingToken.current += 1;
     setScreen("switching-project");
     try {
-      await Promise.all([queue?.flushAll(), flushPendingTitle()]);
+      await flushManuscript();
       await window.hobbes.cancelCruise({ projectId: data.project.id });
       setProjects(await window.hobbes.listProjects());
       stuck.discard();
@@ -413,13 +418,14 @@ export function App(): React.JSX.Element {
       setScreen("project-list");
     } catch (cause) {
       setScreen("writing");
-      throw cause;
+      const report = recovery ? setRecoveryError : setError;
+      report(message(cause, "无法离开当前项目"));
     } finally {
       projectTransition.current = false;
     }
   };
   const changeContent = (documentId: string, content: DocumentContent): void => {
-    if (projectTransition.current || closeInFlight.current) return;
+    if (recovery || projectTransition.current || closeInFlight.current) return;
     setActiveId(documentId);
     setWordCounts((current) => ({ ...current, [documentId]: countManuscriptWords(getDocumentText(content)) }));
     setData((current) => current ? { ...current, documents: current.documents.map((item) => item.id === documentId ? { ...item, content } : item) } : current);
@@ -434,7 +440,7 @@ export function App(): React.JSX.Element {
     counts={counts}
     onSave={async () => {
       try {
-        await Promise.all([queue?.flushAll(), flushPendingTitle()]);
+        await flushManuscript();
         window.document.querySelector(".save-state")?.animate(
           [{ backgroundColor: "#ecdcb7" }, { backgroundColor: "transparent" }], 850
         );
@@ -457,8 +463,8 @@ export function App(): React.JSX.Element {
     story={story}
     reviewActivity={review}
     reviewPanel={<ReviewPanel session={review} documents={data.documents} manuscriptMode={data.project.manuscriptMode} />}
-    recoveryKey={(document) => `${document.id}:${recovery?.value.documentId === document.id ? recovery.value.updatedAt : "current"}`}
-    onBack={() => void returnToProjects().catch((cause) => setError(message(cause, "无法离开当前项目")))}
+    recoveryKey={(document) => `${document.id}:${recovery?.id === document.id ? "conflict" : "current"}`}
+    onBack={returnToProjects}
     onCruiseMode={(mode) => {
       if (mode === "quiet" && !cruiseSettings?.confirmedAt) {
         setCruiseConsentOpen(true);
@@ -482,8 +488,7 @@ export function App(): React.JSX.Element {
     onCreateDocument={() => {
       if (projectTransition.current) return;
       const token = openingToken.current;
-      void saveNow().then(async () => {
-        await flushPendingTitle();
+      void flushManuscript().then(async () => {
         const current = dataRef.current;
         if (!current || !isCurrentProject(current.project.id, token) || current.project.id !== data.project.id) return;
         const result = await window.hobbes.createDocument({ projectId: current.project.id, afterDocumentId: active.id, expectedStructureRevision: current.project.structureRevision });
@@ -518,7 +523,7 @@ export function App(): React.JSX.Element {
     onActivate={(documentId) => { setActiveId(documentId); setSelection(null); }}
     onContentChange={changeContent}
     onTitleChange={(documentId, title) => {
-      if (projectTransition.current || closeInFlight.current) return;
+      if (recovery || projectTransition.current || closeInFlight.current) return;
       setActiveId(documentId);
       pendingTitles.current.set(documentId, { projectId: data.project.id, documentId, title });
       setTitleSave({ state: "saving" });
@@ -564,7 +569,7 @@ export function App(): React.JSX.Element {
     }}
     onClearMemory={async () => { await openedMemory?.clear(data.memory); }}
     onQuit={() => requestClose(true)}
-    closing={closing || screen === "switching-project"}
+    closing={closing || screen === "switching-project" || !!recovery}
   >
     {exportOpen && <ExportDialog project={data} currentDocumentId={active.id} onClose={() => setExportOpen(false)} onExport={async (input) => {
       await flushForReading(input.projectId);
@@ -586,7 +591,6 @@ export function App(): React.JSX.Element {
       if (isCurrentProject(data.project.id, token)) setProjects(projects);
       return storyInfo;
     }} />}
-    {recovery && <RecoveryDialog onResolve={(action) => void resolveRecovery(action)} />}
     {trashOpen && <TrashDialog
       documents={trashedDocuments}
       annotations={trashedAnnotations}
@@ -621,7 +625,15 @@ export function App(): React.JSX.Element {
     {developerOpen && developerAvailable && <DeveloperPanel projectId={data.project.id} onClose={() => setDeveloperOpen(false)} />}
     {error ? <ErrorToast message={error} onDismiss={() => setError(null)} />
       : cruiseError ? <ErrorToast message={cruiseError} transient onDismiss={() => setCruiseError(null)} /> : null}
-  </WritingScreen></>;
+  </WritingScreen>
+    {recovery && <RecoveryDialog
+      title={data.project.manuscriptMode === "chapters" ? recovery.title || `第 ${data.documents.findIndex((item) => item.id === recovery.id) + 1} 章` : ""}
+      error={recoveryError}
+      busy={resolving || closing || screen === "switching-project"}
+      onBack={storyDirty.current ? undefined : returnToProjects}
+      onResolve={resolveRecovery}
+    />}
+  </>;
 
   function isCurrentProject(projectId: string, token: number): boolean {
     return token === openingToken.current && dataRef.current?.project.id === projectId;
@@ -686,15 +698,29 @@ export function App(): React.JSX.Element {
     }
   }
   async function resolveRecovery(action: "use-recovery" | "discard-recovery"): Promise<void> {
-    if (!recovery || !data || projectTransition.current) return;
+    if (!recovery || resolving || projectTransition.current) return;
     const token = openingToken.current;
-    const document = await window.hobbes.resolveDocumentRecovery({ projectId: data!.project.id, documentId: recovery.value.documentId, action, expectedRevision: recovery.document.revision });
-    if (!isCurrentProject(data.project.id, token)) return;
-    setData((current) => current ? { ...current, documents: current.documents.map((item) => item.id === document.id ? document : item) } : current);
-    setWordCounts((current) => ({ ...current, [document.id]: countManuscriptWords(getDocumentText(document.content)) }));
-    saves.current?.track(document);
-    setSaveStates((current) => ({ ...current, [document.id]: { state: "saved" } }));
-    setRecovery(null);
+    const { projectId, id, revision } = recovery;
+    setResolving(true);
+    setRecoveryError(null);
+    try {
+      const document = await window.hobbes.resolveDocumentRecovery({ projectId, documentId: id, action, expectedRevision: revision });
+      if (!isCurrentProject(projectId, token)) return;
+      saves.current?.track(document);
+      setData((current) => current ? {
+        ...current,
+        documents: current.documents.map((item) => item.id === id
+          ? { ...item, content: document.content, revision: document.revision, updatedAt: document.updatedAt }
+          : item)
+      } : current);
+      setWordCounts((current) => ({ ...current, [id]: countManuscriptWords(getDocumentText(document.content)) }));
+      setSaveStates((current) => ({ ...current, [id]: { state: "saved" } }));
+      setRecoveries((items) => items.slice(1));
+    } catch (cause) {
+      if (isCurrentProject(projectId, token)) setRecoveryError(message(cause, "恢复失败，请重试。"));
+    } finally {
+      if (isCurrentProject(projectId, token)) setResolving(false);
+    }
   }
   async function openTrash(): Promise<void> {
     if (!data || projectTransition.current) return;
@@ -716,7 +742,7 @@ export function App(): React.JSX.Element {
     const token = openingToken.current;
     if (!data || projectTransition.current || data.project.manuscriptMode !== "chapters" || data.documents.length <= 1) return;
     try {
-      await Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
+      await flushManuscript();
       const current = dataRef.current;
       if (!current || !isCurrentProject(data.project.id, token)) return;
       const previousIndex = data.documents.findIndex((item) => item.id === document.id);
@@ -777,7 +803,7 @@ export function App(): React.JSX.Element {
     const token = openingToken.current;
     setTrashBusyId(document.id);
     try {
-      await Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
+      await flushManuscript();
       const current = dataRef.current;
       if (!current || !isCurrentProject(data.project.id, token)) return;
       await window.hobbes.restoreDocument({
@@ -842,7 +868,7 @@ export function App(): React.JSX.Element {
     setError(null);
     void (async () => {
       try {
-        await Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
+        await flushManuscript();
         await window.hobbes.closeReady({ quit: quitAfterSave.current });
       } catch (cause) {
         setError(message(cause, "内容保存失败，窗口仍保持打开。"));
@@ -852,12 +878,16 @@ export function App(): React.JSX.Element {
     })();
   }
 
+  async function flushManuscript(): Promise<void> {
+    await Promise.all([saves.current?.flushAll(), flushPendingTitle()]);
+  }
+
   async function flushForReading(projectId: string): Promise<void> {
     const queue = saves.current;
     const token = openingToken.current;
     if (!queue || projectTransition.current || dataRef.current?.project.id !== projectId) throw new Error("项目已切换，请重新打开操作。");
     if (storyDirty.current) throw new Error("请先保存或放弃故事信息的修改。");
-    await Promise.all([queue.flushAll(), flushPendingTitle()]);
+    await flushManuscript();
     if (saves.current !== queue || projectTransition.current || !isCurrentProject(projectId, token)) throw new Error("项目已切换，请重新打开操作。");
   }
 
@@ -881,24 +911,10 @@ export function App(): React.JSX.Element {
           const latest = dataRef.current;
           if (!latest || latest.project.id !== draft.projectId || result.project.structureRevision < latest.project.structureRevision) continue;
           result.documents.filter((document) => !latest.documents.some((local) => local.id === document.id)).forEach((document) => saves.current?.track(document));
-          const next = {
-            ...latest,
-            project: result.project,
-            documents: result.documents.map((item) => {
-              const local = latest.documents.find((document) => document.id === item.id);
-              const nextDraft = pendingTitles.current.get(item.id);
-              return {
-                ...(local ?? item),
-                order: item.order,
-                title: item.title,
-                ...(nextDraft?.projectId === draft.projectId && nextDraft.documentId === item.id
-                  ? { title: nextDraft.title }
-                  : {})
-              };
-            })
-          };
-          dataRef.current = next;
-          setData(next);
+          // The next rename needs the acknowledged revision before React renders.
+          dataRef.current = { ...latest, project: result.project };
+          const renamedId = pendingTitles.current.has(draft.documentId) ? undefined : draft.documentId;
+          setData((current) => current ? mergeStructure(current, result, renamedId) : current);
         } catch (cause) {
           if (dataRef.current?.project.id === draft.projectId && !pendingTitles.current.has(draft.documentId)) {
             pendingTitles.current.set(draft.documentId, draft);
@@ -926,14 +942,14 @@ function readSidebarWidth(): number {
 }
 
 /** Structure responses do not own the renderer's current manuscript or title drafts. */
-function mergeStructure(current: ProjectData, result: ProjectStructureResult): ProjectData {
+function mergeStructure(current: ProjectData, result: ProjectStructureResult, renamedId?: string): ProjectData {
   if (current.project.id !== result.project.id || result.project.structureRevision < current.project.structureRevision) return current;
   return {
     ...current,
     project: result.project,
     documents: result.documents.map((document) => {
       const local = current.documents.find((item) => item.id === document.id);
-      return local ? { ...local, order: document.order } : document;
+      return local ? { ...local, order: document.order, title: document.id === renamedId ? document.title : local.title } : document;
     })
   };
 }

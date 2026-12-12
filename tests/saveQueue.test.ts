@@ -21,6 +21,10 @@ function document(): Document {
   };
 }
 
+function success(document: Document): SaveDocumentResult {
+  return { status: "saved", document };
+}
+
 describe("DocumentSaveQueue", () => {
   it("accepts a compatible conflict retry and uses its canonical revision for later saves", async () => {
     const store = new MemoryStore();
@@ -62,30 +66,30 @@ describe("DocumentSaveQueue", () => {
     { revision: 1.5 }
   ])("keeps edits pending when a successful response does not identify the saved buffer: %j", async (invalid) => {
     const saved = vi.fn();
-    const save = vi.fn(async () => ({ ...document(), revision: 2, content: content("local"), ...invalid }));
+    const save = vi.fn(async () => success({ ...document(), revision: 2, content: content("local"), ...invalid }));
     const queue = new DocumentSaveQueue(save, saved, () => undefined, 60_000);
     queue.track(document());
     queue.change("chapter-1", content("local"));
     await expect(queue.flushAll()).rejects.toThrow();
     expect(saved).not.toHaveBeenCalled();
-    save.mockResolvedValue({ ...document(), revision: 2, content: content("local") });
+    save.mockResolvedValue(success({ ...document(), revision: 2, content: content("local") }));
     await queue.flushAll();
     expect(saved).toHaveBeenCalledOnce();
     queue.dispose();
   });
 
   it("serializes saves and never lets an older response replace newer content", async () => {
-    let releaseFirst: ((value: Document) => void) | undefined;
+    let releaseFirst: ((value: SaveDocumentResult) => void) | undefined;
     const calls: Array<{ content: DocumentContent; expectedRevision: number }> = [];
     const savedContent: DocumentContent[] = [];
     const save = vi.fn(({ content: next, expectedRevision }) => {
       calls.push({ content: next, expectedRevision });
       if (calls.length === 1) {
-        return new Promise<Document>((resolve) => {
+        return new Promise<SaveDocumentResult>((resolve) => {
           releaseFirst = resolve;
         });
       }
-      return Promise.resolve({ ...document(), content: next, revision: expectedRevision + 1 });
+      return Promise.resolve(success({ ...document(), content: next, revision: expectedRevision + 1 }));
     });
     const queue = new DocumentSaveQueue(save, (_saved, latest) => savedContent.push(latest), () => undefined, 60_000);
     queue.track(document());
@@ -94,7 +98,7 @@ describe("DocumentSaveQueue", () => {
 
     queue.change("chapter-1", content("second"));
     expect(save).toHaveBeenCalledTimes(1);
-    releaseFirst?.({ ...document(), content: content("first"), revision: 2 });
+    releaseFirst?.(success({ ...document(), content: content("first"), revision: 2 }));
     await flushing;
 
     expect(calls).toEqual([
@@ -108,7 +112,7 @@ describe("DocumentSaveQueue", () => {
     const events: string[] = [];
     const save = vi.fn(async ({ content: next, expectedRevision }) => {
       events.push("save");
-      return { ...document(), content: next, revision: expectedRevision + 1 };
+      return success({ ...document(), content: next, revision: expectedRevision + 1 });
     });
     const queue = new DocumentSaveQueue(save, () => undefined, () => undefined, 60_000);
     queue.track(document());
@@ -134,17 +138,17 @@ describe("DocumentSaveQueue", () => {
   });
 
   it("waits for the latest queued edit before allowing a window close", async () => {
-    let releaseFirst: ((value: Document) => void) | undefined;
+    let releaseFirst: ((value: SaveDocumentResult) => void) | undefined;
     const writes: string[] = [];
     const save = vi.fn(({ content: next, expectedRevision }) => {
       const text = String((next.value as { content: Array<{ text: string }> }).content[0]?.text);
       writes.push(text);
       if (writes.length === 1) {
-        return new Promise<Document>((resolve) => {
+        return new Promise<SaveDocumentResult>((resolve) => {
           releaseFirst = resolve;
         });
       }
-      return Promise.resolve({ ...document(), content: next, revision: expectedRevision + 1 });
+      return Promise.resolve(success({ ...document(), content: next, revision: expectedRevision + 1 }));
     });
     const queue = new DocumentSaveQueue(save, () => undefined, () => undefined, 60_000);
     queue.track(document());
@@ -153,14 +157,14 @@ describe("DocumentSaveQueue", () => {
     queue.change("chapter-1", content("last"));
 
     expect(writes).toEqual(["first"]);
-    releaseFirst?.({ ...document(), content: content("first"), revision: 2 });
+    releaseFirst?.(success({ ...document(), content: content("first"), revision: 2 }));
     await closing;
 
     expect(writes).toEqual(["first", "last", "close"]);
   });
 
   it("refreshes a clean tracked document with its canonical reopened revision", async () => {
-    const save = vi.fn(async ({ content: next, expectedRevision }) => ({ ...document(), content: next, revision: expectedRevision + 1 }));
+    const save = vi.fn(async ({ content: next, expectedRevision }) => success({ ...document(), content: next, revision: expectedRevision + 1 }));
     const queue = new DocumentSaveQueue(save, () => undefined, () => undefined, 60_000);
     queue.track(document());
     queue.track({ ...document(), revision: 9, content: content("reopened") });
@@ -172,15 +176,15 @@ describe("DocumentSaveQueue", () => {
   });
 
   it("cancels timers and ignores late callbacks after disposal", async () => {
-    let release: ((value: Document) => void) | undefined;
+    let release: ((value: SaveDocumentResult) => void) | undefined;
     const saved = vi.fn();
     const state = vi.fn();
-    const queue = new DocumentSaveQueue(() => new Promise<Document>((resolve) => { release = resolve; }), saved, state, 60_000);
+    const queue = new DocumentSaveQueue(() => new Promise<SaveDocumentResult>((resolve) => { release = resolve; }), saved, state, 60_000);
     queue.track(document());
     queue.change("chapter-1", content("pending"));
     const flushing = queue.flush("chapter-1");
     queue.dispose();
-    release?.({ ...document(), revision: 2, content: content("pending") });
+    release?.(success({ ...document(), revision: 2, content: content("pending") }));
     await flushing;
 
     expect(saved).not.toHaveBeenCalled();

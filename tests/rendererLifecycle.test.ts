@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as React from "react";
 import type { ReactElement, ReactNode } from "react";
-import type { DocumentContent } from "../src/domain/document";
+import type { DocumentContent, SaveDocumentResult } from "../src/domain/document";
 import type { ProjectData } from "../src/domain/project";
 import { defaultEditorPreferences } from "../src/domain/preferences";
 import { MemoryStore } from "../src/storage/MemoryStore";
@@ -45,6 +45,8 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("../src/renderer/src/writing/WritingScreen", () => ({ WritingScreen: () => null }));
 
+import { DocumentService } from "../src/app/documentService";
+import { RecoveryDialog } from "../src/renderer/src/recovery/RecoveryDialog";
 import { ErrorToast } from "../src/renderer/src/ErrorToast";
 import { App } from "../src/renderer/src/App";
 import { WritingScreen } from "../src/renderer/src/writing/WritingScreen";
@@ -101,6 +103,7 @@ function fixture() {
   store.createDocument({ projectId: a.project.id, afterDocumentId: a.documents[0].id, expectedStructureRevision: a.project.structureRevision });
   const project = store.getProject(a.project.id);
   const b = store.createProject({ template: "single", projectTitle: "Synthetic B" });
+  const documents = new DocumentService(store);
   const api = {
     listProjects: vi.fn(async () => store.listProjects()), lastOpenedProject: vi.fn(async () => project.project.id),
     getEditorPreferences: vi.fn(async () => defaultEditorPreferences()),
@@ -109,11 +112,14 @@ function fixture() {
     createProject: vi.fn(async () => b),
     getCruiseSettings: vi.fn(async () => ({ settings: { mode: "off" }, disclosure: {} })),
     getCruiseStatus: vi.fn(async ({ projectId }: { projectId: string }) => ({ projectId })),
-    getDocumentRecovery: vi.fn(async () => null),
+    getDocumentRecovery: vi.fn(async ({ documentId }: { documentId: string }) => store.getDocumentRecovery(documentId)),
+    resolveDocumentRecovery: vi.fn(async ({ projectId, documentId, action, expectedRevision }: {
+      projectId: string; documentId: string; action: "use-recovery" | "discard-recovery"; expectedRevision: number;
+    }) => documents.resolveRecovery(projectId, documentId, action, expectedRevision)),
     onCloseRequested: noopSubscribe, onCruiseStatus: noopSubscribe, onStuckActivity: noopSubscribe, onReviewActivity: noopSubscribe,
     listReviewReports: vi.fn(async () => []),
     cancelCruise: vi.fn(async () => undefined), cancelStuck: vi.fn(async () => undefined), discardStuck: vi.fn(async () => undefined), cancelReview: vi.fn(async () => undefined),
-    saveDocument: vi.fn(async (input: { id: string; content: DocumentContent; expectedRevision: number }) => store.saveDocument(input.id, input.content, input.expectedRevision)),
+    saveDocument: vi.fn(async (input: { id: string; content: DocumentContent; expectedRevision: number; baseContent: DocumentContent }) => documents.save(input.id, input.content, input.expectedRevision, input.baseContent)),
     renameDocument: vi.fn(async (input: Parameters<MemoryStore["renameDocument"]>[0]) => store.renameDocument(input)),
     createDocument: vi.fn(async (input: Parameters<MemoryStore["createDocument"]>[0]) => store.createDocument(input)),
     getMemory: vi.fn(async () => project.memory),
@@ -141,6 +147,74 @@ afterEach(() => {
 });
 
 describe("App project lifetimes", () => {
+  it("waits for recovery checks before editing and allows deferring a choice until reopening", async () => {
+    const { api, store, project } = fixture();
+    const chapter = project.documents[0];
+    const backup = store.saveDocumentRecovery(chapter.id, chapter.revision, content("local"));
+    const check = deferred<typeof backup>();
+    api.getDocumentRecovery.mockReturnValueOnce(check.promise);
+    await settle();
+    expect(api.getDocumentRecovery).toHaveBeenCalled();
+    expect(writing).toThrow("Element not found");
+    check.resolve(backup);
+    await settle();
+    const dialog = () => find<Parameters<typeof RecoveryDialog>[0]>(render(App), RecoveryDialog);
+    writing().onContentChange(chapter.id, content("blocked"));
+    await dialog().onBack!();
+    await settle();
+    expect(api.saveDocument).not.toHaveBeenCalled();
+    const list = find<Parameters<typeof ProjectList>[0]>(render(App), ProjectList);
+    await list.onOpen(project.project.id);
+    await settle();
+    await dialog().onResolve("use-recovery");
+    expect(writing().data.documents[0].content).toEqual(content("local"));
+  });
+
+  it.each(["open", "save"])("handles every chapter conflict on %s and keeps failed resolutions retryable", async (when) => {
+    const { api, store, project } = fixture();
+    const dialog = () => find<Parameters<typeof RecoveryDialog>[0]>(render(App), RecoveryDialog);
+    if (when === "save") await settle();
+    for (const chapter of project.documents) {
+      if (when === "open") store.saveDocumentRecovery(chapter.id, chapter.revision, content("local"));
+      else {
+        store.saveDocument(chapter.id, content("remote"), chapter.revision);
+        writing().onContentChange(chapter.id, content("local"));
+      }
+    }
+    if (when === "save") await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(writing().closing).toBe(true);
+    expect(dialog().title).toBe("第 1 章");
+    api.resolveDocumentRecovery.mockRejectedValueOnce(new Error("retry"));
+    await dialog().onResolve("use-recovery");
+    expect(dialog().error).toBe("retry");
+    await dialog().onResolve("use-recovery");
+    expect(dialog().title).toBe("第 2 章");
+    expect(dialog().error).toBeNull();
+    await dialog().onResolve("discard-recovery");
+    expect(writing().closing).toBe(false);
+    expect(store.hasProjectRecovery(project.project.id)).toBe(false);
+    expect(writing().data.documents[0].content).toEqual(content("local"));
+    expect(writing().data.documents[1]).toEqual(store.getDocument(project.documents[1].id));
+  });
+
+  it("keeps a same-batch edit when a rename returns and flushes inactive chapters before creation", async () => {
+    const { api, project } = fixture();
+    await settle();
+    const [first, second] = project.documents;
+    const screen = writing();
+    screen.onTitleChange(first.id, "New title");
+    screen.onTitleBlur(first.id, "New title");
+    screen.onContentChange(second.id, content("same batch"));
+    await Promise.resolve();
+    await settle();
+    expect(writing().data.documents[1].content).toEqual(content("same batch"));
+    writing().onActivate(first.id);
+    writing().onCreateDocument();
+    await settle();
+    expect(api.saveDocument).toHaveBeenCalledBefore(api.createDocument);
+  });
+
   it.each(["content", "chapter"])("flags a saved %s change on the open reader without reloading the manuscript", async (kind) => {
     const { api, project } = fixture();
     await settle();
@@ -285,14 +359,14 @@ describe("App project lifetimes", () => {
 
   it("does not launch Stuck after cancellation while the App is flushing manuscript", async () => {
     const { api, project } = fixture(); await settle();
-    const saved = deferred<ProjectData["documents"][number]>(); api.saveDocument.mockReturnValue(saved.promise);
+    const saved = deferred<SaveDocumentResult>(); api.saveDocument.mockReturnValue(saved.promise);
     writing().onContentChange(project.documents[0].id, content("Synthetic selected text"));
     render(App);
     writing().onSelection(project.documents[0].id, { from: 1, to: 10, quote: "Synthetic" });
     render(App); writing().stuck.setDifficulty("Synthetic difficulty");
     const running = writing().stuck.start();
     render(App); writing().stuck.discard();
-    saved.resolve({ ...project.documents[0], content: content("Synthetic selected text"), revision: project.documents[0].revision + 1 });
+    saved.resolve({ status: "saved", document: { ...project.documents[0], content: content("Synthetic selected text"), revision: project.documents[0].revision + 1 } });
     await running; await settle();
     expect(api.startStuck).not.toHaveBeenCalled();
     expect(writing().stuck.question).toBeNull();

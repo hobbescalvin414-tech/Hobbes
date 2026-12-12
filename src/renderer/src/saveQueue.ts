@@ -23,7 +23,7 @@ export class DocumentSaveQueue {
       content: DocumentContent;
       expectedRevision: number;
       baseContent: DocumentContent;
-    }) => Promise<SaveDocumentResult | Document>,
+    }) => Promise<SaveDocumentResult>,
     private readonly onSaved: (document: Document, latestContent: DocumentContent) => void,
     private readonly onState: (id: string, status: SaveStatus) => void,
     private readonly delayMs = 500,
@@ -92,8 +92,7 @@ export class DocumentSaveQueue {
         entry.dirty = false;
         const content = entry.content;
         const expectedRevision = entry.revision;
-        const rawResult = await this.save({ id, content, expectedRevision, baseContent: entry.baseContent });
-        const result: SaveDocumentResult = "status" in rawResult ? rawResult : { status: "saved", document: rawResult };
+        const result = await this.save({ id, content, expectedRevision, baseContent: entry.baseContent });
         if (result.status === "recovered") {
           if (entry.dirty) continue;
           entry.revision = result.document.revision;
