@@ -109,12 +109,7 @@ export class RuntimeToolExecutor {
         const parsed = tool.input.parse(call.parsedInput);
         const context = { invocationId, requestId, signal, deadline: this.clock.now() + TOOL_DEADLINE_MS, project };
         const domain = await tool.validate?.(parsed, context);
-        if (signal.aborted) throw signal.reason;
-        if (signal.aborted) {
-          await this.settleCancelled([call], "cancelled", messages, trace, append, emit, invocationId);
-          await this.settleCancelled(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
-          throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
-        }
+        signal.throwIfAborted();
         if (domain && !domain.ok) {
           const result = this.error(call, domain.message, domain.code, domain.retryableByModel);
           messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "rejected" });
@@ -123,14 +118,9 @@ export class RuntimeToolExecutor {
           continue;
         }
         const rawOutput = await tool.run(parsed, context);
-        if (signal.aborted) throw signal.reason;
+        signal.throwIfAborted();
         const output = tool.output.parse(rawOutput);
         this.collectSourceVersions(output, sourceVersions);
-        if (signal.aborted) {
-          await this.settleCancelled([call], "cancelled", messages, trace, append, emit, invocationId);
-          await this.settleCancelled(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
-          throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
-        }
         const result: ToolResultMessage = {
           id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "ok",
           content: [{ type: "json", value: output as JsonValue }]
@@ -141,18 +131,12 @@ export class RuntimeToolExecutor {
       } catch (cause) {
         // The call already has a canonical result. A Journal/publication failure
         // must fail the Invocation, not turn a completed effect into a second result.
-        if (trace.some((entry) => entry.callId === call.callId) && !signal.aborted) throw cause;
+        if (trace.at(-1)?.callId === call.callId) {
+          signal.throwIfAborted();
+          throw cause;
+        }
         if (signal.aborted) {
-          if (trace.some((entry) => entry.callId === call.callId)) {
-            throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
-          }
-          const result: ToolResultMessage = {
-            id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "cancelled",
-            content: [{ type: "json", value: { error: { code: "cancelled", message: MODEL_TOOL_MESSAGES.cancelled } } }]
-          };
-          messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "cancelled" });
-          await append("tool/completed", result as unknown as JsonValue);
-          emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "cancelled" });
+          await this.settleCancelled([call], "cancelled", messages, trace, append, emit, invocationId);
           await this.settleCancelled(calls.slice(index + 1), "skipped", messages, trace, append, emit, invocationId);
           throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
         }

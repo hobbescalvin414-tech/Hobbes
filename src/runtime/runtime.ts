@@ -369,7 +369,6 @@ export class AgentRuntime {
           emit({ type: "protocol/repairing", invocationId, category: "missing-tool-call" });
           continue;
         }
-        if (calls.some((call) => call.toolName !== task.primaryTerminal.name)) toolTurns += 1;
         const terminalCalls = calls.filter((call) => call.toolName === task.primaryTerminal.name);
         if (terminalCalls.length > 0) {
           if (calls.length !== 1 || terminalCalls.length !== 1) {
@@ -435,8 +434,14 @@ export class AgentRuntime {
             }
           };
         }
+        if (requireTerminal) {
+          await this.toolExecutor.reject(calls, "收尾阶段只能调用主要结束工具。", messages, toolTrace, append, emit, invocationId);
+          emit({ type: "protocol/repairing", invocationId, category: "missing-terminal" });
+          continue;
+        }
         await this.toolExecutor.execute(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit);
-        if (toolTurns >= turnPolicy.maxToolTurns && !requireTerminal) {
+        toolTurns += 1;
+        if (toolTurns >= turnPolicy.maxToolTurns) {
           messages.push(this.terminalPreparation(task.primaryTerminal.name));
           requireTerminal = true;
           emit({ type: "protocol/repairing", invocationId, category: "terminal-preparation-threshold" });

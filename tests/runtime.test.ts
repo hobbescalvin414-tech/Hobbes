@@ -653,6 +653,28 @@ describe("AgentRuntime", () => {
     expect(JSON.stringify(provider.requests[16].messages)).toContain("停止探索");
   });
 
+  it("rejects previously granted tools during terminal repair without executing them", async () => {
+    const provider = new FakeProvider([
+      toolCallEvents("read", "read_context", { query: "lake" }),
+      toolCallEvents("late", "read_context", { query: "bell" }),
+      toolCallEvents("finish", "finish_test", { answer: "done" })
+    ]);
+    const tool = readTool();
+    const { runtime: agent } = runtime(provider, new MemoryExecutionJournal(), tool);
+    const profile = task();
+    profile.turns.maxToolTurns = 1;
+    profile.turns.maxTerminalAttempts = 2;
+
+    const outcome = await agent.start(profile, { topic: "x" }, project).result;
+
+    expect(tool.run).toHaveBeenCalledTimes(1);
+    expect(outcome.value.answer).toBe("done");
+    expect(provider.requests[2].tools).toEqual([]);
+    expect(provider.requests[2].messages).toContainEqual(
+      expect.objectContaining({ role: "tool", callId: "late", status: "rejected" })
+    );
+  });
+
   it("fails after three terminal-only responses omit the primary terminal call", async () => {
     const textOnly = (text: string): ProviderEvent[] => [
       { type: "response-start" },
