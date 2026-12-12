@@ -50,7 +50,7 @@ export function createProjectContextContributors(reader: ProjectContextReader): 
     }),
     contributor(PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput, async (input) => {
       const content = Object.fromEntries(
-        ["difficulty", "authorAnswer"].flatMap((key) => {
+        ["difficulty", "authorAnswer", "guidance"].flatMap((key) => {
           const value = stringField(input, key);
           return value ? [[key, value] as const] : [];
         })

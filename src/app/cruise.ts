@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import type { CruiseMode, CruiseStatus, CruiseStatusView, CruiseTaskState } from "../domain/cruise";
 import type { ProjectData } from "../domain/project";
-import { memoryMaintenanceTask } from "../runtime/cruiseTasks";
+import { maintenanceTask, memoryMaintenanceTask } from "../runtime/cruiseTasks";
+import type { GraphService } from "./graphService";
+import type { MaintenanceInput } from "../shared/story";
 import type { AgentRuntime } from "../runtime/runtime";
 import type { RuntimeActivityEvent } from "../runtime/types";
 import type { Store } from "../storage/Store";
@@ -324,7 +326,8 @@ export class CruiseController {
   private projectRuntimeActivity(projectId: string, event: RuntimeActivityEvent): void {
     if (event.type === "tool/requested" && event.activityKey === "project-memory.read") this.emit(this.view(projectId, "remembering"));
     else if (event.type === "tool/requested" && event.activityKey === "project-memory.stage") this.emit(this.view(projectId, "maintaining-memory"));
-    else if (event.type === "tool/requested" && ["manuscript.read", "manuscript.search", "manuscript.stats", "author-annotations.read", "story-info.read"].includes(event.activityKey ?? "")) this.emit(this.view(projectId, "reading"));
+    else if (event.type === "tool/requested" && event.activityKey === "graph.write") this.emit(this.view(projectId, "thinking"));
+    else if (event.type === "tool/requested" && ["manuscript.read", "manuscript.search", "manuscript.stats", "author-annotations.read", "story-info.read", "graph.read"].includes(event.activityKey ?? "")) this.emit(this.view(projectId, "reading"));
     else if (event.type === "provider/requested" || event.type === "context/compacting"
       || (event.type === "provider/progress" && (event.phase === "waiting" || event.phase === "reasoning"))) this.emit(this.view(projectId, "thinking"));
   }
@@ -364,44 +367,69 @@ function statusLabel(status: CruiseStatus): string {
   return status;
 }
 
-export function createMemoryMaintenanceCruiseTask(runtime: Pick<AgentRuntime, "start">, memory: MemoryService): CruiseTask {
+type Runtime = Pick<AgentRuntime, "start">;
+type Activity = (event: RuntimeActivityEvent) => void;
+
+export function createMemoryMaintenanceCruiseTask(runtime: Runtime, memory: MemoryService, graphs?: GraphService): CruiseTask {
   const version = Number(memoryMaintenanceTask.version);
   return {
     id: memoryMaintenanceTask.id,
     version,
     activity: "reading",
-    shouldRun(project, lastRun) { return lastRun?.taskVersion !== version || lastRun.lastSourceFingerprint !== sourceFingerprint(project); },
-    async run(project, signal, onActivity) {
-      const current = project.documents[0];
-      if (!current) return "no-change";
-      const handle = runtime.start(memoryMaintenanceTask, {}, {
-        projectId: project.project.id,
-        currentDocumentId: current.id,
-        currentDocumentRevision: current.revision,
-        structureRevision: project.project.structureRevision,
-        snapshot: project
-      });
-      memory.open({ invocationId: handle.invocationId, projectId: project.project.id, mode: "cruising", base: project.memory });
-      const unsubscribe = handle.subscribe(onActivity);
-      const cancel = (): void => handle.cancel("Cruising was cancelled");
-      if (signal.aborted) cancel(); else signal.addEventListener("abort", cancel, { once: true });
-      try {
-        let runtimeError: unknown;
-        try { await handle.result; } catch (cause) { runtimeError = cause; }
-        const completion = memory.takeCompletion(handle.invocationId);
-        if (completion?.status === "committed") return "succeeded";
-        if (completion?.status === "deferred") return "deferred";
-        if (completion?.status === "failed") return "failed";
-        if (runtimeError) throw runtimeError;
-        if (!completion && memory.hasAnyStaged(handle.invocationId, project.project.id)) return "deferred";
-        return "no-change";
-      } finally {
-        unsubscribe();
-        signal.removeEventListener("abort", cancel);
-        memory.close(handle.invocationId);
-      }
+    shouldRun(project, lastRun) {
+      return lastRun?.taskVersion !== version || lastRun.lastSourceFingerprint !== sourceFingerprint(project)
+        || !!graphs?.plan(project.project.id).missing.length;
+    },
+    run(project, signal, onActivity) {
+      return maintain(runtime, memory, graphs, project, signal, onActivity);
     }
   };
+}
+
+export async function runMaintenance(
+  runtime: Runtime, memory: MemoryService, graphs: GraphService, project: ProjectData,
+  input: MaintenanceInput, signal: AbortSignal, onActivity?: Activity
+): Promise<void> {
+  const status = await maintain(runtime, memory, graphs, project, signal, onActivity, input);
+  if (status === "failed" || status === "deferred") throw new Error("Memory 修改未保存。");
+}
+
+async function maintain(
+  runtime: Runtime, memory: MemoryService, graphs: GraphService | undefined, project: ProjectData,
+  signal: AbortSignal, onActivity?: Activity, input?: MaintenanceInput
+): ReturnType<CruiseTask["run"]> {
+  signal.throwIfAborted();
+  const projectId = project.project.id;
+  const current = project.documents[0];
+  if (!current) return "no-change";
+  const plan = graphs?.plan(projectId, input);
+  const task = plan ? maintenanceTask(plan) : memoryMaintenanceTask;
+  const handle = runtime.start(task, input?.guidance ? { guidance: input.guidance } : {}, {
+    projectId, currentDocumentId: current.id, currentDocumentRevision: current.revision,
+    structureRevision: project.project.structureRevision, snapshot: project
+  });
+  const { invocationId } = handle;
+  memory.open({ invocationId, projectId, mode: input ? "interactive" : "cruising", base: project.memory });
+  const workspace = plan ? graphs?.open(invocationId, projectId, plan) : undefined;
+  const unsubscribe = onActivity && handle.subscribe(onActivity);
+  const cancel = () => handle.cancel("Maintenance cancelled");
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    await handle.result;
+    signal.throwIfAborted();
+    if (workspace) graphs?.finish(workspace);
+    if (input && input.target !== "memory") return workspace?.committed.length ? "succeeded" : "no-change";
+    const completion = memory.takeCompletion(invocationId);
+    if (completion?.status === "committed" || workspace?.committed.length) return "succeeded";
+    if (completion?.status === "failed" || completion?.status === "deferred") return completion.status;
+    if (!completion && memory.hasAnyStaged(invocationId, projectId)) return "deferred";
+    return "no-change";
+  } finally {
+    unsubscribe?.();
+    signal.removeEventListener("abort", cancel);
+    graphs?.close(invocationId);
+    memory.close(invocationId);
+  }
 }
 
 export function sourceFingerprint(project: ProjectData): string {

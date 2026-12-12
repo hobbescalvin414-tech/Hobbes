@@ -17,6 +17,7 @@ export class MemoryService {
   }
 
   close(invocationId: string): void {
+    this.completed.delete(invocationId);
     this.workspaces.close(invocationId);
   }
 
@@ -74,7 +75,7 @@ export class MemoryService {
       const generation = workspace.generation();
       this.workspaces.close(invocationId);
       const result = { status: "no-changes" as const, generation, changedFiles: [] as string[] };
-      if (workspace.mode === "cruising") this.completed.set(invocationId, result);
+      this.completed.set(invocationId, result);
       return result;
     }
     let result;
@@ -82,7 +83,7 @@ export class MemoryService {
       result = this.store.commitMemoryChanges(input);
     } catch {
       const failed = workspace.failCommit();
-      if (workspace.mode === "cruising") this.completed.set(invocationId, failed);
+      this.completed.set(invocationId, failed);
       return failed;
     }
     if (result.status === "committed") {
@@ -90,7 +91,7 @@ export class MemoryService {
       // This also prevents a post-commit read from crossing the invocation's
       // immutable Memory snapshot boundary.
       this.workspaces.close(invocationId);
-      if (workspace.mode === "cruising") this.completed.set(invocationId, result);
+      this.completed.set(invocationId, result);
       return result;
     }
     let latest;
@@ -98,7 +99,7 @@ export class MemoryService {
       latest = this.store.getMemoryDirectory(projectId);
     } catch {
       const failed = workspace.failCommit();
-      if (workspace.mode === "cruising") this.completed.set(invocationId, failed);
+      this.completed.set(invocationId, failed);
       return failed;
     }
     const decision = workspace.rejectCommit(result, latest);
@@ -111,7 +112,7 @@ export class MemoryService {
           files: result.files,
           requiredNextAction: "resolve-memory-conflict" as const
         };
-    if (resolved.status === "deferred" && workspace.mode === "cruising") this.completed.set(invocationId, resolved);
+    if (resolved.status === "deferred") this.completed.set(invocationId, resolved);
     return resolved;
   }
 }

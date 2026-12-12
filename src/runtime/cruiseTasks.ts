@@ -1,12 +1,12 @@
 import { z } from "zod";
+import type { GraphPlan } from "../app/graphService";
+import type { GraphKind } from "../shared/story";
+import { graphReadGrant, graphWriteGrants } from "./graphTools";
 import { PROJECT_CONTEXT_CONTRIBUTOR_IDS } from "./projectContext";
 import { memoryInstructions, memoryToolGrants } from "./memoryInstructions";
 import { manuscriptReadingInstructions } from "./manuscriptInstructions";
 import { defineSchema } from "./schema";
 import type { TaskProfile, ToolGrant } from "./types";
-
-const inputSchema = defineSchema("1", z.object({}).strict());
-const resultSchema = defineSchema("1", z.object({}).strict());
 
 export type MemoryMaintenanceResult = Record<string, never>;
 
@@ -21,33 +21,68 @@ const readGrants: readonly ToolGrant[] = [
   grant("read_story_info", "story-info:read")
 ];
 
-export const memoryMaintenanceTask: TaskProfile<Record<string, never>, MemoryMaintenanceResult> = {
-  id: "cruise-memory-maintenance",
-  version: "2",
-  input: inputSchema,
-  objective: "安静地维护 Hobbes 对当前作品的整体 Memory。核对最新作者工作区，纠正、合并、删除或补充真正会在未来任务中有用的长期理解。",
-  instructions: [
-    { id: "scope", text: "这是一次有界的整体 Memory 维护。先检查 Memory 目录元数据并读取必要文件，再按需读取已保存的活动正文、StoryInfo 和活动作者批注。不要读取废稿、recovery、其他项目或未保存编辑缓冲。可以充分阅读与理解，只维护值得长期保留的信息。" },
-    { id: "maintenance", text: "整个任务属于一个 Invocation。可以在私有 workspace 中修改多个相关 Memory 文件，但必须通过一次原子 commit_memory_changes 提交。没有需要修改的内容时，调用 commit_memory_changes 得到 no-changes，然后结束。冲突被 deferred 或持久化失败时不要继续尝试。" },
-    { id: "no-todos", text: "绝对不要把待确认、待追问、以后询问作者、任务 TODO 或流程占位符保存进 Memory，也不要用“未决”“待定”等标题或分类保留这些内容。允许保存有具体内容和依据的不确定观察，但要在观察本身中说明不确定性。无法形成完整理解时宁可不写。" },
-    { id: "completion", text: "完成一次提交或明确 no-changes/deferred/failed 后，立即单独调用主要结束工具。不得自行循环、安排下一次任务或声称应用状态。" },
-    manuscriptReadingInstructions,
-    memoryInstructions
-  ],
-  context: {
-    contributors: [PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo],
-    availableSources: ["manuscript", "story-info", "author-annotations", "project-memory"]
-  },
-  tools: [...readGrants, ...memoryToolGrants()],
-  primaryTerminal: {
-    name: "finish_memory_maintenance",
-    description: "在 Memory 提交结果明确后结束这次有界维护调用。",
-    input: resultSchema
-  },
-  providerRequirements: ["native-tools", "required-tool-choice"],
-  activityMappingKey: "cruise-memory-maintenance",
-  turns: { maxToolTurns: 64, maxTerminalAttempts: 8, proseResponse: "finalize" }
+const labels = { characters: "人物关系图", plot: "情节图" };
+const graphGuide = {
+  characters: "人物关系图以人物为主，用短连线说明关系及变化。",
+  plot: "情节图以事件为主，展现故事如何讲述。可串联插叙、转折、呼应、伏笔、揭示及相关意象，不必按时间排序。"
 };
+
+function names(kinds: GraphKind[]) {
+  return kinds.map(kind => labels[kind]).join("和");
+}
+
+function goal({ mode, writable, missing }: GraphPlan) {
+  if (mode === "cruise") {
+    const first = missing.length ? `优先通读一遍作品，生成${names(missing)}。` : "";
+    const existing = writable.filter(kind => !missing.includes(kind));
+    const update = existing.length ? `按需查看并更新${names(existing)}，可以不改。` : "";
+    return `${first}结合最新正文、故事信息和作者批注整理项目 Memory。${update}`;
+  }
+  if (!writable.length) return "通读作品，结合故事信息和作者批注逐项核对 Memory，修正、合并或删除过时理解，补充遗漏。";
+  const target = names(writable);
+  return mode === "rebuild" || missing.length
+    ? `通读作品，从头构建${target}。`
+    : `通读作品，对照旧${target}补漏、修正和重组。`;
+}
+
+export function maintenanceTask(plan: GraphPlan): TaskProfile<{ guidance?: string }, MemoryMaintenanceResult> {
+  const writing = plan.writable.length > 0;
+  const cruise = plan.mode === "cruise";
+  return {
+    id: cruise ? "cruise-memory-maintenance" : "project-maintenance",
+    version: "3",
+    input: defineSchema("1", z.object({ guidance: z.string().optional() }).strict()),
+    objective: goal(plan),
+    instructions: [
+      ...(writing ? [{
+        id: "graph",
+        text: [
+          ...plan.writable.map(kind => graphGuide[kind]),
+          "依据正文和作者资料，使用 Mermaid flowchart，节点用短英文或数字 ID，中文标签加双引号。可用 subgraph 分组，可用 links 关联正文段落。",
+          "写完用 commit_graph_changes 一起提交。图和 Memory 各自提交，互不影响。"
+        ].join("")
+      }] : []),
+      manuscriptReadingInstructions,
+      memoryInstructions,
+      { id: "completion", text: "可按需读写 Memory，有修改用 commit_memory_changes 提交。整理完毕后单独调用结束工具。" }
+    ],
+    context: {
+      contributors: [PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo, ...(cruise ? [] : [PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput])],
+      availableSources: ["manuscript", "story-info", "author-annotations", "project-memory", "graph"]
+    },
+    tools: [...readGrants, ...memoryToolGrants(), graphReadGrant, ...(writing ? graphWriteGrants : [])],
+    primaryTerminal: {
+      name: cruise ? "finish_memory_maintenance" : "finish_maintenance",
+      description: "结束本次整理。",
+      input: defineSchema("1", z.object({}).strict())
+    },
+    providerRequirements: ["native-tools", "required-tool-choice"],
+    activityMappingKey: cruise ? "cruise-memory-maintenance" : "project-maintenance",
+    turns: { maxToolTurns: 64, maxTerminalAttempts: 8, proseResponse: "finalize" }
+  };
+}
+
+export const memoryMaintenanceTask = maintenanceTask({ mode: "cruise", writable: [], missing: [] });
 
 function grant(toolName: string, access: ToolGrant["access"][number]): ToolGrant {
   return { toolName, access: [access], allowedEffects: ["none"] };
