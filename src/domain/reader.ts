@@ -1,7 +1,7 @@
 import type { Document } from "./document";
 
-export type ReaderVersion = Pick<Document, "id" | "title" | "revision">;
-export type ReaderChapter = ReaderVersion & { text: string };
+export type ReaderVersion = Pick<Document, "id" | "revision">;
+export type ReaderChapter = ReaderVersion & { title: string; text: string };
 
 export type ReaderState = {
   notes: string;
@@ -11,8 +11,8 @@ export type ReaderState = {
 };
 
 export function readerChanged(versions: readonly ReaderVersion[], documents: readonly ReaderVersion[]): boolean {
-  return versions.length !== documents.length || versions.some(({ id, title, revision }, index) => {
+  return versions.length !== documents.length || versions.some(({ id, revision }, index) => {
     const current = documents[index];
-    return id !== current.id || title !== current.title || revision !== current.revision;
+    return id !== current.id || revision !== current.revision;
   });
 }

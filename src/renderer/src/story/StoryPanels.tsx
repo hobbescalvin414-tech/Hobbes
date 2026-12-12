@@ -46,7 +46,7 @@ export function ReaderPanel({ story }: { story: StorySession }) {
   const { reader } = story.data;
   return <section className="story-panel">
     {reader ? <p>{new Date(reader.readAt).toLocaleString("zh-CN")} · {reader.progress}
-      {reader.changed && <span> · 正文有更新</span>}
+      {story.changed && <span> · 正文有更新</span>}
     </p> : <p>只读正文，记下感受和猜测。</p>}
     {story.active ? <Running story={story} /> : <div className="story-actions">
       <button onClick={() => void story.run({ target: "reader", mode: "continue" })}>{reader ? "继续阅读" : "开始阅读"}</button>

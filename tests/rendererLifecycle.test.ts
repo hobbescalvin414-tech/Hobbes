@@ -117,6 +117,10 @@ function fixture() {
     renameDocument: vi.fn(async (input: Parameters<MemoryStore["renameDocument"]>[0]) => store.renameDocument(input)),
     createDocument: vi.fn(async (input: Parameters<MemoryStore["createDocument"]>[0]) => store.createDocument(input)),
     getMemory: vi.fn(async () => project.memory),
+    getStoryData: vi.fn(async (_id: string, section: string) => ({
+      section, reader: { changed: false, structureRevision: project.project.structureRevision,
+        versions: project.documents.map(({ id, revision }) => ({ id, revision })) }
+    })),
     listTrashedDocuments: vi.fn(async () => []), listTrashedTags: vi.fn(async () => []),
     restoreDocument: vi.fn(async (input: Parameters<MemoryStore["restoreDocument"]>[0]) => store.restoreDocument(input)),
     startStuck: vi.fn(async () => ({ sessionId: "session", recognition: "recognized", question: "question" }))
@@ -137,6 +141,27 @@ afterEach(() => {
 });
 
 describe("App project lifetimes", () => {
+  it.each(["content", "chapter"])("flags a saved %s change on the open reader without reloading the manuscript", async (kind) => {
+    const { api, project } = fixture();
+    await settle();
+    writing().onOpenSidebar("reader");
+    await settle();
+    expect(writing().story.changed).toBe(false);
+    const id = project.documents[0].id;
+    if (kind === "content") {
+      writing().onContentChange(id, content("雨停了。"));
+      expect(writing().story.changed).toBe(false);
+      await vi.advanceTimersByTimeAsync(500);
+    } else {
+      writing().onTitleChange(id, "雨后");
+      expect(writing().story.changed).toBe(false);
+      writing().onTitleBlur(id, "雨后");
+    }
+    await settle();
+    expect(writing().story.changed).toBe(true);
+    expect(api.getStoryData.mock.calls).toEqual([[project.project.id, "reader"]]);
+  });
+
   it("serializes project creation against opening another manuscript until creation finishes", async () => {
     const { api, project, b } = fixture();
     api.lastOpenedProject.mockResolvedValue(null as never);

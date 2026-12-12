@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import type { ProjectData } from "../../../domain/project";
+import { readerChanged } from "../../../domain/reader";
 import type { GraphKind, MaintenanceInput, StoryData, StoryTaskInput } from "../../../shared/story";
 import type { SidebarTab } from "../side/RightSidebar";
 import { presentStuckError } from "../stuck/presentation";
@@ -6,13 +8,14 @@ import { presentStuckError } from "../stuck/presentation";
 export type StorySession = ReturnType<typeof useStorySession>;
 
 export function useStorySession(
-  projectId: string | null,
+  project: ProjectData | null,
   tab: SidebarTab | null,
   lastCruise: string | undefined,
   flush: (projectId: string) => Promise<void>,
   refreshMemory: () => void,
   showError: (message: string) => void
 ) {
+  const projectId = project?.project.id;
   const [data, setData] = useState<StoryData | null>(null);
   const [active, setActive] = useState<StoryTaskInput["target"] | null>(null);
   const [guidance, setGuidance] = useState<Partial<Record<MaintenanceInput["target"], string>>>({});
@@ -80,5 +83,8 @@ export function useStorySession(
     }
   }
 
-  return { data, active, guidance, setGuidance, toggle, run, cancel };
+  const reader = tab === "reader" && data?.section === "reader" ? data.reader : null;
+  const changed = reader && project && (reader.changed || reader.structureRevision !== project.project.structureRevision
+    || readerChanged(reader.versions, project.documents));
+  return { data, changed, active, guidance, setGuidance, toggle, run, cancel };
 }

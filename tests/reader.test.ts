@@ -3,6 +3,36 @@ import { ReaderService } from "../src/app/reader";
 import { AgentRuntime, FakeProvider, toolCallEvents } from "../src/runtime";
 import { SqliteStore } from "../src/storage/SqliteStore";
 
+it.each(["legacy", "chapters"])("omits trashed titles and text when continuing a %s snapshot", async (format) => {
+  const store = new SqliteStore(":memory:");
+  try {
+    const snapshot = store.createProject({ template: "chapters", projectTitle: "续读" });
+    const current = snapshot.documents[0];
+    current.title = "雨后";
+    current.content.value = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "雨停了。" }] }] };
+    store.story.saveReader(snapshot.project.id, {
+      notes: "在等天晴。", readAt: "2026-01-01", progress: "已读",
+      manuscript: format === "legacy" ? "# 废弃章名\n废弃原文\n# 雨后\n乌云" : [
+        { id: "removed", title: "废弃章名", revision: 1, text: "废弃原文" },
+        { id: current.id, title: current.title, revision: 1, text: "乌云" }
+      ]
+    });
+    const reader = new ReaderService(store.story);
+    const provider = new FakeProvider([toolCallEvents("update", "save_reading_notes", { notes: "天晴了。" })]);
+    await reader.start(new AgentRuntime({
+      provider, tools: reader.tools, contextContributors: [reader.context], executionJournal: store
+    }), snapshot, false);
+    const messages = JSON.stringify(provider.requests[0].messages);
+    expect(messages).not.toMatch(/废弃章名|废弃原文/);
+    expect(messages).toContain("在等天晴。");
+    expect(messages).toContain("雨停了。");
+    if (format === "chapters") expect(messages).toContain("乌云");
+    expect(reader.get(snapshot)?.changed).toBe(false);
+  } finally {
+    store.close();
+  }
+});
+
 it("isolates reading pages, revisits edits and resets only the reader on restart", async () => {
   const store = new SqliteStore(":memory:");
   const snapshot = store.createProject({ template: "single", projectTitle: "作者私下的标题" });

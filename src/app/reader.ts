@@ -1,12 +1,12 @@
 import { diffArrays } from "diff";
 import { getDocumentText } from "../domain/document";
 import type { ProjectData } from "../domain/project";
-import type { ReaderChapter, ReaderVersion } from "../domain/reader";
+import type { ReaderChapter } from "../domain/reader";
 import { countManuscriptWords } from "../domain/wordCount";
 import { orderedDocuments } from "../runtime/projectContext/data";
 import { readerContext, readerNotesTool, readerTask } from "../runtime/readerTask";
 import type { AgentRuntime } from "../runtime/runtime";
-import type { ReaderNotes } from "../shared/story";
+import type { ReaderNotes, ReaderView } from "../shared/story";
 import type { StoryStore } from "../storage/StoryStore";
 
 function chapters(snapshot: ProjectData): ReaderChapter[] {
@@ -82,9 +82,13 @@ export class ReaderService {
     return { notes, readAt, progress, changed: hasChanges(manuscript, chapters(snapshot), snapshot.project.manuscriptMode === "chapters") };
   }
 
-  getWithVersions(snapshot: ProjectData): (ReaderNotes & { versions: ReaderVersion[] }) | null {
+  getWithVersions(snapshot: ProjectData): ReaderView | null {
     const reader = this.get(snapshot);
-    return reader && { ...reader, versions: snapshot.documents.map(({ id, title, revision }) => ({ id, title, revision })) };
+    return reader && {
+      ...reader,
+      structureRevision: snapshot.project.structureRevision,
+      versions: snapshot.documents.map(({ id, revision }) => ({ id, revision }))
+    };
   }
 
   async start(runtime: Pick<AgentRuntime, "start">, snapshot: ProjectData, restart: boolean, signal?: AbortSignal): Promise<void> {

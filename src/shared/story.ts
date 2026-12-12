@@ -16,10 +16,12 @@ export type ReaderNotes = {
   changed: boolean;
 };
 
+export type ReaderView = ReaderNotes & { versions: ReaderVersion[]; structureRevision: number };
+
 export type StoryData =
   | { section: "tools"; settings: Record<GraphKind, boolean>; hasMissingGraph: boolean }
   | { section: GraphKind; graph: StoryGraph | null }
-  | { section: "reader"; reader: (ReaderNotes & { versions: ReaderVersion[] }) | null };
+  | { section: "reader"; reader: ReaderView | null };
 
 export type MaintenanceInput = {
   target: GraphKind | "memory";

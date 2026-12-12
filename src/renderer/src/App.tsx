@@ -276,7 +276,7 @@ export function App(): React.JSX.Element {
   const openedMemory = memoryRefresh.current;
   const refreshMemory = () => { void openedMemory?.refresh().catch(() => undefined); };
   const story = useStorySession(
-    screen === "writing" ? data?.project.id ?? null : null,
+    screen === "writing" ? data : null,
     sidebarOpen ? sidebarTab : null,
     cruiseStatus?.lastCompletedAt,
     flushForReading,
