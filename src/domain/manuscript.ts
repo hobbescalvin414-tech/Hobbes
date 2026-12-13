@@ -134,6 +134,16 @@ export function codePointOffsetToUtf16Offset(text: string, offset: number): numb
   return characters.slice(0, offset).join("").length;
 }
 
+export function currentManuscript(content: DocumentContent) {
+  let text = "";
+  let hasStrikes = false;
+  visitManuscriptText(content, (part, struck) => {
+    if (struck) hasStrikes = true;
+    else text += part;
+  });
+  return { text, hasStrikes };
+}
+
 export function visitManuscriptText(content: DocumentContent, append: (text: string, struck: boolean) => void): void {
   visitText(objectValue(content.value), append);
 }

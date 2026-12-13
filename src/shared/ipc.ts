@@ -210,6 +210,8 @@ export const developerLogSnapshotSchema: z.ZodType<DeveloperLogSnapshot> = z.obj
   events: z.array(developerLogEventSchema)
 }).strict();
 
+export type WritingHeat = { day: string; level: number };
+
 export interface HobbesApi extends ModelSettingsApi {
   getStoryData(projectId: string, section: StoryData["section"]): Promise<StoryData>;
   setGraphMaintenance(projectId: string, kind: GraphKind, enabled: boolean): Promise<void>;
@@ -224,6 +226,7 @@ export interface HobbesApi extends ModelSettingsApi {
   cancelReview(input: { requestId: string }): Promise<void>;
   onReviewActivity(callback: (message: ReviewActivityMessage) => void): () => void;
   listProjects(): Promise<ProjectSummary[]>;
+  writingActivity(): Promise<WritingHeat[]>;
   lastOpenedProject(): Promise<string | null>;
   openProject(input: z.input<typeof openProjectSchema>): Promise<OpenedProject>;
   previewImport(): Promise<ImportPreview | null>;

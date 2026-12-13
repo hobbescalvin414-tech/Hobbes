@@ -6,6 +6,7 @@ export const channels = {
   testModelSettings: "model-settings:test",
   cancelModelTest: "model-settings:cancel-test",
   listProjects: "project:list",
+  writingActivity: "project:writing-activity",
   lastOpenedProject: "project:last-opened",
   openProject: "project:open",
   previewImport: "project:preview-import",

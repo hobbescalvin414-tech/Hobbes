@@ -1,5 +1,5 @@
 import { diffArrays } from "diff";
-import { visitManuscriptText } from "../domain/manuscript";
+import { currentManuscript } from "../domain/manuscript";
 import { orderedDocuments, type ProjectData } from "../domain/project";
 import type { ReaderChapter } from "../domain/reader";
 import { countManuscriptWords } from "../domain/wordCount";
@@ -11,12 +11,9 @@ import type { StoryStore } from "../storage/StoryStore";
 function readingCopy(snapshot: ProjectData) {
   let hasStrikes = false;
   const manuscript = orderedDocuments(snapshot).map(({ id, title, revision, content }) => {
-    let text = "";
-    visitManuscriptText(content, (part, struck) => {
-      if (struck) hasStrikes = true;
-      else text += part;
-    });
-    return { id, title, revision, text };
+    const current = currentManuscript(content);
+    hasStrikes ||= current.hasStrikes;
+    return { id, title, revision, text: current.text };
   });
   return { manuscript, hasStrikes };
 }

@@ -165,6 +165,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   handle(channels.listProjects, () => {
     return services.project.list();
   });
+  handle(channels.writingActivity, () => services.project.writingActivity());
   handle(channels.lastOpenedProject, () => {
     return services.project.lastOpened();
   });

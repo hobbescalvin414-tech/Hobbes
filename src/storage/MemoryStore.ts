@@ -8,6 +8,7 @@ import type { Project, ProjectData, ProjectStructureResult, ProjectSummary } fro
 import type { StoryInfo } from "../domain/storyInfo";
 import type { EditorPreferences } from "../domain/preferences";
 import { defaultEditorPreferences } from "../domain/preferences";
+import { localDay, writingScore, type WritingDay } from "../domain/writingActivity";
 import { countManuscriptWords } from "../domain/wordCount";
 import type { InvocationRecord } from "../domain/invocation";
 import type { CommitMemoryChangesInput, MemoryCommitResult, MemoryDirectorySnapshot } from "../domain/memoryFiles";
@@ -23,6 +24,7 @@ export class MemoryStore implements Store {
   private readonly annotations: Array<Annotation & { status: "active" | "trashed"; deletedAt?: string }> = [];
   private readonly invocations: InvocationRecord[] = [];
   private readonly memoryFiles = new InMemoryMemoryFileStore();
+  private readonly writing = new Map<string, Map<string, { baseline: DocumentContent; score: number }>>();
   private readonly recoveries = new Map<string, DocumentRecovery>();
   private readonly cruiseSettings = new Map<string, CruiseSettings>();
   private readonly cruiseStates = new Map<string, CruiseState>();
@@ -66,6 +68,12 @@ export class MemoryStore implements Store {
     });
     this.memoryFiles.initializeProject(project.id);
     this.initializeCruise(project.id, now);
+  }
+
+  writingActivity(): WritingDay[] {
+    return [...this.writing].reverse().map(([day, documents]) => ({
+      day, score: [...documents.values()].reduce((sum, entry) => sum + entry.score, 0)
+    })).filter(entry => entry.score > 0).slice(0, 371);
   }
 
   listProjects(): ProjectSummary[] {
@@ -274,9 +282,15 @@ export class MemoryStore implements Store {
     if (document.revision !== expectedRevision) {
       throw new DocumentRevisionConflict(expectedRevision, this.publicDocument(document));
     }
+    const now = new Date();
+    const day = localDay(now);
+    const documents = this.writing.get(day) ?? new Map();
+    const baseline = documents.get(id)?.baseline ?? document.content;
+    documents.set(id, { baseline, score: writingScore(baseline, content) });
+    this.writing.set(day, documents);
     document.content = structuredClone(content);
     document.revision += 1;
-    document.updatedAt = new Date().toISOString();
+    document.updatedAt = now.toISOString();
     this.projectFor(document.projectId).updatedAt = document.updatedAt;
     return this.publicDocument(document);
   }

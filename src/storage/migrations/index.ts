@@ -656,5 +656,18 @@ export const migrations: Migration[] = [
       FROM runtime_journal_events e, json_each(e.payload_json, '$.messages') m
       WHERE e.type = 'provider/requested';
     `
+  },
+  {
+    version: 15,
+    sql: `
+      CREATE TABLE writing_activity (
+        day TEXT NOT NULL,
+        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        baseline TEXT,
+        score REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, document_id)
+      );
+      CREATE INDEX writing_open_days ON writing_activity(day) WHERE baseline IS NOT NULL;
+    `
   }
 ];

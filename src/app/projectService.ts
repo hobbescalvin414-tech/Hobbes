@@ -8,6 +8,12 @@ export class ProjectService {
     return this.store.listProjects();
   }
 
+  writingActivity() {
+    return this.store.writingActivity().map(({ day, score }) => ({
+      day, level: score >= 1500 ? 4 : score >= 500 ? 3 : score >= 100 ? 2 : 1
+    }));
+  }
+
   lastOpened(): string | null {
     return this.store.getLastOpenedProjectId();
   }

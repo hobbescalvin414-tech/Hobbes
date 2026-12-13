@@ -12,6 +12,7 @@ import { emptyDocumentContent, getDocumentText, type Document, type DocumentCont
 import type { Project, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
 import type { StoryInfo } from "../domain/storyInfo";
 import type { EditorPreferences } from "../domain/preferences";
+import { localDay, writingScore, type WritingDay } from "../domain/writingActivity";
 import { countManuscriptWords } from "../domain/wordCount";
 import type { InvocationRecord } from "../domain/invocation";
 import { EMPTY_MEMORY_INDEX, memoryByteLength, type CommitMemoryChangesInput, type MemoryCommitResult, type MemoryDirectorySnapshot } from "../domain/memoryFiles";
@@ -62,6 +63,32 @@ export class SqliteStore implements Store, RuntimePersistence {
     } catch (error) {
       this.database.close();
       throw error;
+    }
+  }
+
+  writingActivity(): WritingDay[] {
+    this.updateWritingScores(localDay(new Date()), true);
+    return this.database.prepare(`
+      SELECT day, sum(score) AS score FROM writing_activity
+      GROUP BY day HAVING sum(score) > 0 ORDER BY day DESC LIMIT 371
+    `).all() as WritingDay[];
+  }
+
+  // Compare only on the project list or at day rollover, never on every autosave.
+  private updateWritingScores(day: string, includeToday = false) {
+    const rows = this.database.prepare(`
+      SELECT a.day, a.document_id, a.baseline, d.content_json
+      FROM writing_activity a JOIN documents d ON d.id = a.document_id
+      WHERE a.baseline IS NOT NULL AND a.day ${includeToday ? "<=" : "<"} ?
+    `).all(day);
+    if (!rows.length) return;
+    const update = this.database.prepare(`
+      UPDATE writing_activity SET score = ?, baseline = CASE WHEN day = ? THEN baseline END
+      WHERE day = ? AND document_id = ?
+    `);
+    for (const row of rows) {
+      const score = writingScore(JSON.parse(row.baseline as string), JSON.parse(row.content_json as string));
+      update.run(score, day, row.day, row.document_id);
     }
   }
 
@@ -298,9 +325,17 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   saveDocument(id: string, content: DocumentContent, expectedRevision: number): Document {
-    const now = new Date().toISOString();
+    const savedAt = new Date();
+    const now = savedAt.toISOString();
+    const day = localDay(savedAt);
     const json = JSON.stringify(content);
     return this.transaction(() => {
+      this.updateWritingScores(day);
+      this.database.prepare(`
+        INSERT INTO writing_activity (day, document_id, baseline)
+        SELECT ?, id, content_json FROM documents
+        WHERE id = ? AND NOT EXISTS (SELECT 1 FROM writing_activity WHERE day = ? AND document_id = ?)
+      `).run(day, id, day, id);
       const row = this.database.prepare(
         `UPDATE documents SET content_json = ?, revision = revision + 1, updated_at = ?
          WHERE id = ? AND revision = ? AND status = 'active' RETURNING *`

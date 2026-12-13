@@ -1,4 +1,5 @@
 import type { NewProject } from "../domain/project";
+import type { WritingDay } from "../domain/writingActivity";
 import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import type { Document, DocumentContent, DocumentRecovery, TrashedDocument } from "../domain/document";
 import type { ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
@@ -18,6 +19,7 @@ export class DocumentRevisionConflict extends Error {
 
 export interface Store extends ReviewReportStore {
   listProjects(): ProjectSummary[];
+  writingActivity(): WritingDay[];
   getProject(projectId: string): ProjectData;
   createProject(input: NewProject): ProjectData;
   createDocument(input: { projectId: string; afterDocumentId: string; expectedStructureRevision: number }): ProjectStructureResult;
