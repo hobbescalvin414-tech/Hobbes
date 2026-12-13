@@ -171,7 +171,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 .preference-option { width: 100%; padding: 7px 9px; color: #4f4940; text-align: left; }
 .preference-option.selected { background: #eee7db !important; color: #3f3931; font-weight: 600; }
 .project-list { min-height: 100vh; padding: 10vh 24px; background: #f6f2e9; }
-.project-list section { width: min(620px, 100%); margin: auto; }
+.project-list section { width: min(768px, 100%); margin: auto; }
 .project-row { display: flex; width: 100%; justify-content: space-between; margin: 10px 0; padding: 18px; background: #fffdf8; color: inherit; text-align: left; }
 .project-row:hover { background: #eee8dd; }
 .project-row span { color: #81796d; }

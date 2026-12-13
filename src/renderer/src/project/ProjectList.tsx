@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ManuscriptMode, ProjectSummary } from "../../../domain/project";
 import type { ImportPreview } from "../../../shared/ipc";
+import { WritingHeatmap } from "./WritingHeatmap";
 import "./projects.css";
 
 function relativeDate(value: string) {
@@ -40,6 +41,7 @@ export function ProjectList({ projects, error, onOpen, onCreate, onModelSettings
       <h1>Hobbes</h1>
       <button disabled={reading} onClick={() => void chooseFile()} title="Word (.docx) 或 Markdown (.md)">{reading ? "读取中…" : "导入作品"}</button>
     </header>
+    <WritingHeatmap />
     {projects.map((project) => <button className="project-row" key={project.id} disabled={reading} onClick={() => void onOpen(project.id)}>
       <strong>{project.novelTitle || project.projectTitle || "未命名项目"}</strong>
       <span title={new Date(project.updatedAt).toLocaleString("zh-CN")}>{project.manuscriptMode === "single" ? "全文" : "分章"} · {project.wordCount.toLocaleString()} 字 · {relativeDate(project.updatedAt)}</span>
