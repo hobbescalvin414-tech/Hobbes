@@ -59,7 +59,8 @@ class ChatReader implements ResponseReader {
     if (frame.usage) {
       const raw = object(frame.usage);
       const cached = raw.prompt_tokens_details ? object(raw.prompt_tokens_details).cached_tokens : undefined;
-      this.usage = usage(raw.prompt_tokens, raw.completion_tokens, cached);
+      const reasoning = raw.completion_tokens_details ? object(raw.completion_tokens_details).reasoning_tokens : undefined;
+      this.usage = usage(raw.prompt_tokens, raw.completion_tokens, { cacheRead: cached, reasoning });
     }
     if (!Array.isArray(frame.choices) || frame.choices.length > 1) fail();
     if (!frame.choices.length) return;

@@ -50,17 +50,16 @@ export type ToolResultMessage = {
   content: readonly ({ type: "json"; value: JsonValue } | TextBlock)[];
 };
 
-export type ProviderUsage = {
+export type ProviderUsageDelta = {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
-  providerRequests: number;
-};
-
-export type ProviderUsageDelta = Omit<ProviderUsage, "providerRequests"> & {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  reasoningTokens?: number;
 };
+
+export type ProviderUsage = ProviderUsageDelta & { providerRequests: number };
 
 export interface UsageAccumulator {
   addRequest(): void;

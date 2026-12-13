@@ -1,6 +1,16 @@
-import type { CostAccumulator, ProviderUsage, UsageAccumulator } from "./types";
+import type { CostAccumulator, ProviderUsage, ProviderUsageDelta, UsageAccumulator } from "./types";
 
-export function createUsageAccumulator(): UsageAccumulator {
+export function addTokens(total: ProviderUsage, delta: ProviderUsageDelta): void {
+  total.inputTokens += delta.inputTokens;
+  total.outputTokens += delta.outputTokens;
+  total.totalTokens += delta.totalTokens;
+  for (const key of ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] as const) {
+    if (delta[key] !== undefined) total[key] = (total[key] ?? 0) + delta[key];
+  }
+}
+
+export function createUsageAccumulator(): UsageAccumulator & { readonly reported: boolean } {
+  let reported = false;
   const value: ProviderUsage = {
     inputTokens: 0,
     outputTokens: 0,
@@ -8,11 +18,11 @@ export function createUsageAccumulator(): UsageAccumulator {
     providerRequests: 0
   };
   return {
+    get reported() { return reported; },
     addRequest() { value.providerRequests += 1; },
     addUsage(usage) {
-      value.inputTokens += usage.inputTokens;
-      value.outputTokens += usage.outputTokens;
-      value.totalTokens += usage.totalTokens;
+      reported = true;
+      addTokens(value, usage);
     },
     snapshot() { return { ...value }; }
   };

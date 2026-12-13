@@ -105,7 +105,9 @@ export class RuntimeToolExecutor {
         activityKey: tool.activity?.key,
         resourceScope: tool.activity?.resourceType
       });
-      await append("tool/requested", { callId: call.callId, toolName: call.toolName });
+      await append("tool/requested", { callId: call.callId, toolName: call.toolName, requestId });
+      const started = this.clock.now();
+      const timing = () => ({ requestId, durationMs: this.clock.now() - started });
       try {
         const parsed = tool.input.parse(call.parsedInput);
         const context = { invocationId, requestId, signal, deadline: this.clock.now() + TOOL_DEADLINE_MS, project };
@@ -114,7 +116,7 @@ export class RuntimeToolExecutor {
         if (domain && !domain.ok) {
           const result = this.error(call, domain.message, domain.code, domain.retryableByModel);
           messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "rejected" });
-          await append("tool/rejected", result as unknown as JsonValue);
+          await append("tool/rejected", result as unknown as JsonValue, timing());
           emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "rejected" });
           continue;
         }
@@ -127,7 +129,7 @@ export class RuntimeToolExecutor {
           content: [{ type: "json", value: output as JsonValue }]
         };
         messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "ok" });
-        await append("tool/completed", result as unknown as JsonValue);
+        await append("tool/completed", result as unknown as JsonValue, timing());
         emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "ok" });
       } catch (cause) {
         // The call already has a canonical result. A Journal/publication failure
@@ -151,7 +153,7 @@ export class RuntimeToolExecutor {
           content: [{ type: "json", value: { error } }]
         };
         messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "error" });
-        await append("tool/completed", result as unknown as JsonValue);
+        await append("tool/completed", result as unknown as JsonValue, timing());
         emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "error" });
       }
     }

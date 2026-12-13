@@ -186,7 +186,7 @@ describe("DeepSeekChatAdapter", () => {
       { choices: [{ delta: { tool_calls: [{ index: 0, id: "call-a", function: { name: "read_context", arguments: "{\"q\":" } }] }, finish_reason: null }] },
       { choices: [{ delta: { tool_calls: [{ index: 1, id: "call-b", function: { name: "read_context", arguments: "{\"q\":\"b\"}" } }] }, finish_reason: null }] },
       { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: "\"a\"}" } }] }, finish_reason: "tool_calls" }] },
-      { choices: [], usage: { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28, prompt_cache_hit_tokens: 4 } },
+      { choices: [], usage: { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28, prompt_cache_hit_tokens: 4, completion_tokens_details: { reasoning_tokens: 3 } } },
       "[DONE]"
     ));
     const adapter = new DeepSeekChatAdapter({ baseURL: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "secret", maxRetries: 0 }, fetcher);
@@ -204,7 +204,7 @@ describe("DeepSeekChatAdapter", () => {
       { type: "tool-arguments-delta", index: 2, raw: "{\"q\":\"b\"}" },
       { type: "tool-arguments-delta", index: 1, raw: "\"a\"}" }
     ]);
-    expect(events).toContainEqual({ type: "usage", usage: expect.objectContaining({ inputTokens: 20, outputTokens: 8, totalTokens: 28, cacheReadTokens: 4 }) });
+    expect(events).toContainEqual({ type: "usage", usage: expect.objectContaining({ inputTokens: 20, outputTokens: 8, totalTokens: 28, cacheReadTokens: 4, reasoningTokens: 3 }) });
     expect(events.at(-1)).toEqual({ type: "response-end", finishReason: "tool_calls" });
     expect(callContext.tracking.usage.providerRequests).toBe(1);
     const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));

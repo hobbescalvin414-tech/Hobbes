@@ -49,7 +49,8 @@ class ResponsesReader implements ResponseReader {
       if (response.usage) {
         const raw = object(response.usage);
         const cached = raw.input_tokens_details ? object(raw.input_tokens_details).cached_tokens : undefined;
-        this.usage = usage(raw.input_tokens, raw.output_tokens, cached);
+        const reasoning = raw.output_tokens_details ? object(raw.output_tokens_details).reasoning_tokens : undefined;
+        this.usage = usage(raw.input_tokens, raw.output_tokens, { cacheRead: cached, reasoning });
       }
       if (frame.type === "response.failed") throw providerError(response.error);
       if (frame.type !== "response.completed" || response.status !== "completed") {

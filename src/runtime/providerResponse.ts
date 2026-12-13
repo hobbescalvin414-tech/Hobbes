@@ -1,9 +1,8 @@
 import type { JsonValue } from "../shared/json";
 import { RuntimeError } from "./runtimeError";
-import { createCostAccumulator, createUsageAccumulator } from "./usage";
 import type {
   AssistantContentBlock, CanonicalMessage, CanonicalRequest, ProviderAdapter, ProviderEvent,
-  ProviderFinishReason, ProviderProgress, ProviderUsage, ToolCallBlock
+  ProviderFinishReason, ProviderProgress, ToolCallBlock, UsageAccumulator, CostAccumulator
 } from "./types";
 
 type ResponseBlock = {
@@ -17,26 +16,20 @@ type ResponseBlock = {
   ended: boolean;
 };
 
-type AssembledResponse = {
-  message: Extract<CanonicalMessage, { role: "assistant" }>;
-  usage: ProviderUsage;
-  estimatedCostUsd?: number;
-};
-
 export async function readProviderResponse(
   provider: ProviderAdapter,
   ids: { next(): string },
   request: CanonicalRequest,
   signal: AbortSignal,
+  usage: UsageAccumulator,
+  cost: CostAccumulator,
   onProgress: (progress: ProviderProgress) => void
-): Promise<AssembledResponse> {
+): Promise<Extract<CanonicalMessage, { role: "assistant" }>> {
   const blocks = new Map<number, ResponseBlock>();
   let finishReason: ProviderFinishReason | undefined;
   let responseId: string | undefined;
   let responseStarted = false;
   let responseEnded = false;
-  const usage = createUsageAccumulator();
-  const cost = createCostAccumulator();
   const stream = provider.stream(request, {
     invocationId: request.invocationId, requestId: request.requestId, attempt: 1, signal,
     resolvedCapabilities: provider.capabilities(request.model), usage, cost, onProgress
@@ -52,7 +45,7 @@ export async function readProviderResponse(
         continue;
       }
       if (event.type === "transport-error") {
-        throw transportError(event.error).withProviderDiagnostics(usage.snapshot(), cost.snapshotUsd());
+        throw transportError(event.error);
       }
       if (!responseStarted) {
         throw new RuntimeError("provider-contract", "Provider emitted response content before response-start");
@@ -72,7 +65,7 @@ export async function readProviderResponse(
       const cancelled = signal.reason instanceof RuntimeError
         ? signal.reason
         : new RuntimeError("cancelled", signal.reason instanceof Error ? signal.reason.message : "Invocation cancelled");
-      throw cancelled.withProviderDiagnostics(usage.snapshot(), cost.snapshotUsd());
+      throw cancelled;
     }
     throw cause;
   }
@@ -113,12 +106,8 @@ export async function readProviderResponse(
     callIds.add(call.callId);
   }
   return {
-    message: {
-      id: ids.next(), role: "assistant", content, completeness: "complete", stop: finishReason,
-      provider: { provider: provider.id, model: provider.model, responseId }
-    },
-    usage: usage.snapshot(),
-    estimatedCostUsd: cost.snapshotUsd()
+    id: ids.next(), role: "assistant", content, completeness: "complete", stop: finishReason,
+    provider: { provider: provider.id, model: provider.model, responseId }
   };
 }
 

@@ -149,10 +149,13 @@ export function tokens(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
 
-export function usage(input: unknown, output: unknown, cacheRead?: unknown, cacheWrite?: unknown): ProviderUsageDelta | undefined {
+export function usage(input: unknown, output: unknown, details: {
+  cacheRead?: unknown; cacheWrite?: unknown; reasoning?: unknown;
+}): ProviderUsageDelta | undefined {
   const i = tokens(input), o = tokens(output);
   if (i === undefined || o === undefined) return undefined;
-  const read = tokens(cacheRead), write = tokens(cacheWrite);
+  const read = tokens(details.cacheRead), write = tokens(details.cacheWrite), thought = tokens(details.reasoning);
   return { inputTokens: i, outputTokens: o, totalTokens: i + o,
-    ...(read !== undefined ? { cacheReadTokens: read } : {}), ...(write !== undefined ? { cacheWriteTokens: write } : {}) };
+    ...(read !== undefined ? { cacheReadTokens: read } : {}), ...(write !== undefined ? { cacheWriteTokens: write } : {}),
+    ...(thought !== undefined ? { reasoningTokens: thought } : {}) };
 }

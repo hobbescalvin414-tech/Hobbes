@@ -11,6 +11,7 @@ export class DeveloperLog implements TraceSink {
   private readonly listeners = new Set<Listener>();
 
   publish(event: RuntimeTraceEvent): void {
+    if (event.eventType === "provider/completed") return;
     this.record({
       occurredAt: event.occurredAt,
       source: "runtime",
@@ -85,7 +86,6 @@ function runtimeSummary(event: RuntimeTraceEvent): string {
   if (event.eventType === "invocation/started") return `Invocation 开始：${event.taskId}`;
   if (event.eventType === "invocation/completed") return `Invocation ${statusLabel(event.status)}`;
   if (event.eventType === "provider/requested") return "请求模型";
-  if (event.eventType === "provider/completed") return "模型响应完成";
   if (event.eventType === "tool/requested") return `调用工具：${event.toolName ?? "unknown"}`;
   if (event.eventType === "tool/completed") return `工具完成：${event.toolName ?? "unknown"}`;
   if (event.eventType === "context/compacted") return "上下文压缩完成";
@@ -104,7 +104,9 @@ function statusLabel(status?: string): string {
 
 function cleanDetail(event: RuntimeTraceEvent): Record<string, string | number | null> {
   const entries = Object.entries(event).filter(([key, value]) =>
-    !["eventId", "projectId", "invocationId", "requestId", "occurredAt", "eventType"].includes(key) && value !== undefined
+    ["taskId", "taskVersion", "provider", "model", "status", "toolName", "terminalName", "durationMs",
+      "sourceRevision", "promptVersion", "schemaVersion", "errorCode", "contentHash", "byteLength", "compactionCount"].includes(key)
+      && value !== undefined
   );
   return Object.fromEntries(entries) as Record<string, string | number | null>;
 }

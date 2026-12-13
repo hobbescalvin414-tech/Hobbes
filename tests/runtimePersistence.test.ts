@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExecutionJournalEvent } from "../src/runtime/types";
+import { AgentRuntime, FakeProvider, toolCallEvents } from "../src/runtime";
+import { readerContext, readerTask } from "../src/runtime/readerTask";
 import { SqliteStore } from "../src/storage/SqliteStore";
 import { migrations } from "../src/storage/migrations";
 
@@ -39,6 +41,40 @@ function event(
 }
 
 describe("runtime persistence", () => {
+  it("counts reported usage once across successful, truncated and unmetered requests", async () => {
+    const { store, path, projectId } = openStore();
+    const reply = toolCallEvents("finish", "save_reading_notes", { notes: "读完" });
+    const usage = { inputTokens: 20, outputTokens: 8, totalTokens: 28, cacheReadTokens: 5, cacheWriteTokens: 2, reasoningTokens: 3 };
+    const provider = new FakeProvider([
+      reply.map(event => event.type === "usage" ? { ...event, usage } : event),
+      reply.slice(0, -1),
+      [{ type: "transport-error", error: { code: "provider-network", message: "offline", retryable: false } }]
+    ]);
+    const runtime = new AgentRuntime({ provider, tools: [], contextContributors: [readerContext], executionJournal: store, auditLog: store });
+    const read = () => runtime.start(readerTask, { page: "雨落屋檐", notes: "" }, {
+      projectId, currentDocumentId: "chapter", currentDocumentRevision: 1
+    });
+    const first = read();
+    await first.result;
+    const audit = await store.readAudit(first.invocationId);
+    expect(audit.find(e => e.eventType === "provider/completed")).toMatchObject({
+      ...usage, requestKind: "task", providerRequests: 1, status: "succeeded"
+    });
+    expect(audit.at(-1)).toMatchObject(usage);
+    expect(JSON.stringify(audit)).not.toContain("雨落屋檐");
+    await expect(read().result).rejects.toMatchObject({ code: "provider-contract", providerUsage: { totalTokens: 15 } });
+    await expect(read().result).rejects.toMatchObject({ code: "provider-network" });
+    store.close();
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      expect(db.prepare("SELECT * FROM model_usage_daily").get()).toMatchObject({
+        requests: 3, attempts: 3, failed: 2, missing_usage: 1, total_tokens: 43, cache_read_tokens: 5, reasoning_tokens: 3
+      });
+      expect(db.prepare("SELECT source, content_bytes FROM model_context_items WHERE source = '本页'").get())
+        .toMatchObject({ source: "本页", content_bytes: expect.any(Number) });
+    } finally { db.close(); }
+  });
+
   it("persists ordered journal events and treats event IDs as idempotency keys", async () => {
     const { store, path, projectId } = openStore();
     const first = event(projectId, 1);
@@ -174,7 +210,7 @@ describe("runtime persistence", () => {
     store.close();
 
     const reopened = new DatabaseSync(path);
-    expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
+    expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 14 });
     expect(reopened.prepare("SELECT title, revision FROM documents WHERE id = 'document'").get())
       .toEqual({ title: "D", revision: 7 });
     reopened.close();
@@ -206,7 +242,7 @@ describe("runtime persistence", () => {
       store.close();
 
       const reopened = new DatabaseSync(path);
-      expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
+      expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 14 });
       expect(reopened.prepare("SELECT content_json, revision FROM documents WHERE id = 'legacy-document'").get())
         .toEqual({
           content_json: JSON.stringify({ schemaVersion: 1, value: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "preserved" }] }] } }),

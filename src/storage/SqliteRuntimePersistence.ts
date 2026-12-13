@@ -175,8 +175,9 @@ export class SqliteRuntimePersistence implements RuntimePersistence {
         provider, model, event_type, status, request_id, tool_name, terminal_name,
         content_hash, byte_length, token_length, source_revision, prompt_version,
         schema_version, duration_ms, input_tokens, output_tokens, total_tokens,
-        estimated_cost_usd, retry_count, compaction_count, error_code, occurred_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        estimated_cost_usd, retry_count, compaction_count, error_code, occurred_at,
+        cache_read_tokens, cache_write_tokens, reasoning_tokens, provider_requests, request_kind, first_content_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       event.eventId, event.invocationId, event.sequence, event.projectId, event.productSessionId ?? null,
       event.taskId, event.taskVersion, event.provider ?? null, event.model ?? null,
@@ -186,7 +187,8 @@ export class SqliteRuntimePersistence implements RuntimePersistence {
       event.schemaVersion ?? null, event.durationMs ?? null, event.inputTokens ?? null,
       event.outputTokens ?? null, event.totalTokens ?? null, event.estimatedCostUsd ?? null,
       event.retryCount ?? null, event.compactionCount ?? null, event.errorCode ?? null,
-      event.occurredAt
+      event.occurredAt, event.cacheReadTokens ?? null, event.cacheWriteTokens ?? null,
+      event.reasoningTokens ?? null, event.providerRequests ?? null, event.requestKind ?? null, event.firstContentMs ?? null
     );
   }
 
@@ -219,6 +221,12 @@ export class SqliteRuntimePersistence implements RuntimePersistence {
       inputTokens: row.input_tokens as number | null,
       outputTokens: row.output_tokens as number | null,
       totalTokens: row.total_tokens as number | null,
+      cacheReadTokens: row.cache_read_tokens as number | null,
+      cacheWriteTokens: row.cache_write_tokens as number | null,
+      reasoningTokens: row.reasoning_tokens as number | null,
+      providerRequests: row.provider_requests as number | null,
+      requestKind: row.request_kind as RuntimeAuditEvent["requestKind"] | null,
+      firstContentMs: row.first_content_ms as number | null,
       estimatedCostUsd: row.estimated_cost_usd as number | null,
       retryCount: row.retry_count as number | null,
       compactionCount: row.compaction_count as number | null,

@@ -23,6 +23,12 @@ Hobbes 读到的正文用 `<del>…</del>` 标记旧稿，段号、选区和搜�
 
 模型适配器处理各自的流式响应、推理续传、用量与错误。等待首个响应和等待后续数据分别计时。开始接收响应后不中途自动重放。运行日志保留七天，长期审计只记标识、版本、用量等元数据。持久成果自行保存所需来源。开发版的本机 DeepSeek 推理诊断可能包含作品内容，正式版不提供。
 
+### 用量分析
+
+本地 `userData/hobbes.sqlite` 的 `model_usage_daily` 按本地日期、项目、任务、服务商、模型和请求类型统计。只汇总 `runtime_audit_events` 的 `provider/completed`，避免重复计算任务总量。缓存读写和推理 token 分别属于输入和输出。未返回用量的请求计入 `missing_usage`。连接检测独立于项目。
+
+用 `invocation_id` 和 `request_id` 关联请求、工具与用量。`token_length` 是发送前估算，`input_tokens` 是服务商报告值。七天内可查 `runtime_journal_events` 的轮次、首段响应、工具调用和结束原因，`model_context_items` 按来源列出上下文内容的 JSON 字节数。前端不显示用量。
+
 ## 图与模拟读者
 
 Hobbes 可按需用 `read_graph` 查图。只有获准的巡航和图专项任务能用 `write_graph`、`edit_graph` 暂存对应图，整批编辑通过 Mermaid 解析后用 `commit_graph_changes` 一起提交。重新生成时隐藏目标旧图，允许查看本次暂存稿。

@@ -4,6 +4,7 @@ import { createJournalWriter } from "./journal";
 import { addVersions, InvocationEvidence } from "./runtimeEvidence";
 import { compactionRequest, readSummary, taskPrompt, taskRequest } from "./providerRequest";
 import { readProviderResponse } from "./providerResponse";
+import { addTokens, createCostAccumulator, createUsageAccumulator } from "./usage";
 import { fitInitialManuscriptRequest } from "./manuscriptRequest";
 import { ContextRecovery, ContextRecoveryError } from "./recovery";
 import { MemoryContentReferenceStore } from "./persistence";
@@ -89,13 +90,7 @@ export class AgentRuntime {
     const messages: CanonicalMessage[] = [];
     const usage: ProviderUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerRequests: 0 };
     let estimatedCostUsd: number | undefined;
-    const account = (delta: ProviderUsage, cost?: number): void => {
-      usage.inputTokens += delta.inputTokens;
-      usage.outputTokens += delta.outputTokens;
-      usage.totalTokens += delta.totalTokens;
-      usage.providerRequests += delta.providerRequests;
-      if (cost !== undefined) estimatedCostUsd = (estimatedCostUsd ?? 0) + cost;
-    };
+    let retryCount = 0;
     const toolTrace: RuntimeToolTrace[] = [];
     const sourceVersions: SourceVersion[] = [];
     const errors: RuntimeDiagnosticError[] = [];
@@ -109,18 +104,47 @@ export class AgentRuntime {
       invocationId, projectId: project.projectId, ids: this.ids, clock: this.clock
     });
     const evidence = new InvocationEvidence(invocationId, this.ids, this.components.tools, this.contentStore, append);
-    const readResponse = async (request: CanonicalRequest) => {
-      // Count each request here, even if recovery handles or rethrows its failure.
+    const readResponse = async (request: CanonicalRequest, requestKind: "task" | "finalize" | "compaction", estimatedInput: number) => {
+      const started = this.clock.now();
+      const tokens = createUsageAccumulator();
+      const cost = createCostAccumulator();
+      let firstContentMs: number | undefined;
+      let firstAnswerMs: number | undefined;
+      let response: Extract<CanonicalMessage, { role: "assistant" }> | undefined;
+      let code: string | undefined;
       try {
-        const response = await readProviderResponse(
-          this.components.provider, this.ids, request, signal,
-          (progress) => emit({ type: "provider/progress", invocationId, requestId: request.requestId, ...progress })
+        response = await readProviderResponse(
+          this.components.provider, this.ids, request, signal, tokens, cost,
+          (progress) => {
+            if (progress.phase === "responding" || progress.phase === "reasoning") firstContentMs ??= this.clock.now() - started;
+            if (progress.phase === "responding") firstAnswerMs ??= this.clock.now() - started;
+            emit({ type: "provider/progress", invocationId, requestId: request.requestId, ...progress });
+          }
         );
-        account(response.usage, response.estimatedCostUsd);
-        return response.message;
+        return response;
       } catch (cause) {
-        if (cause instanceof RuntimeError && cause.providerUsage) account(cause.providerUsage, cause.estimatedCostUsd);
+        code = cause instanceof RuntimeError ? cause.code : "provider-contract";
         throw cause;
+      } finally {
+        // Adapters may report final usage while closing a cancelled or failed stream.
+        const delta = tokens.snapshot();
+        const usd = cost.snapshotUsd();
+        const retries = Math.max(0, delta.providerRequests - 1);
+        addTokens(usage, delta);
+        usage.providerRequests += delta.providerRequests;
+        retryCount += retries;
+        if (usd !== undefined) estimatedCostUsd = (estimatedCostUsd ?? 0) + usd;
+        const status = code === "cancelled" ? "cancelled" : code ? "failed" : "succeeded";
+        const metrics = {
+          requestKind, durationMs: this.clock.now() - started, firstContentMs,
+          ...(tokens.reported ? delta : { providerRequests: delta.providerRequests }),
+          retryCount: retries, estimatedCostUsd: usd, errorCode: code, tokenLength: estimatedInput
+        };
+        await append("provider/completed", {
+          ...metrics, requestId: request.requestId, status, firstAnswerMs,
+          turn: modelTurns + 1, messageCount: request.messages.length, maxOutputTokens: request.maxOutputTokens,
+          finishReason: response?.stop, toolCalls: response?.content.filter(block => block.type === "tool_call").map(call => call.toolName)
+        } as JsonValue, metrics);
       }
     };
     emit({ type: "invocation/started", invocationId });
@@ -152,7 +176,7 @@ export class AgentRuntime {
             if (summaryTokens.inputTokens > capabilities.contextWindow - summaryRequest.maxOutputTokens) {
               throw new RuntimeError("context-exhausted", "完整旧历史超过压缩请求的模型容量；未发送超限请求，也未截断历史。");
             }
-            const response = await readResponse(summaryRequest);
+            const response = await readResponse(summaryRequest, "compaction", summaryTokens.inputTokens);
             this.components.provider.invalidateTokenCount?.(invocationId);
             const summary = readSummary(response);
             await append("context/compaction-completed", {
@@ -242,6 +266,7 @@ export class AgentRuntime {
           await append(event.type, event as unknown as JsonValue);
         }
         await append("context/accounted", {
+          requestId,
           currentTokens: recovery.ledger.context.currentTokens,
           peakTokens: recovery.ledger.context.peakTokens,
           reducedTokens: recovery.ledger.context.reducedTokens,
@@ -253,7 +278,7 @@ export class AgentRuntime {
         await evidence.record(request.messages);
         await append("provider/requested", request as unknown as JsonValue);
         emit({ type: "provider/requested", invocationId, requestId });
-        const response = await readResponse(request);
+        const response = await readResponse(request, requireTerminal ? "finalize" : "task", recovery.ledger.context.currentTokens);
         modelTurns += 1;
         const calls = response.content
           .filter((block): block is ToolCallBlock => block.type === "tool_call")
@@ -314,9 +339,7 @@ export class AgentRuntime {
           }
           await append("invocation/completed", { status: "succeeded" }, {
             durationMs: this.clock.now() - startedAtMs,
-            inputTokens: usage.inputTokens,
-            outputTokens: usage.outputTokens,
-            totalTokens: usage.totalTokens,
+            ...usage, retryCount,
             estimatedCostUsd,
             compactionCount: recovery.ledger.context.compactions
           });
@@ -365,9 +388,7 @@ export class AgentRuntime {
           : error.code;
         await append("invocation/completed", { status, code: errorCode }, {
           durationMs: this.clock.now() - startedAtMs,
-          inputTokens: usage.inputTokens,
-          outputTokens: usage.outputTokens,
-          totalTokens: usage.totalTokens,
+          ...usage, retryCount,
           estimatedCostUsd
         });
       } catch {

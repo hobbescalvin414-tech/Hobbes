@@ -105,7 +105,10 @@ class MessagesReader implements ResponseReader {
     const raw = this.rawUsage;
     const input = tokens(raw.input_tokens);
     // Anthropic input_tokens excludes cache reads/writes; canonical input includes them exactly once.
-    this.usage = usage(input === undefined ? undefined : input + (tokens(raw.cache_read_input_tokens) ?? 0) + (tokens(raw.cache_creation_input_tokens) ?? 0), raw.output_tokens, raw.cache_read_input_tokens, raw.cache_creation_input_tokens);
+    const cacheRead = tokens(raw.cache_read_input_tokens);
+    const cacheWrite = tokens(raw.cache_creation_input_tokens);
+    const totalInput = input === undefined ? undefined : input + (cacheRead ?? 0) + (cacheWrite ?? 0);
+    this.usage = usage(totalInput, raw.output_tokens, { cacheRead, cacheWrite });
   }
   finish(): CompletedResponse {
     if (!this.stopped || !this.reason || [...this.blocks.values()].some((block) => !block.closed)) fail();

@@ -165,12 +165,13 @@ export async function readSse(
       buffer += decoder.decode(part.value, { stream: true });
       buffer = buffer.replace(/\r\n/g, "\n");
       let end: number;
+      const previousPhase: string = phase;
       while ((end = buffer.indexOf("\n\n")) >= 0) {
         frame(buffer.slice(0, end));
         buffer = buffer.slice(end + 2);
       }
       chunks++;
-      if (Date.now() - lastReport >= 1_000) { report(phase, chunks, frames); lastReport = Date.now(); }
+      if (phase !== previousPhase || Date.now() - lastReport >= 1_000) { report(phase, chunks, frames); lastReport = Date.now(); }
     }
     buffer += decoder.decode();
     // A partial final SSE frame is not a complete event.

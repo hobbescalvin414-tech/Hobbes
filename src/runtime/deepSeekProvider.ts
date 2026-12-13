@@ -76,6 +76,7 @@ type ProviderChunk = {
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
+    completion_tokens_details?: { reasoning_tokens?: number };
     total_tokens?: number;
     prompt_cache_hit_tokens?: number;
     prompt_cache_miss_tokens?: number;
@@ -447,6 +448,7 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
     const raw = [...chunks].reverse().find((chunk) => chunk.usage)?.usage;
     if (!raw) return;
     const usage = readUsage(raw);
+    if (!usage) return;
     context.usage.addUsage(usage);
     this.addCost(usage, context);
   }
@@ -636,7 +638,7 @@ function assembleChunks(chunks: readonly ProviderChunk[], responseId: string | u
       }
       if (call.function?.arguments) events.push({ type: "tool-arguments-delta", index: toolBlock.index, raw: call.function.arguments });
     }
-    if (chunk.usage) usage = readUsage(chunk.usage);
+    if (chunk.usage) usage = readUsage(chunk.usage) ?? usage;
   }
   endScalarBlock();
   for (const { index } of toolBlocks.values()) events.push({ type: "block-end", index });
@@ -658,7 +660,8 @@ function normalizeFinishReason(value: unknown): ProviderFinishReason | undefined
   return "unknown";
 }
 
-function readUsage(value: NonNullable<ProviderChunk["usage"]>): ProviderUsageDelta {
+function readUsage(value: NonNullable<ProviderChunk["usage"]>): ProviderUsageDelta | undefined {
+  if (value.prompt_tokens == null && value.completion_tokens == null && value.total_tokens == null) return undefined;
   const inputTokens = finite(value.prompt_tokens);
   const outputTokens = finite(value.completion_tokens);
   const suppliedTotal = finite(value.total_tokens);
@@ -666,8 +669,9 @@ function readUsage(value: NonNullable<ProviderChunk["usage"]>): ProviderUsageDel
     inputTokens,
     outputTokens,
     totalTokens: suppliedTotal > 0 ? suppliedTotal : inputTokens + outputTokens,
-    cacheReadTokens: finite(value.prompt_cache_hit_tokens),
-    cacheWriteTokens: 0
+    ...(value.prompt_cache_hit_tokens != null ? { cacheReadTokens: finite(value.prompt_cache_hit_tokens) } : {}),
+    ...(value.completion_tokens_details?.reasoning_tokens != null
+      ? { reasoningTokens: finite(value.completion_tokens_details.reasoning_tokens) } : {})
   };
 }
 

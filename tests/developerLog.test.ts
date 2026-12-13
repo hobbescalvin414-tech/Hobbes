@@ -2,6 +2,20 @@ import { describe, expect, it, vi } from "vitest";
 import { DeveloperLog } from "../src/main/developerLog";
 
 describe("DeveloperLog", () => {
+  it("keeps model metrics out of developer snapshots and live updates", () => {
+    const log = new DeveloperLog();
+    const listener = vi.fn();
+    log.subscribe(listener);
+    const event = {
+      invocationId: "run", sequence: 2, projectId: "project", taskId: "reader", taskVersion: "1",
+      occurredAt: "2026-09-04T12:00:00.000Z", totalTokens: 123, reasoningTokens: 10, cacheReadTokens: 50
+    };
+    log.publish({ ...event, eventType: "provider/completed" });
+    log.publish({ ...event, eventType: "invocation/completed", status: "succeeded" });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify([log.snapshot(), listener.mock.calls])).not.toContain("Tokens");
+  });
+
   it("combines runtime, scheduler, and reasoning events by invocation without exposing other projects", () => {
     const log = new DeveloperLog();
     const listener = vi.fn();

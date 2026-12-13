@@ -619,5 +619,42 @@ export const migrations: Migration[] = [
         state_json TEXT NOT NULL
       );
     `
+  },
+  {
+    version: 14,
+    sql: `
+      ALTER TABLE runtime_audit_events ADD COLUMN cache_read_tokens INTEGER;
+      ALTER TABLE runtime_audit_events ADD COLUMN cache_write_tokens INTEGER;
+      ALTER TABLE runtime_audit_events ADD COLUMN reasoning_tokens INTEGER;
+      ALTER TABLE runtime_audit_events ADD COLUMN provider_requests INTEGER;
+      ALTER TABLE runtime_audit_events ADD COLUMN request_kind TEXT;
+      ALTER TABLE runtime_audit_events ADD COLUMN first_content_ms INTEGER;
+
+      CREATE INDEX runtime_model_requests ON runtime_audit_events(occurred_at)
+        WHERE event_type = 'provider/completed';
+
+      CREATE VIEW model_usage_daily AS
+      SELECT date(occurred_at, 'localtime') AS day, project_id, task_id, provider, model, request_kind,
+        count(*) AS requests, sum(provider_requests) AS attempts, sum(retry_count) AS retries,
+        sum(status = 'failed') AS failed, sum(status = 'cancelled') AS cancelled,
+        count(*) - count(total_tokens) AS missing_usage,
+        sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens,
+        sum(total_tokens) AS total_tokens, sum(cache_read_tokens) AS cache_read_tokens,
+        sum(cache_write_tokens) AS cache_write_tokens, sum(reasoning_tokens) AS reasoning_tokens,
+        round(avg(first_content_ms)) AS avg_first_content_ms, round(avg(duration_ms)) AS avg_duration_ms
+      FROM runtime_audit_events WHERE event_type = 'provider/completed'
+      GROUP BY day, project_id, task_id, provider, model, request_kind;
+
+      CREATE VIEW model_context_items AS
+      SELECT e.invocation_id, json_extract(e.payload_json, '$.requestId') AS request_id,
+        m.key AS position, json_extract(m.value, '$.role') AS role,
+        CASE WHEN json_extract(m.value, '$.role') = 'tool' THEN json_extract(m.value, '$.toolName')
+             WHEN json_valid(json_extract(m.value, '$.content[0].text'))
+             THEN json_extract(json_extract(m.value, '$.content[0].text'), '$.contextKind')
+        END AS source,
+        length(CAST(json_extract(m.value, '$.content') AS BLOB)) AS content_bytes
+      FROM runtime_journal_events e, json_each(e.payload_json, '$.messages') m
+      WHERE e.type = 'provider/requested';
+    `
   }
 ];
