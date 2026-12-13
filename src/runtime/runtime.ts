@@ -142,10 +142,20 @@ export class AgentRuntime {
       }
     };
     const evidence = new InvocationEvidence(invocationId, this.ids, this.components.tools, this.contentStore, append);
-    const readResponse = (request: CanonicalRequest) => readProviderResponse(
-      this.components.provider, this.ids, request, signal,
-      (progress) => emit({ type: "provider/progress", invocationId, requestId: request.requestId, ...progress })
-    );
+    const readResponse = async (request: CanonicalRequest) => {
+      // Count each request here, even if recovery handles or rethrows its failure.
+      try {
+        const response = await readProviderResponse(
+          this.components.provider, this.ids, request, signal,
+          (progress) => emit({ type: "provider/progress", invocationId, requestId: request.requestId, ...progress })
+        );
+        account(response.usage, response.estimatedCostUsd);
+        return response.message;
+      } catch (cause) {
+        if (cause instanceof RuntimeError && cause.providerUsage) account(cause.providerUsage, cause.estimatedCostUsd);
+        throw cause;
+      }
+    };
     let finished = false;
     const finish = (status: "succeeded" | "cancelled" | "failed" | "emergency-stopped"): void => {
       if (finished) return;
@@ -170,7 +180,6 @@ export class AgentRuntime {
         outputReserve: capabilities.maxOutputTokens,
         compactContext: async (compaction) => {
           const requestId = this.ids.next();
-          let usageAccounted = false;
           emit({ type: "context/compacting", invocationId });
           await append("context/compaction-requested", {
             requestId,
@@ -183,11 +192,9 @@ export class AgentRuntime {
             if (summaryTokens.inputTokens > capabilities.contextWindow - summaryRequest.maxOutputTokens) {
               throw new RuntimeError("context-exhausted", "完整旧历史超过压缩请求的模型容量；未发送超限请求，也未截断历史。");
             }
-            const assembled = await readResponse(summaryRequest);
+            const response = await readResponse(summaryRequest);
             this.components.provider.invalidateTokenCount?.(invocationId);
-            account(assembled.usage, assembled.estimatedCostUsd);
-            usageAccounted = true;
-            const summary = readSummary(assembled.message);
+            const summary = readSummary(response);
             await append("context/compaction-completed", {
               requestId,
               removedMessageIds: [...compaction.manifest.removedMessageIds],
@@ -196,9 +203,6 @@ export class AgentRuntime {
             return { summary };
           } catch (cause) {
             this.components.provider.invalidateTokenCount?.(invocationId);
-            if (!usageAccounted && cause instanceof RuntimeError && cause.providerUsage) {
-              account(cause.providerUsage, cause.estimatedCostUsd);
-            }
             await append("context/compaction-failed", {
               requestId,
               errorCode: cause instanceof RuntimeError ? cause.code : "context-compaction"
@@ -289,10 +293,9 @@ export class AgentRuntime {
         await evidence.record(request.messages);
         await append("provider/requested", request as unknown as JsonValue);
         emit({ type: "provider/requested", invocationId, requestId });
-        const assembled = await readResponse(request);
+        const response = await readResponse(request);
         modelTurns += 1;
-        account(assembled.usage, assembled.estimatedCostUsd);
-        const calls = assembled.message.content
+        const calls = response.content
           .filter((block): block is ToolCallBlock => block.type === "tool_call")
           .sort((left, right) => (left.providerIndex ?? Number.MAX_SAFE_INTEGER) - (right.providerIndex ?? Number.MAX_SAFE_INTEGER));
         for (const call of calls) {
@@ -301,8 +304,8 @@ export class AgentRuntime {
           }
         }
         for (const call of calls) seenCallIds.add(call.callId!);
-        messages.push(assembled.message);
-        await append("assistant/completed", assembled.message as unknown as JsonValue);
+        messages.push(response);
+        await append("assistant/completed", response as unknown as JsonValue);
 
         if (calls.length === 0) {
           messages.push(this.terminalPreparation(task.primaryTerminal.name));
@@ -394,7 +397,6 @@ export class AgentRuntime {
         : cause instanceof ContextRecoveryError
           ? new RuntimeError(cause.code, cause.message)
           : new RuntimeError("provider-contract", cause instanceof Error ? cause.message : "Runtime failure");
-      if (error.providerUsage) account(error.providerUsage, error.estimatedCostUsd);
       error.withProviderDiagnostics(usage, estimatedCostUsd);
       const status = error.code === "cancelled" ? "cancelled" : error.code === "emergency-stop" ? "emergency-stopped" : "failed";
       try {

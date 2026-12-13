@@ -341,16 +341,20 @@ describe("ContextRecovery", () => {
     });
   });
 
-  it.each([false, true])("checks full compaction input capacity and preserves new results (oversized summary: %s)", async (oversizedSummary) => {
+  it.each(["complete", "oversized", "cancelled"])("accounts for context compaction and preserves new results (%s)", async (scenario) => {
     const provider = new FakeProvider([
       toolCallEvents("read-one", "read_large", { key: "one" }),
       toolCallEvents("read-two", "read_large", { key: "two" }),
-      toolCallEvents("compact", "return_context_summary", { summary: "旧工具轮次已经读取并核验了正文来源。" }),
+      scenario === "cancelled" ? [
+        { type: "response-start" },
+        { type: "usage", usage: { inputTokens: 4, outputTokens: 1, totalTokens: 5 } },
+        { type: "transport-error", error: { code: "cancelled", message: "Cancelled", retryable: false } }
+      ] : toolCallEvents("compact", "return_context_summary", { summary: "旧工具轮次已经读取并核验了正文来源。" }),
       toolCallEvents("finish", "finish_recovery", { answer: "done" })
     ]);
     provider.capabilities = () => ({ ...FakeProvider.prototype.capabilities(), contextWindow: 2_000, maxOutputTokens: 200 });
     provider.countTokens = async (input) => {
-      if (oversizedSummary && input.primaryTerminal.name === "return_context_summary") return { inputTokens: 2_001 };
+      if (scenario === "oversized" && input.primaryTerminal.name === "return_context_summary") return { inputTokens: 2_001 };
       const serialized = JSON.stringify(input.messages);
       if (serialized.includes('"role":"context-summary"')) return { inputTokens: 1_000 };
       const results = input.messages.filter((message) => message.role === "tool").length;
@@ -383,7 +387,15 @@ describe("ContextRecovery", () => {
     });
 
     const handle = runtime.start(task, { topic: "lake" }, { projectId: "p", currentDocumentId: "d", currentDocumentRevision: 1 });
-    if (oversizedSummary) {
+    if (scenario === "cancelled") {
+      await expect(handle.result).rejects.toMatchObject({
+        code: "cancelled",
+        providerUsage: { providerRequests: 3, inputTokens: 24, outputTokens: 11, totalTokens: 35 }
+      });
+      expect(provider.requests).toHaveLength(3);
+      return;
+    }
+    if (scenario === "oversized") {
       await expect(handle.result).rejects.toMatchObject({ code: "context-exhausted" });
       expect(provider.requests).toHaveLength(2);
       const events = await journal.read(provider.requests[0].invocationId);
