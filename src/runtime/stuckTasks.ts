@@ -2,7 +2,7 @@ import { z } from "zod";
 import { PROJECT_CONTEXT_CONTRIBUTOR_IDS } from "./projectContext";
 import { memoryInstructions, memoryToolGrants } from "./memoryInstructions";
 import { storyInstructions, storyReadGrants } from "./storyContext";
-import { manuscriptReadingInstructions } from "./manuscriptInstructions";
+import { manuscriptReadingInstructions, strikeInstructions } from "./manuscriptInstructions";
 import { defineSchema } from "./schema";
 import type { ContextContributor, TaskProfile, ToolGrant } from "./types";
 
@@ -136,6 +136,7 @@ export const stuckNoteTask: TaskProfile<StuckNoteTaskInput, StuckNoteResult> = {
     { id: "note", text: "只返回一条直接回应作者困难、并体现作者回答的文边标注。内容应具体、清楚，放在所选正文旁边即可理解。不要继续提问，不要生成正文，不要把回答扩张成全项目写作意图。" },
     { id: "scope", text: "优先使用当前选区、附近正文、作者当前回答、产品会话明确传入的状态和已经提供的项目上下文。仅在为了核验或更新与作者回答直接相关的持久信息时读取记忆；记忆维护必须简短且不得延迟文边标注。随后立即用主要结束工具提交文边标注。" },
     { id: "completion", text: "控制分析深度，只处理与当前困难直接相关的最少证据；不要复述上下文、枚举所有可能性或追求穷尽分析。一旦能够形成合格结果，立即调用主要结束工具，确保在本次响应内完成。" },
+    strikeInstructions,
     memoryInstructions
   ],
   context: {

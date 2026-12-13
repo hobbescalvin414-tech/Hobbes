@@ -1,4 +1,5 @@
 import { getDocumentText } from "../../domain/document";
+import { hobbesText, markAnnotationQuotes } from "./manuscript";
 import type { ContextContribution, ContextContributor } from "../types";
 import {
   annotationVersion,
@@ -26,7 +27,9 @@ export function createProjectContextContributors(reader: ProjectContextReader): 
       const document = currentDocument(data, project);
       const selectedText = stringField(input, "selectedText");
       if (!selectedText) return [];
-      return [manuscriptContribution("focus-manuscript", selectedText, document)];
+      const manuscript = hobbesText(document);
+      const start = manuscript.hasStrikes ? selectionAnchor(input, document, manuscript.text, selectedText) : undefined;
+      return [manuscriptContribution("focus-manuscript", manuscript.quote(selectedText, start), document)];
     }),
     contributor(PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby, async (input, project) => {
       const data = readProject(reader, project);
@@ -35,7 +38,7 @@ export function createProjectContextContributors(reader: ProjectContextReader): 
       const supplied = stringField(input, "nearbyText");
       const text = getDocumentText(document.content);
       const anchor = selectionAnchor(input, document, text, selectedText);
-      if (supplied) return [manuscriptContribution("nearby-manuscript", supplied, document)];
+      if (supplied) return [manuscriptContribution("nearby-manuscript", hobbesText(document).quote(supplied), document)];
       if (anchor === undefined) return [];
       const window = manuscriptWindow(data, document, anchor, 200_000);
       return [{
@@ -62,13 +65,11 @@ export function createProjectContextContributors(reader: ProjectContextReader): 
     contributor(PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations, async (_input, project) => {
       const data = readProject(reader, project);
       const document = currentDocument(data, project);
-      const items = data.annotations
-        .filter((item) => item.projectId === project.projectId && item.documentId === document.id)
-        .map((item) => ({ id: item.id, kind: item.kind, text: item.text, anchor: item.anchor }));
+      const items = data.annotations.filter((item) => item.projectId === project.projectId && item.documentId === document.id);
       if (items.length === 0) return [];
       return [{
         kind: "author-annotations",
-        content: items,
+        content: markAnnotationQuotes(items, [document]).map(({ id, kind, text, anchor }) => ({ id, kind, text, anchor })),
         authority: "author-annotation",
         sourceVersions: [documentVersion(document), annotationVersion(data, project.projectId)]
       }];

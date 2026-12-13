@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { getDocumentText, type Document } from "../../domain/document";
+import type { Document } from "../../domain/document";
+import { hobbesText } from "./manuscript";
 import { projectManuscriptParagraphs, proseMirrorPositionToUtf16Offset, utf16OffsetToCodePointOffset } from "../../domain/manuscript";
 import { orderedDocuments, type ProjectData } from "../../domain/project";
 import type { Store } from "../../storage/Store";
@@ -152,9 +153,9 @@ export function manuscriptWindow(data: ProjectData, active: Document, selectionU
   const activeIndex = documents.findIndex((document) => document.id === active.id);
   const previous = activeIndex > 0 ? documents[activeIndex - 1] : undefined;
   const next = activeIndex + 1 < documents.length ? documents[activeIndex + 1] : undefined;
-  const activeText = [...getDocumentText(active.content)];
-  const previousText = previous ? [...getDocumentText(previous.content)] : [];
-  const nextText = next ? [...getDocumentText(next.content)] : [];
+  const activeText = hobbesText(active);
+  const previousText = hobbesText(previous);
+  const nextText = hobbesText(next);
   const sides = Number(Boolean(previous)) + Number(Boolean(next));
   const reserved = Math.min(5_000, sides ? Math.floor(budget / (sides + 1)) : 0);
   const activeQuota = Math.min(activeText.length, budget - sides * reserved);
@@ -171,7 +172,7 @@ export function manuscriptWindow(data: ProjectData, active: Document, selectionU
     nextQuota += nextAdd;
     remaining -= nextAdd;
   }
-  const selectionCodePoint = utf16OffsetToCodePointOffset(activeText.join(""), selectionUtf16);
+  const selectionCodePoint = utf16OffsetToCodePointOffset(activeText.text, selectionUtf16);
   const activeStart = Math.max(0, Math.min(activeText.length - activeQuota, selectionCodePoint - Math.floor(activeQuota / 2)));
   const fragments = [
     previous && fragment(previous, previousText, previousText.length - previousQuota, previousText.length),
@@ -188,7 +189,7 @@ export function manuscriptWindow(data: ProjectData, active: Document, selectionU
   };
 }
 
-function fragment(document: Document, characters: string[], start: number, end: number) {
+function fragment(document: Document, characters: ReturnType<typeof hobbesText>, start: number, end: number) {
   return {
     documentId: document.id,
     title: document.title,
@@ -198,7 +199,7 @@ function fragment(document: Document, characters: string[], start: number, end: 
     includedStart: start,
     includedEnd: end,
     complete: start === 0 && end === characters.length,
-    text: characters.slice(start, end).join("")
+    text: characters.slice(start, end)
   };
 }
 
@@ -213,9 +214,9 @@ export function findMatches(document: Document, options: {
   const items: Record<string, unknown>[] = [];
   let skipped = 0;
   if (!query) return { items, skipped, hasMore: false };
-  const text = getDocumentText(document.content);
+  const manuscript = hobbesText(document);
+  const { text, characters } = manuscript;
   const paragraphs = projectManuscriptParagraphs(document.content);
-  const characters = [...text];
   const codePointOffsets = new Uint32Array(text.length + 1);
   let utf16Offset = 0;
   for (const [index, character] of characters.entries()) {
@@ -251,7 +252,7 @@ export function findMatches(document: Document, options: {
       paragraphCount: paragraphs.length,
       excerptStart: start,
       excerptEnd: end,
-      excerpt: characters.slice(start, end).join("")
+      excerpt: manuscript.slice(start, end)
     });
   }
   return { items, skipped, hasMore: false };

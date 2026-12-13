@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getDocumentText, type Document } from "../../domain/document";
 import { projectManuscriptParagraphs } from "../../domain/manuscript";
+import { hobbesText, markAnnotationQuotes } from "./manuscript";
 import { orderedDocuments, type ProjectData } from "../../domain/project";
 import { countManuscriptWords } from "../../domain/wordCount";
 import { defineSchema } from "../schema";
@@ -143,17 +144,16 @@ function chapterStatsTool(reader: ProjectContextReader): ToolDefinition<unknown,
 function manuscriptItem(data: ProjectData, document: Document, startParagraph?: number, endParagraph?: number) {
   const all = projectManuscriptParagraphs(document.content);
   const paragraphs = startParagraph === undefined ? all : all.slice(startParagraph - 1, endParagraph);
-  const fullText = getDocumentText(document.content);
+  const manuscript = hobbesText(document);
   const startChar = startParagraph === undefined ? 0 : paragraphs[0].startChar;
-  const endChar = startParagraph === undefined ? [...fullText].length : paragraphs[paragraphs.length - 1].endChar;
-  const characters = [...fullText];
+  const endChar = startParagraph === undefined ? manuscript.length : paragraphs[paragraphs.length - 1].endChar;
   const parts: string[] = [];
   let offset = startChar;
   for (const paragraph of paragraphs) {
-    parts.push(characters.slice(offset, paragraph.startChar).join(""), `〔第 ${paragraph.number} 段〕`, paragraph.text);
+    parts.push(manuscript.slice(offset, paragraph.startChar), `〔第 ${paragraph.number} 段〕`, manuscript.slice(paragraph.startChar, paragraph.endChar));
     offset = paragraph.endChar;
   }
-  parts.push(characters.slice(offset, endChar).join(""));
+  parts.push(manuscript.slice(offset, endChar));
   return {
     ...chapterItem(document, parts.join(""), startChar),
     endChar,
@@ -269,7 +269,7 @@ function annotationsTool(reader: ProjectContextReader): ToolDefinition<unknown, 
       (!input.documentId || item.documentId === input.documentId) && (!input.kinds || input.kinds.includes(item.kind))
     );
     const limit = input.limit ?? DEFAULT_PAGE_SIZE;
-    const items = filtered.slice(offset, offset + limit);
+    const items = markAnnotationQuotes(filtered.slice(offset, offset + limit), documents);
     const nextOffset = offset + items.length;
     const complete = nextOffset >= filtered.length;
     return page(items, complete ? undefined : makeCursor({

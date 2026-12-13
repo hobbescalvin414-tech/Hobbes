@@ -393,6 +393,31 @@ describe("project context contributors", () => {
 });
 
 describe("project read tools", () => {
+  it("marks revisions in Hobbes excerpts without shifting source coordinates", async () => {
+    const data = fixture();
+    data.documents[1].content.value = { type: "doc", content: [{ type: "paragraph", content: [
+      { type: "text", text: "🌊没有。他" },
+      { type: "text", text: "没", marks: [{ type: "strike" }] },
+      { type: "text", text: "有", marks: [{ type: "bold" }, { type: "strike" }] },
+      { type: "text", text: "回头。" }
+    ] }] };
+    const anchor = { documentId: "chapter-1", revision: 7, from: 7, to: 9, quote: "没有" };
+    data.annotations[0].anchor = anchor;
+    const reader = new MutableReader(data);
+    const [focus, nearby] = createProjectContextContributors(reader);
+    const input = { selectedText: anchor.quote, anchor };
+    const marked = "🌊没有。他<del>没有</del>回头。";
+    expect((await focus.contribute(input, project))[0].content).toMatchObject({ text: "<del>没有</del>" });
+    expect(JSON.stringify(await nearby.contribute(input, project))).toContain(marked);
+    const chapter = await runPage(reader, "read_chapter", { documentId: anchor.documentId });
+    expect(chapter.items[0]).toMatchObject({ text: "〔第 1 段〕" + marked, endChar: 10 });
+    const search = await runPage(reader, "search_manuscript", { query: "有回", contextBeforeChars: 0, contextAfterChars: 0 });
+    expect(search.items[0]).toMatchObject({ matchStart: 6, excerpt: "<del>有</del>回" });
+    const notes = await runPage(reader, "read_annotations", {});
+    expect(notes.items[0]).toMatchObject({ anchor: { quote: "<del>没有</del>" } });
+    expect(anchor.quote).toBe("没有");
+  });
+
   it("reads a whole chapter without splitting emoji and numbers natural paragraphs", async () => {
     const data = fixture();
     data.documents = [document("chapter-1", "", 0, "🌊甲", 7)];
