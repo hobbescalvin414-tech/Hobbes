@@ -30,7 +30,7 @@ const allowedTechnicalWords = new Set([
 
 function expectChineseNaturalLanguage(text: string): void {
   expect(text).toMatch(/\p{Script=Han}/u);
-  const words = text.match(/[A-Za-z][A-Za-z0-9_-]*/g) ?? [];
+  const words = text.replace(/<\/?del>/g, " ").match(/[A-Za-z][A-Za-z0-9_-]*/g) ?? [];
   const unexpected = words.filter((word) => {
     const normalized = word.toLowerCase();
     return !allowedTechnicalWords.has(normalized)
