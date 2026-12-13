@@ -304,9 +304,11 @@ button:active:not(:disabled) { background: rgb(98 91 81 / 15%) !important; }
   pointer-events: none;
 }
 
-.tools-toggle.immerse, .tools-toggle.exit-immersive { flex: none; width: auto; padding: 0 7px; font-size: 14px; }
-.exit-immersive { position: fixed; z-index: 12; right: 12px; top: 34px; opacity: 0; }
-.exit-immersive:is(:hover, :focus-visible) { opacity: 1; }
+.exit-immersive {
+  position: fixed; z-index: 41; top: 0;
+  right: min(160px, 100% - env(titlebar-area-width, calc(100% - 138px)));
+  width: 46px; height: 32px; color: #544c41; -webkit-app-region: no-drag;
+}
 :root:has(.immersive) { scrollbar-width: none; }
 .app-shell.immersive { display: block; }
 .immersive :is(.chapters, .document-header, .chapter-title, .annotation-bookmark),

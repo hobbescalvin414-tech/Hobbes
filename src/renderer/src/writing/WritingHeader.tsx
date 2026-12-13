@@ -36,7 +36,11 @@ export function WritingHeader({ format, onSave, navHidden, onToggleNav, manuscri
         <button className="tools-toggle" title="查找正文 (Ctrl + F)" onClick={onFind}>
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
         </button>
-        <button className="tools-toggle immerse" title="沉浸写作 (F9)" aria-label="沉浸写作" onClick={onImmerse}>沉浸</button>
+        <button className="tools-toggle immerse" title="沉浸写作 (F9)" aria-label="沉浸写作" onClick={onImmerse}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+            <path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M7 10h10M7 14h7"/>
+          </svg>
+        </button>
         <button className="tools-toggle" aria-label={sidebarOpen ? "收起功能侧边栏" : "打开功能侧边栏"} aria-expanded={sidebarOpen} title="功能侧边栏" onClick={onOpenTools}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16"/><path d="M15 4v16M18 8v4"/></svg>
         </button>

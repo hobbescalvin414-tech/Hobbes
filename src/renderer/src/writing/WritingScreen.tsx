@@ -168,7 +168,11 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
         sidebarOpen={sidebarOpen}
         onOpenTools={() => sidebarOpen ? onCloseSidebar() : onOpenSidebar(sidebarTab)}
       />
-      {immersive && <button className="tools-toggle exit-immersive" title="退出沉浸写作 (Esc)" onClick={toggleImmersive}>退出沉浸</button>}
+      {immersive && <button className="tools-toggle exit-immersive" title="退出沉浸写作 (Esc)" aria-label="退出沉浸写作" onClick={toggleImmersive}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <path d="M3 8h5V3m13 5h-5V3M3 16h5v5m13-5h-5v5"/>
+        </svg>
+      </button>}
       {find !== null && <FindText editors={editors} documents={data.documents} initial={find} onClose={closeFind} />}
       <ManuscriptFlow
         editors={editors}
