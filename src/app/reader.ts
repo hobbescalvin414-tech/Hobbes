@@ -1,5 +1,5 @@
 import { diffArrays } from "diff";
-import { getDocumentText } from "../domain/document";
+import { visitManuscriptText } from "../domain/manuscript";
 import { orderedDocuments, type ProjectData } from "../domain/project";
 import type { ReaderChapter } from "../domain/reader";
 import { countManuscriptWords } from "../domain/wordCount";
@@ -8,10 +8,17 @@ import type { AgentRuntime } from "../runtime/runtime";
 import type { ReaderNotes, ReaderView } from "../shared/story";
 import type { StoryStore } from "../storage/StoryStore";
 
-function chapters(snapshot: ProjectData): ReaderChapter[] {
-  return orderedDocuments(snapshot).map(({ id, title, revision, content }) => ({
-    id, title, revision, text: getDocumentText(content)
-  }));
+function readingCopy(snapshot: ProjectData) {
+  let hasStrikes = false;
+  const manuscript = orderedDocuments(snapshot).map(({ id, title, revision, content }) => {
+    let text = "";
+    visitManuscriptText(content, (part, struck) => {
+      if (struck) hasStrikes = true;
+      else text += part;
+    });
+    return { id, title, revision, text };
+  });
+  return { manuscript, hasStrikes };
 }
 
 function manuscriptText(items: ReaderChapter[], chaptered: boolean): string {
@@ -79,7 +86,7 @@ export class ReaderService {
     const state = this.store.getReader(snapshot.project.id);
     if (!state) return null;
     const { notes, readAt, progress, manuscript } = state;
-    return { notes, readAt, progress, changed: hasChanges(manuscript, chapters(snapshot), snapshot.project.manuscriptMode === "chapters") };
+    return { notes, readAt, progress, changed: hasChanges(manuscript, readingCopy(snapshot).manuscript, snapshot.project.manuscriptMode === "chapters") };
   }
 
   getWithVersions(snapshot: ProjectData): ReaderView | null {
@@ -94,7 +101,7 @@ export class ReaderService {
   async start(runtime: Pick<AgentRuntime, "start">, snapshot: ProjectData, restart: boolean, signal?: AbortSignal): Promise<void> {
     const projectId = snapshot.project.id;
     const previous = restart ? null : this.store.getReader(projectId);
-    const manuscript = chapters(snapshot);
+    const { manuscript, hasStrikes } = readingCopy(snapshot);
     const chaptered = snapshot.project.manuscriptMode === "chapters";
     if (previous && !hasChanges(previous.manuscript, manuscript, chaptered)) {
       if (typeof previous.manuscript === "string") {
@@ -108,7 +115,8 @@ export class ReaderService {
     // Legacy chapter snapshots have no IDs. Only send current text and deletion markers on transition.
     const removed = typeof baseline === "string" ? [] : baseline.flatMap((chapter, index) => active.has(chapter.id) ? [] : [index + 1]);
     const before = typeof baseline === "string" ? baseline : manuscriptText(baseline.filter(chapter => active.has(chapter.id)), chaptered);
-    const hideDeleted = chaptered && typeof baseline === "string";
+    // A previous snapshot can still contain words the author has since struck out.
+    const hideDeleted = hasStrikes || (chaptered && typeof baseline === "string");
     let notes = previous?.notes ?? "";
     const first = manuscript[0];
     for (const page of readingPages(before, manuscriptText(manuscript, chaptered), hideDeleted, removed)) {

@@ -134,16 +134,27 @@ export function codePointOffsetToUtf16Offset(text: string, offset: number): numb
   return characters.slice(0, offset).join("").length;
 }
 
-function renderNode(node: NodeValue | undefined): string {
-  if (!node) return "";
-  if (typeof node.text === "string") return node.text;
-  if (node.type === "hardBreak") return "\n";
+export function visitManuscriptText(content: DocumentContent, append: (text: string, struck: boolean) => void): void {
+  visitText(objectValue(content.value), append);
+}
+
+function visitText(node: NodeValue | undefined, append: (text: string, struck: boolean) => void): void {
+  if (!node) return;
+  if (typeof node.text === "string") {
+    const struck = Array.isArray(node.marks) && node.marks.some(mark => objectValue(mark)?.type === "strike");
+    return append(node.text, struck);
+  }
+  if (node.type === "hardBreak") return append("\n", false);
   const children = childNodes(node);
-  let text = "";
   children.forEach((child, index) => {
-    if (index > 0 && separates(children[index - 1], child)) text += "\n";
-    text += renderNode(child);
+    if (index > 0 && separates(children[index - 1], child)) append("\n", false);
+    visitText(child, append);
   });
+}
+
+function renderNode(node: NodeValue | undefined): string {
+  let text = "";
+  visitText(node, part => { text += part; });
   return text;
 }
 

@@ -3,6 +3,38 @@ import { ReaderService } from "../src/app/reader";
 import { AgentRuntime, FakeProvider, toolCallEvents } from "../src/runtime";
 import { SqliteStore } from "../src/storage/SqliteStore";
 
+it("keeps struck wording out of reading pages, old diffs and saved snapshots", async () => {
+  const store = new SqliteStore(":memory:");
+  try {
+    const snapshot = store.createProject({ template: "single", projectTitle: "回头" });
+    const reader = new ReaderService(store.story);
+    const provider = new FakeProvider(["初读", "续读", "重读"].map(notes =>
+      toolCallEvents(notes, "save_reading_notes", { notes })));
+    const runtime = new AgentRuntime({
+      provider, tools: reader.tools, contextContributors: [reader.context], executionJournal: store
+    });
+    const marks: { type: string }[] = [];
+    snapshot.documents[0].content.value = { type: "doc", content: [{ type: "paragraph", content: [
+      { type: "text", text: "他" }, { type: "text", text: "没有", marks }, { type: "text", text: "回头。" }
+    ] }] };
+    await reader.start(runtime, snapshot, false);
+    expect(JSON.stringify(provider.requests[0].messages)).toContain("他没有回头。");
+    marks.push({ type: "strike" });
+    expect(reader.get(snapshot)?.changed).toBe(true);
+    await reader.start(runtime, snapshot, false);
+    expect(reader.get(snapshot)).toMatchObject({ notes: "续读", changed: false });
+    expect(JSON.stringify(store.story.getReader(snapshot.project.id)?.manuscript)).not.toContain("没有");
+    await reader.start(runtime, snapshot, true);
+    for (const request of provider.requests.slice(1)) {
+      const messages = JSON.stringify(request.messages);
+      expect(messages).toContain("他回头。");
+      expect(messages).not.toMatch(/没有|<del>/);
+    }
+  } finally {
+    store.close();
+  }
+});
+
 it.each(["legacy", "chapters"])("omits trashed titles and text when continuing a %s snapshot", async (format) => {
   const store = new SqliteStore(":memory:");
   try {
