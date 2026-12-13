@@ -56,6 +56,14 @@ export function useManuscript(
     setData(project);
   }
 
+  function close() {
+    saves.current?.dispose();
+    saves.current = null;
+    dataRef.current = null;
+    setRecoveries([]);
+    setData(null);
+  }
+
   function change(documentId: string, content: DocumentContent) {
     setWordCounts((current) => ({ ...current, [documentId]: countManuscriptWords(getDocumentText(content)) }));
     setData((current) => current ? { ...current, documents: current.documents.map((item) => item.id === documentId ? { ...item, content } : item) } : current);
@@ -165,7 +173,7 @@ export function useManuscript(
     ? saveStatus.error?.includes("revision conflict") ? "保存冲突" : "保存失败" : "已保存";
 
   return {
-    open, change, rename, applyStructure, wordCounts, flushDocument, flushTitles, flush, saveStatus, saveLabel,
+    open, close, change, rename, applyStructure, wordCounts, flushDocument, flushTitles, flush, saveStatus, saveLabel,
     recovery, resolveRecovery, resolving, recoveryError, setRecoveryError
   };
 }

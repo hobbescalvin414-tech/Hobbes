@@ -308,7 +308,7 @@ export function App(): React.JSX.Element {
   const modelSettingsPanel = modelSettingsOpen ? <ModelSettingsPanel api={window.hobbes} onChanged={cruise.refresh} registerClose={registerModelClose} onClose={() => setModelSettingsOpen(false)} /> : null;
 
   if (screen === "booting" || screen === "opening-project") return <>{modelSettingsPanel}<main className="loading">正在打开项目…</main></>;
-  if (screen === "project-list" || !data || !active) return <>{modelSettingsPanel}<ProjectList onModelSettings={() => setModelSettingsOpen(true)} projects={projects} error={error} onOpen={openProject} onCreate={async (template, title, importId) => {
+  if (screen === "project-list" || !data || !active) return <>{modelSettingsPanel}<ProjectList onModelSettings={() => setModelSettingsOpen(true)} projects={projects} onChange={setProjects} error={error} onOpen={openProject} onCreate={async (template, title, importId) => {
     if (projectTransition.current) return;
     projectTransition.current = true;
     const token = ++openingToken.current;
@@ -341,6 +341,7 @@ export function App(): React.JSX.Element {
       stuck.discard();
       closeSidebar();
       memoryRefresh.current?.dispose();
+      manuscript.close();
       setScreen("project-list");
     } catch (cause) {
       setScreen("writing");
