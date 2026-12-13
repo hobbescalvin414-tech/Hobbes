@@ -34,10 +34,10 @@
 .project-open { flex: 1; min-width: 0; justify-content: space-between; padding: 18px; text-align: left; }
 .project-row input { flex: 1; min-width: 0; border: 0; padding: 10px; margin: 0 8px; background: #fffdf8; }
 .project-row strong, .project-trash strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-right: 16px; }
-.project-row small { font-size: 13px; margin-left: 14px; font-weight: 400; }
-.project-row small, .project-row span, .project-trash span { color: #81796d; }
-.project-remove { display: grid; place-items: center; width: 40px; height: 40px; color: #8b6353; }
-.project-row:not(:hover):not(:focus-within) .project-remove { opacity: 0; }
+.project-row span, .project-trash span { color: #81796d; }
+.project-rename, .project-remove { display: grid; place-items: center; width: 36px; height: 36px; color: #756d62; }
+.project-remove:hover { color: #9b3f36; }
+.project-row:not(:hover):not(:focus-within) :is(.project-rename, .project-remove) { opacity: 0; }
 .project-list footer { display: flex; justify-content: space-between; margin-top: 24px; color: #81796d; font-size: 13px; }
 .project-list footer button { padding: 8px 0; }
 .project-trash { border: 0; color: inherit; max-height: calc(100vh - 80px); }

@@ -27,7 +27,6 @@ export const documentContentSchema: z.ZodType<DocumentContent> = z.object({
 
 const idSchema = z.string().min(1).max(500);
 const projectTitleSchema = z.string().max(1_000);
-const novelTitleSchema = z.string().max(1_000);
 const chapterTitleSchema = z.string().max(1_000);
 
 export const saveDocumentSchema = z.object({
@@ -72,7 +71,7 @@ export const moveDocumentToTrashSchema = z.object({
 export const restoreDocumentSchema = moveDocumentToTrashSchema;
 export const updateStoryInfoSchema = z.object({
   projectId: idSchema,
-  title: novelTitleSchema,
+  title: projectTitleSchema.trim(),
   description: z.string().max(200_000),
   expectedRevision: z.number().int().positive()
 }).strict();

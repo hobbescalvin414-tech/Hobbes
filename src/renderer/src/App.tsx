@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, AuthorTag } from "../../domain/annotation";
 import type { Document, DocumentContent } from "../../domain/document";
-import type { ProjectData, ProjectSummary } from "../../domain/project";
+import { untitled, type ProjectData, type ProjectSummary } from "../../domain/project";
 import type { EditorPreferences } from "../../domain/preferences";
 import { defaultEditorPreferences } from "../../domain/preferences";
 import { countManuscriptWords } from "../../domain/wordCount";
@@ -483,7 +483,8 @@ export function App(): React.JSX.Element {
       await flushForReading(input.projectId);
       return window.hobbes.exportManuscript(input);
     }} />}
-    {storyOpen && <StoryInfoDialog value={data.storyInfo} onDirtyChange={(dirty) => { storyDirty.current = dirty; }} onClose={() => {
+    {storyOpen && <StoryInfoDialog value={data.storyInfo.title || data.project.title === untitled
+      ? data.storyInfo : { ...data.storyInfo, title: data.project.title }} onDirtyChange={(dirty) => { storyDirty.current = dirty; }} onClose={() => {
       storyDirty.current = false;
       setStoryOpen(false);
       if (closePending.current) {
@@ -494,7 +495,7 @@ export function App(): React.JSX.Element {
       const token = openingToken.current;
       const storyInfo = await window.hobbes.updateStoryInfo({ projectId: data.project.id, title, description, expectedRevision: data.storyInfo.revision });
       if (!isCurrentProject(data.project.id, token)) return storyInfo;
-      setData((current) => current ? { ...current, storyInfo } : current);
+      setData(current => current ? { ...current, project: { ...current.project, title: storyInfo.title || untitled }, storyInfo } : current);
       const projects = await window.hobbes.listProjects();
       if (isCurrentProject(data.project.id, token)) setProjects(projects);
       return storyInfo;

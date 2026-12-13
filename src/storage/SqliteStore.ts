@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { NewProject, TrashedProject } from "../domain/project";
+import { untitled, type NewProject, type TrashedProject } from "../domain/project";
 import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import { emptyDocumentContent, getDocumentText, type Document, type DocumentContent, type DocumentRecovery, type TrashedDocument } from "../domain/document";
 import type { Project, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
@@ -38,6 +38,13 @@ import { DocumentRevisionConflict, type Store } from "./Store";
 import type { ContentRef, RuntimeAuditEvent, RuntimePersistence } from "../runtime/persistence";
 import type { ExecutionJournalEvent } from "../runtime/types";
 import type { CruiseMode, CruiseSettings, CruiseState, CruiseStatus, CruiseTaskState } from "../domain/cruise";
+
+// Older projects can have a separate local name. Prefer the author's novel title.
+const projectRows = `
+  SELECT p.id, COALESCE(NULLIF(trim(s.title), ''), NULLIF(p.title, '未命名项目'), '${untitled}') AS title,
+         p.manuscript_mode, p.structure_revision, p.created_at, p.updated_at, p.deleted_at
+  FROM projects p JOIN project_story_info s ON s.project_id = p.id
+`;
 
 export class SqliteStore implements Store, RuntimePersistence {
   readonly story: SqliteStoryStore;
@@ -93,14 +100,12 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   listProjects(): ProjectSummary[] {
-    const rows = this.database.prepare("SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY updated_at DESC, id").all() as unknown as ProjectRow[];
+    const rows = this.database.prepare(`${projectRows} WHERE p.deleted_at IS NULL ORDER BY p.updated_at DESC, p.id`).all() as unknown as ProjectRow[];
     return rows.map((row) => {
-      const story = this.storyInfo(row.id);
       const documents = this.activeDocuments(row.id);
       return {
         id: row.id,
         projectTitle: row.title,
-        novelTitle: story.title,
         manuscriptMode: row.manuscript_mode,
         wordCount: documents.reduce((total, document) => {
           const content = documentContentFromRow(document);
@@ -113,13 +118,16 @@ export class SqliteStore implements Store, RuntimePersistence {
 
   listTrashedProjects(): TrashedProject[] {
     return this.database.prepare(`
-      SELECT id, title AS projectTitle, deleted_at AS deletedAt FROM projects
+      SELECT id, title AS projectTitle, deleted_at AS deletedAt FROM (${projectRows})
       WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC
     `).all() as TrashedProject[];
   }
 
   renameProject(projectId: string, title: string): void {
-    this.database.prepare("UPDATE projects SET title = ? WHERE id = ? AND deleted_at IS NULL").run(title, projectId);
+    const story = this.storyInfo(projectId);
+    if (story.title !== title) {
+      this.updateStoryInfo({ projectId, title, description: story.description, expectedRevision: story.revision });
+    }
   }
 
   trashProject(projectId: string): void {
@@ -167,10 +175,10 @@ export class SqliteStore implements Store, RuntimePersistence {
         `INSERT INTO projects
          (id, title, manuscript_mode, structure_revision, created_at, updated_at)
          VALUES (?, ?, ?, 1, ?, ?)`
-      ).run(projectId, input.projectTitle, input.template, now, now);
+      ).run(projectId, input.projectTitle || untitled, input.template, now, now);
       this.database.prepare(
-        "INSERT INTO project_story_info (project_id, title, description, revision, updated_at) VALUES (?, '', '', 1, ?)"
-      ).run(projectId, now);
+        "INSERT INTO project_story_info (project_id, title, description, revision, updated_at) VALUES (?, ?, '', 1, ?)"
+      ).run(projectId, input.projectTitle, now);
       const insert = this.database.prepare(
         `INSERT INTO documents
          (id, project_id, kind, title, order_index, content_json, revision, updated_at)
@@ -295,16 +303,15 @@ export class SqliteStore implements Store, RuntimePersistence {
   updateStoryInfo(input: { projectId: string; title: string; description: string; expectedRevision: number }): StoryInfo {
     const now = new Date().toISOString();
     this.transaction(() => {
+      this.assertProject(input.projectId);
       const result = this.database.prepare(
         `UPDATE project_story_info
          SET title = ?, description = ?, revision = revision + 1, updated_at = ?
          WHERE project_id = ? AND revision = ?`
       ).run(input.title, input.description, now, input.projectId, input.expectedRevision);
-      if (result.changes !== 1) {
-        this.assertProject(input.projectId);
-        throw new Error("Story info revision conflict");
-      }
-      this.database.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(now, input.projectId);
+      if (result.changes !== 1) throw new Error("Story info revision conflict");
+      this.database.prepare("UPDATE projects SET title = ?, updated_at = ? WHERE id = ?")
+        .run(input.title || untitled, now, input.projectId);
     });
     return storyInfoFromRow(this.storyInfo(input.projectId));
   }
@@ -689,7 +696,7 @@ export class SqliteStore implements Store, RuntimePersistence {
     this.transaction(() => {
       this.database.prepare(
         "INSERT INTO projects (id, title, manuscript_mode, structure_revision, created_at, updated_at) VALUES (?, ?, 'chapters', 1, ?, ?)"
-      ).run(projectId, "未命名项目", now, now);
+      ).run(projectId, untitled, now, now);
       this.database.prepare(
         "INSERT INTO project_story_info (project_id, title, description, revision, updated_at) VALUES (?, '', '', 1, ?)"
       ).run(projectId, now);
@@ -731,7 +738,7 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   private projectFor(projectId: string): Project {
-    const row = this.database.prepare("SELECT * FROM projects WHERE id = ? AND deleted_at IS NULL").get(projectId) as ProjectRow | undefined;
+    const row = this.database.prepare(`${projectRows} WHERE p.id = ? AND p.deleted_at IS NULL`).get(projectId) as ProjectRow | undefined;
     if (!row) throw new Error("Project not found");
     return projectFromRow(row);
   }

@@ -68,7 +68,7 @@ export function ProjectList({ projects, onChange, error, onOpen, onCreate, onMod
     </header>
     <WritingHeatmap />
     {projects.map(project => <div className="project-row" key={project.id}>
-      {editing === project.id ? <input autoFocus aria-label="项目名" maxLength={1000}
+      {editing === project.id ? <input autoFocus aria-label="小说名" maxLength={1000}
         defaultValue={project.projectTitle} onFocus={e => e.target.select()}
         onBlur={e => void rename(project, e.target.value)}
         onKeyDown={e => {
@@ -82,10 +82,15 @@ export function ProjectList({ projects, onChange, error, onOpen, onCreate, onMod
           cancelOpen();
           openTimer.current = window.setTimeout(() => void onOpen(project.id), 400);
         }} onDoubleClick={() => { cancelOpen(); setEditing(project.id); }}>
-          {project.projectTitle || "未命名项目"}
-          {project.novelTitle && project.novelTitle !== project.projectTitle && <small>{project.novelTitle}</small>}
+          {project.projectTitle}
         </strong>
         <span title={new Date(project.updatedAt).toLocaleString("zh-CN")}>{project.manuscriptMode === "single" ? "全文" : "分章"} · {project.wordCount.toLocaleString()} 字 · {relativeDate(project.updatedAt)}</span>
+      </button>}
+      {editing !== project.id && <button className="project-rename" disabled={reading} title="重命名"
+        aria-label={`重命名${project.projectTitle}`} onClick={() => setEditing(project.id)}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <path d="m4 16 12-12 4 4-12 12-5 1 1-5Zm10-10 4 4" />
+        </svg>
       </button>}
       <button className="project-remove" disabled={reading} title="移入回收站"
         aria-label={`将${project.projectTitle}移入回收站`} onClick={() => void remove(project.id)}>
@@ -95,7 +100,7 @@ export function ProjectList({ projects, onChange, error, onOpen, onCreate, onMod
       </button>
     </div>)}
     <div className="create-project">
-      <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="项目名" maxLength={1000} />
+      <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="小说名" maxLength={1000} />
       <button disabled={reading} onClick={() => void onCreate("single", title)}>新建全文</button>
       <button disabled={reading} onClick={() => void onCreate("chapters", title)}>新建分章</button>
     </div>
@@ -166,7 +171,7 @@ function Preview({ preview, onCreate, onCancel }: { preview: ImportPreview; onCr
       void onCreate(split ? "chapters" : "single", title.trim() || preview.title, preview.id);
     }}>
       <header><h2>导入作品</h2><span>{words.toLocaleString()} 字</span></header>
-      <label>项目名<input value={title} maxLength={1000} onChange={(event) => setTitle(event.target.value)} /></label>
+      <label>小说名<input value={title} maxLength={1000} onChange={(event) => setTitle(event.target.value)} /></label>
       {preview.chapters.length > 0 && <label className="import-split">
         <input type="checkbox" checked={split} onChange={(event) => setSplit(event.target.checked)} />
         按标题分章（{preview.chapters.length} 章）

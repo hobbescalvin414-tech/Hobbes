@@ -33,6 +33,32 @@ describe("SqliteStore", () => {
     database.close();
   });
 
+  it("uses the novel title on older projects with a different local name", () => {
+    const folder = mkdtempSync(join(tmpdir(), "hobbes-name-"));
+    paths.push(folder);
+    const path = join(folder, "project.sqlite");
+    const first = new SqliteStore(path);
+    const { project: { id } } = first.createProject({ template: "single", projectTitle: "远山" });
+    first.close();
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE projects SET title = '未命名项目' WHERE id = ?").run(id);
+    db.close();
+
+    const store = new SqliteStore(path);
+    expect(store.listProjects()[0].projectTitle).toBe("远山");
+    expect(store.getProject(id).project.title).toBe("远山");
+    store.trashProject(id);
+    expect(store.listTrashedProjects()[0].projectTitle).toBe("远山");
+    store.restoreProject(id);
+    store.renameProject(id, "远山来信");
+    store.close();
+
+    const reopened = new SqliteStore(path);
+    expect(reopened.listProjects()[0].projectTitle).toBe("远山来信");
+    expect(reopened.getProject(id).storyInfo.title).toBe("远山来信");
+    reopened.close();
+  });
+
   it("creates both templates and persists device preferences without changing manuscript revisions", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-create-"));
     paths.push(folder);

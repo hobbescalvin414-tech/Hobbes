@@ -14,11 +14,13 @@ describe("ProjectService", () => {
     const content = { schemaVersion: 1 as const, value: { type: "doc", content: [{ type: "text", text: "晴天" }] } };
     store.saveDocument(doc.id, content, doc.revision);
     store.saveDocumentRecovery(doc.id, doc.revision, content);
+    expect(service.list().find(item => item.id === id)?.projectTitle).toBe("初稿");
     store.updateStoryInfo({ projectId: id, title: "书名", description: "故事", expectedRevision: 1 });
+    expect(service.list().find(item => item.id === id)?.projectTitle).toBe("书名");
     service.rename(id, " 二稿 ");
     const before = store.getProject(id);
     expect(before.project.title).toBe("二稿");
-    expect(before.storyInfo.title).toBe("书名");
+    expect(before.storyInfo).toMatchObject({ title: "二稿", description: "故事", revision: 3 });
     expect(() => service.delete(id)).toThrow();
     service.trash(id);
     expect(service.lastOpened()).toBeNull();
@@ -46,7 +48,7 @@ describe("ProjectService", () => {
 
     const created = service.create(template);
 
-    expect(created.project).toMatchObject({ title: "未命名项目", manuscriptMode: template, structureRevision: 1 });
+    expect(created.project).toMatchObject({ title: "未命名作品", manuscriptMode: template, structureRevision: 1 });
     expect(created.storyInfo).toMatchObject({ title: "", description: "", revision: 1 });
     expect(created.documents).toHaveLength(1);
     expect(created.documents[0].title).toBe("");

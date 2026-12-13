@@ -48,8 +48,8 @@ describe("MemoryStore project isolation", () => {
     const store = new MemoryStore([first, second]);
 
     expect(store.listProjects()).toEqual([
-      expect.objectContaining({ id: "second", novelTitle: "Second novel", wordCount: 2 }),
-      expect.objectContaining({ id: "first", novelTitle: "First novel", wordCount: 2 })
+      expect.objectContaining({ id: "second", projectTitle: "Second novel", wordCount: 2 }),
+      expect.objectContaining({ id: "first", projectTitle: "First novel", wordCount: 2 })
     ]);
     expect(store.getProject("first").documents.map((document) => document.id)).toEqual(["first-document"]);
     expect(store.getProject("second").documents.map((document) => document.id)).toEqual(["second-document"]);

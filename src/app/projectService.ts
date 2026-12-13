@@ -39,7 +39,7 @@ export class ProjectService {
   }
 
   create(template: ManuscriptMode, projectTitle?: string, documents?: NewProject["documents"]): ProjectData {
-    const title = projectTitle?.trim() || "未命名项目";
+    const title = projectTitle?.trim() ?? "";
     const project = this.store.createProject({ template, projectTitle: title, documents });
     this.store.setLastOpenedProjectId(project.project.id);
     return project;

@@ -1,7 +1,7 @@
 import type { ReviewReport } from "../domain/reviewReport";
 import { MemoryReviewReportStore } from "./ReviewReportStore";
 import { randomUUID } from "node:crypto";
-import type { NewProject, TrashedProject } from "../domain/project";
+import { untitled, type NewProject, type TrashedProject } from "../domain/project";
 import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import { emptyDocumentContent, getDocumentText, type Document, type DocumentContent, type DocumentRecovery, type TrashedDocument } from "../domain/document";
 import type { Project, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
@@ -36,7 +36,7 @@ export class MemoryStore implements Store {
   constructor(initialProjects?: readonly ProjectData[]) {
     if (initialProjects) {
       for (const data of initialProjects) {
-        this.projects.push(structuredClone(data.project));
+        this.projects.push({ ...data.project, title: data.storyInfo.title.trim() || data.project.title });
         this.storyInfo.push(structuredClone(data.storyInfo));
         this.documents.push(...structuredClone(data.documents).map((document) => ({ ...document, status: "active" as const })));
         this.annotations.push(...structuredClone(data.annotations).map((annotation) => ({ ...annotation, status: "active" as const })));
@@ -48,7 +48,7 @@ export class MemoryStore implements Store {
     const now = new Date().toISOString();
     const project: Project = {
       id: randomUUID(),
-      title: "未命名项目",
+      title: untitled,
       manuscriptMode: "chapters",
       structureRevision: 1,
       createdAt: now,
@@ -83,7 +83,6 @@ export class MemoryStore implements Store {
       .map((project) => ({
         id: project.id,
         projectTitle: project.title,
-        novelTitle: this.storyInfoFor(project.id).title,
         manuscriptMode: project.manuscriptMode,
         wordCount: this.documents
           .filter((document) => document.projectId === project.id && document.status === "active")
@@ -99,7 +98,10 @@ export class MemoryStore implements Store {
   }
 
   renameProject(projectId: string, title: string): void {
-    this.projectFor(projectId).title = title;
+    const story = this.storyInfoFor(projectId);
+    if (story.title !== title) {
+      this.updateStoryInfo({ projectId, title, description: story.description, expectedRevision: story.revision });
+    }
   }
 
   trashProject(projectId: string): void {
@@ -150,14 +152,14 @@ export class MemoryStore implements Store {
     const now = new Date().toISOString();
     const project: Project = {
       id: randomUUID(),
-      title: input.projectTitle,
+      title: input.projectTitle || untitled,
       manuscriptMode: input.template,
       structureRevision: 1,
       createdAt: now,
       updatedAt: now
     };
     this.projects.push(project);
-    this.storyInfo.push({ projectId: project.id, title: "", description: "", revision: 1, updatedAt: now });
+    this.storyInfo.push({ projectId: project.id, title: input.projectTitle, description: "", revision: 1, updatedAt: now });
     const documents = input.documents ?? [{ title: "", content: emptyDocumentContent() }];
     documents.forEach(({ title, content }, order) => this.documents.push({
       id: randomUUID(), projectId: project.id, kind: "chapter", title, order,
@@ -280,13 +282,15 @@ export class MemoryStore implements Store {
   }
 
   updateStoryInfo(input: { projectId: string; title: string; description: string; expectedRevision: number }): StoryInfo {
+    const project = this.projectFor(input.projectId);
     const storyInfo = this.storyInfoFor(input.projectId);
     if (storyInfo.revision !== input.expectedRevision) throw new Error("Story info revision conflict");
     storyInfo.title = input.title;
     storyInfo.description = input.description;
     storyInfo.revision += 1;
     storyInfo.updatedAt = new Date().toISOString();
-    this.projectFor(input.projectId).updatedAt = storyInfo.updatedAt;
+    project.title = input.title || untitled;
+    project.updatedAt = storyInfo.updatedAt;
     return structuredClone(storyInfo);
   }
 
