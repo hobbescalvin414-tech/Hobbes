@@ -669,5 +669,31 @@ export const migrations: Migration[] = [
       );
       CREATE INDEX writing_open_days ON writing_activity(day) WHERE baseline IS NOT NULL;
     `
+  },
+  {
+    version: 16,
+    sql: `
+      ALTER TABLE projects ADD COLUMN deleted_at TEXT;
+
+      DROP TRIGGER project_memory_root_no_delete;
+      CREATE TRIGGER project_memory_root_no_delete
+      BEFORE DELETE ON project_memory_files
+      WHEN OLD.path = 'MEMORY.md' AND EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id)
+      BEGIN
+        SELECT RAISE(ABORT, '不得删除 MEMORY.md');
+      END;
+
+      CREATE TABLE writing_activity_v16 (
+        day TEXT NOT NULL,
+        document_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
+        baseline TEXT,
+        score REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, document_id)
+      );
+      INSERT INTO writing_activity_v16 SELECT day, document_id, baseline, score FROM writing_activity;
+      DROP TABLE writing_activity;
+      ALTER TABLE writing_activity_v16 RENAME TO writing_activity;
+      CREATE INDEX writing_open_days ON writing_activity(day) WHERE baseline IS NOT NULL;
+    `
   }
 ];

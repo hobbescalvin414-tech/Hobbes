@@ -20,6 +20,12 @@ export type Project = {
   updatedAt: string;
 };
 
+export type TrashedProject = {
+  id: string;
+  projectTitle: string;
+  deletedAt: string;
+};
+
 export type ProjectSummary = {
   id: string;
   projectTitle: string;

@@ -8,6 +8,26 @@ export class ProjectService {
     return this.store.listProjects();
   }
 
+  trashed() {
+    return this.store.listTrashedProjects();
+  }
+
+  rename(projectId: string, title: string) {
+    this.store.renameProject(projectId, title.trim());
+  }
+
+  trash(projectId: string) {
+    this.store.trashProject(projectId);
+  }
+
+  restore(projectId: string) {
+    this.store.restoreProject(projectId);
+  }
+
+  delete(projectId: string) {
+    this.store.deleteProject(projectId);
+  }
+
   writingActivity() {
     return this.store.writingActivity().map(({ day, score }) => ({
       day, level: score >= 1500 ? 4 : score >= 500 ? 3 : score >= 100 ? 2 : 1

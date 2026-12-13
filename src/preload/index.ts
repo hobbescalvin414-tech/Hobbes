@@ -131,6 +131,11 @@ const api: HobbesApi = {
     return () => ipcRenderer.removeListener(channels.reviewActivity, listener);
   },
   listProjects: () => ipcRenderer.invoke(channels.listProjects),
+  renameProject: (input) => ipcRenderer.invoke(channels.renameProject, input),
+  listTrashedProjects: () => ipcRenderer.invoke(channels.listTrashedProjects),
+  trashProject: (input) => ipcRenderer.invoke(channels.trashProject, input),
+  restoreProject: (input) => ipcRenderer.invoke(channels.restoreProject, input),
+  deleteProject: (input) => ipcRenderer.invoke(channels.deleteProject, input),
   writingActivity: () => ipcRenderer.invoke(channels.writingActivity),
   lastOpenedProject: () => ipcRenderer.invoke(channels.lastOpenedProject),
   openProject: (input) => ipcRenderer.invoke(channels.openProject, input),

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { NewProject } from "../domain/project";
+import type { NewProject, TrashedProject } from "../domain/project";
 import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import { emptyDocumentContent, getDocumentText, type Document, type DocumentContent, type DocumentRecovery, type TrashedDocument } from "../domain/document";
 import type { Project, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
@@ -93,7 +93,7 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   listProjects(): ProjectSummary[] {
-    const rows = this.database.prepare("SELECT * FROM projects ORDER BY updated_at DESC, id").all() as unknown as ProjectRow[];
+    const rows = this.database.prepare("SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY updated_at DESC, id").all() as unknown as ProjectRow[];
     return rows.map((row) => {
       const story = this.storyInfo(row.id);
       const documents = this.activeDocuments(row.id);
@@ -108,6 +108,38 @@ export class SqliteStore implements Store, RuntimePersistence {
         }, 0),
         updatedAt: row.updated_at
       };
+    });
+  }
+
+  listTrashedProjects(): TrashedProject[] {
+    return this.database.prepare(`
+      SELECT id, title AS projectTitle, deleted_at AS deletedAt FROM projects
+      WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC
+    `).all() as TrashedProject[];
+  }
+
+  renameProject(projectId: string, title: string): void {
+    this.database.prepare("UPDATE projects SET title = ? WHERE id = ? AND deleted_at IS NULL").run(title, projectId);
+  }
+
+  trashProject(projectId: string): void {
+    this.transaction(() => {
+      this.database.prepare("UPDATE projects SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL")
+        .run(new Date().toISOString(), projectId);
+      this.database.prepare("UPDATE device_preferences SET last_project_id = NULL WHERE last_project_id = ?").run(projectId);
+    });
+  }
+
+  restoreProject(projectId: string): void {
+    this.database.prepare("UPDATE projects SET deleted_at = NULL WHERE id = ?").run(projectId);
+  }
+
+  deleteProject(projectId: string): void {
+    this.transaction(() => {
+      this.updateWritingScores(localDay(new Date()), true);
+      const result = this.database.prepare("DELETE FROM projects WHERE id = ? AND deleted_at IS NOT NULL").run(projectId);
+      if (!result.changes) throw new Error("作品不在回收站");
+      this.database.exec("UPDATE writing_activity SET baseline = NULL WHERE document_id IS NULL AND baseline IS NOT NULL");
     });
   }
 
@@ -312,7 +344,7 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   openProject(): ProjectData {
-    const projectRow = this.database.prepare("SELECT * FROM projects ORDER BY created_at, id LIMIT 1").get() as ProjectRow | undefined;
+    const projectRow = this.database.prepare("SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY created_at, id LIMIT 1").get() as ProjectRow | undefined;
     if (!projectRow) {
       throw new Error("Project not found");
     }
@@ -320,7 +352,7 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   getDocument(id: string): Document | null {
-    const row = this.database.prepare("SELECT * FROM documents WHERE id = ? AND status = 'active'").get(id) as DocumentRow | undefined;
+    const row = this.database.prepare("SELECT * FROM documents WHERE id = ? AND status = 'active' AND EXISTS (SELECT 1 FROM projects WHERE id = documents.project_id AND deleted_at IS NULL)").get(id) as DocumentRow | undefined;
     return row ? documentFromRow(row) : null;
   }
 
@@ -338,7 +370,8 @@ export class SqliteStore implements Store, RuntimePersistence {
       `).run(day, id, day, id);
       const row = this.database.prepare(
         `UPDATE documents SET content_json = ?, revision = revision + 1, updated_at = ?
-         WHERE id = ? AND revision = ? AND status = 'active' RETURNING *`
+         WHERE id = ? AND revision = ? AND status = 'active'
+         AND EXISTS (SELECT 1 FROM projects WHERE id = documents.project_id AND deleted_at IS NULL) RETURNING *`
       ).get(json, now, id, expectedRevision) as DocumentRow | undefined;
       if (!row) {
         const current = this.getDocument(id);
@@ -637,7 +670,7 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   private assertProject(projectId: string): void {
-    const found = this.database.prepare("SELECT 1 FROM projects WHERE id = ?").get(projectId);
+    const found = this.database.prepare("SELECT 1 FROM projects WHERE id = ? AND deleted_at IS NULL").get(projectId);
     if (!found) throw new Error("Project not found");
   }
 
@@ -698,7 +731,7 @@ export class SqliteStore implements Store, RuntimePersistence {
   }
 
   private projectFor(projectId: string): Project {
-    const row = this.database.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
+    const row = this.database.prepare("SELECT * FROM projects WHERE id = ? AND deleted_at IS NULL").get(projectId) as ProjectRow | undefined;
     if (!row) throw new Error("Project not found");
     return projectFromRow(row);
   }

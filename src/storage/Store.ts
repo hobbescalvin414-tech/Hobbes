@@ -1,4 +1,4 @@
-import type { NewProject } from "../domain/project";
+import type { NewProject, TrashedProject } from "../domain/project";
 import type { WritingDay } from "../domain/writingActivity";
 import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import type { Document, DocumentContent, DocumentRecovery, TrashedDocument } from "../domain/document";
@@ -19,6 +19,11 @@ export class DocumentRevisionConflict extends Error {
 
 export interface Store extends ReviewReportStore {
   listProjects(): ProjectSummary[];
+  listTrashedProjects(): TrashedProject[];
+  renameProject(projectId: string, title: string): void;
+  trashProject(projectId: string): void;
+  restoreProject(projectId: string): void;
+  deleteProject(projectId: string): void;
   writingActivity(): WritingDay[];
   getProject(projectId: string): ProjectData;
   createProject(input: NewProject): ProjectData;

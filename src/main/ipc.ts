@@ -39,6 +39,7 @@ import {
   listTrashedTagsSchema,
   moveDocumentToTrashSchema,
   openProjectSchema,
+  renameProjectSchema,
   renameDocumentSchema,
   restoreDocumentSchema,
   restoreTagSchema,
@@ -165,6 +166,18 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   handle(channels.listProjects, () => {
     return services.project.list();
   });
+  handle(channels.renameProject, (value) => {
+    const { projectId, title } = renameProjectSchema.parse(value);
+    services.project.rename(projectId, title);
+  });
+  handle(channels.listTrashedProjects, () => services.project.trashed());
+  handle(channels.trashProject, (value) => {
+    const { projectId } = openProjectSchema.parse(value);
+    services.review.flushReports();
+    services.project.trash(projectId);
+  });
+  handle(channels.restoreProject, (value) => services.project.restore(openProjectSchema.parse(value).projectId));
+  handle(channels.deleteProject, (value) => services.project.delete(openProjectSchema.parse(value).projectId));
   handle(channels.writingActivity, () => services.project.writingActivity());
   handle(channels.lastOpenedProject, () => {
     return services.project.lastOpened();

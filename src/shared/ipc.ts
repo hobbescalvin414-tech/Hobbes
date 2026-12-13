@@ -4,7 +4,7 @@ import type { Annotation, AuthorTag, TrashedAnnotation } from "../domain/annotat
 import type { MemoryDirectorySnapshot } from "../domain/memoryFiles";
 import type { Document, DocumentContent, SaveDocumentResult, TrashedDocument } from "../domain/document";
 import type { EditorPreferences } from "../domain/preferences";
-import type { OpenedProject, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
+import type { OpenedProject, ProjectData, ProjectStructureResult, ProjectSummary, TrashedProject } from "../domain/project";
 import type { StoryInfo } from "../domain/storyInfo";
 import type { StuckActivityMessage, StuckDraft, StuckQuestion, StuckSaveResult } from "./stuck";
 import type { JsonValue } from "./json";
@@ -38,6 +38,7 @@ export const saveDocumentSchema = z.object({
 }).strict();
 
 export const openProjectSchema = z.object({ projectId: idSchema }).strict();
+export const renameProjectSchema = openProjectSchema.extend({ title: projectTitleSchema.trim().min(1) });
 export type ImportPreview = {
   id: string;
   title: string;
@@ -226,6 +227,11 @@ export interface HobbesApi extends ModelSettingsApi {
   cancelReview(input: { requestId: string }): Promise<void>;
   onReviewActivity(callback: (message: ReviewActivityMessage) => void): () => void;
   listProjects(): Promise<ProjectSummary[]>;
+  renameProject(input: z.input<typeof renameProjectSchema>): Promise<void>;
+  listTrashedProjects(): Promise<TrashedProject[]>;
+  trashProject(input: { projectId: string }): Promise<void>;
+  restoreProject(input: { projectId: string }): Promise<void>;
+  deleteProject(input: { projectId: string }): Promise<void>;
   writingActivity(): Promise<WritingHeat[]>;
   lastOpenedProject(): Promise<string | null>;
   openProject(input: z.input<typeof openProjectSchema>): Promise<OpenedProject>;

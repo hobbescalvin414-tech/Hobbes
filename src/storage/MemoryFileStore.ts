@@ -23,6 +23,10 @@ type StoredMemoryFile = MemoryFile & { status: "active" | "deleted"; deletedAt?:
 export class InMemoryMemoryFileStore implements MemoryFileStore {
   private readonly directories = new Map<string, { generation: number; files: Map<string, StoredMemoryFile> }>();
 
+  deleteProject(projectId: string) {
+    this.directories.delete(projectId);
+  }
+
   initializeProject(
     projectId: string,
     source: readonly LegacyProjectMemoryItem[] | MemoryDirectorySnapshot = []

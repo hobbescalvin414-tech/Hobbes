@@ -67,7 +67,7 @@ it("keeps report content and original source after restart and Journal expiry", 
 
 function downgradeToV11(path: string): void {
   const database = new DatabaseSync(path);
-  database.exec("DROP TABLE writing_activity; DROP VIEW model_context_items; DROP VIEW model_usage_daily; DROP INDEX runtime_model_requests;");
+  database.exec("ALTER TABLE projects DROP COLUMN deleted_at; DROP TABLE writing_activity; DROP VIEW model_context_items; DROP VIEW model_usage_daily; DROP INDEX runtime_model_requests;");
   for (const column of ["cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "provider_requests", "request_kind", "first_content_ms"]) {
     database.exec("ALTER TABLE runtime_audit_events DROP COLUMN " + column);
   }
@@ -95,7 +95,7 @@ it("backs up V11 before the additive upgrade and preserves valid Memory above th
   expect(store.getProject(projectId).storyInfo).toEqual(before.storyInfo);
   store.close();
   const check = new DatabaseSync(path, { readOnly: true });
-  expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+  expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
   expect(check.prepare("PRAGMA quick_check").get()).toEqual({ quick_check: "ok" });
   check.close();
   const backupName = readdirSync(join(path, "..")).find((name) => name.endsWith("pre-v12.sqlite"));

@@ -12,6 +12,10 @@ export class MemoryReviewReportStore implements ReviewReportStore {
 
   constructor(private readonly assertProject: (id: string) => void) {}
 
+  deleteProject(projectId: string) {
+    for (const [key, report] of this.reports) if (report.projectId === projectId) this.reports.delete(key);
+  }
+
   listReviewReports(projectId: string): ReviewReport[] {
     this.assertProject(projectId);
     return [...this.reports.values()].filter((report) => report.projectId === projectId)

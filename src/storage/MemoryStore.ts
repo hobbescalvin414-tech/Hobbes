@@ -1,7 +1,7 @@
 import type { ReviewReport } from "../domain/reviewReport";
 import { MemoryReviewReportStore } from "./ReviewReportStore";
 import { randomUUID } from "node:crypto";
-import type { NewProject } from "../domain/project";
+import type { NewProject, TrashedProject } from "../domain/project";
 import type { Annotation, AuthorTag, TagDraft, TrashedAnnotation } from "../domain/annotation";
 import { emptyDocumentContent, getDocumentText, type Document, type DocumentContent, type DocumentRecovery, type TrashedDocument } from "../domain/document";
 import type { Project, ProjectData, ProjectStructureResult, ProjectSummary } from "../domain/project";
@@ -19,6 +19,7 @@ import { DocumentRevisionConflict, type Store } from "./Store";
 export class MemoryStore implements Store {
   private readonly reviewReports = new MemoryReviewReportStore((id) => { this.projectFor(id); });
   private readonly projects: Project[] = [];
+  private readonly trash = new Map<string, { project: Project; deletedAt: string }>();
   private readonly storyInfo: StoryInfo[] = [];
   private readonly documents: Array<Document & { status: "active" | "trashed"; deletedAt?: string }> = [];
   private readonly annotations: Array<Annotation & { status: "active" | "trashed"; deletedAt?: string }> = [];
@@ -89,6 +90,50 @@ export class MemoryStore implements Store {
           .reduce((total, document) => total + countManuscriptWords(getDocumentText(document.content)), 0),
         updatedAt: project.updatedAt
       }));
+  }
+
+  listTrashedProjects(): TrashedProject[] {
+    return [...this.trash.values()].reverse().map(({ project, deletedAt }) => ({
+      id: project.id, projectTitle: project.title, deletedAt
+    }));
+  }
+
+  renameProject(projectId: string, title: string): void {
+    this.projectFor(projectId).title = title;
+  }
+
+  trashProject(projectId: string): void {
+    const project = this.projectFor(projectId);
+    this.projects.splice(this.projects.indexOf(project), 1);
+    this.trash.set(projectId, { project, deletedAt: new Date().toISOString() });
+    if (this.lastOpenedProjectId === projectId) this.lastOpenedProjectId = null;
+  }
+
+  restoreProject(projectId: string): void {
+    const entry = this.trash.get(projectId);
+    if (!entry) return;
+    this.projects.push(entry.project);
+    this.trash.delete(projectId);
+  }
+
+  deleteProject(projectId: string): void {
+    if (!this.trash.delete(projectId)) throw new Error("作品不在回收站");
+    for (const doc of this.documents) {
+      if (doc.projectId !== projectId) continue;
+      this.recoveries.delete(doc.id);
+      for (const records of this.writing.values()) {
+        const record = records.get(doc.id);
+        if (record) record.baseline = emptyDocumentContent();
+      }
+    }
+    for (const rows of [this.documents, this.storyInfo, this.annotations, this.invocations]) {
+      for (let i = rows.length - 1; i >= 0; i--) if (rows[i].projectId === projectId) rows.splice(i, 1);
+    }
+    this.reviewReports.deleteProject(projectId);
+    this.memoryFiles.deleteProject(projectId);
+    this.cruiseSettings.delete(projectId);
+    this.cruiseStates.delete(projectId);
+    for (const [key, state] of this.cruiseTaskStates) if (state.projectId === projectId) this.cruiseTaskStates.delete(key);
   }
 
   getProject(projectId: string): ProjectData {
@@ -270,12 +315,12 @@ export class MemoryStore implements Store {
   }
 
   getDocument(id: string): Document | null {
-    const document = this.documents.find((item) => item.id === id && item.status === "active");
+    const document = this.documents.find((item) => item.id === id && item.status === "active" && !this.trash.has(item.projectId));
     return document ? this.publicDocument(document) : null;
   }
 
   saveDocument(id: string, content: DocumentContent, expectedRevision: number): Document {
-    const document = this.documents.find((item) => item.id === id && item.status === "active");
+    const document = this.documents.find((item) => item.id === id && item.status === "active" && !this.trash.has(item.projectId));
     if (!document) {
       throw new Error("Document not found");
     }
