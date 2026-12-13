@@ -101,10 +101,10 @@ export class ModelSettingsDraft {
       if (!this.current(version)) return false;
       this.accept(next);
       this.changed();
-      this.update({ notice: next.status === "ready" ? "配置已生效。" : "配置已保存。点击“检测并保存”启用模型。" });
+      this.update({ notice: next.status === "ready" ? "配置已生效。" : "已保存，待检测。" });
       return true;
     } catch {
-      if (this.current(version)) this.update({ error: "保存失败，请检查模型、地址和密钥。" });
+      if (this.current(version)) this.update({ error: "配置保存失败。" });
       return false;
     } finally {
       if (this.current(version)) this.update({ operation: null });
@@ -145,7 +145,7 @@ export class ModelSettingsDraft {
           if (!this.disposed) {
             if (JSON.stringify(this.state.draft) === JSON.stringify(draft)) this.accept(result.settings);
             else this.update({ saved: result.settings });
-            this.update({ notice: "配置在取消前已保存生效。" + (this.dirty ? "当前修改仍未保存。" : "可开启巡航。") });
+            this.update({ notice: this.dirty ? "旧配置已生效，当前修改仍未保存。" : "配置在取消前已保存生效。" });
           }
           this.changed();
         }
@@ -157,7 +157,7 @@ export class ModelSettingsDraft {
           this.update({ test: result, notice: "配置已保存并生效。" });
           this.changed();
         } else {
-          const message = result.ok ? "检测通过，配置状态未知，请重试。" : result.message;
+          const message = result.ok ? "配置状态未知，请重试。" : result.message;
           this.update({ test: { ...result, ok: false, message }, error: message });
         }
         return;
@@ -170,18 +170,18 @@ export class ModelSettingsDraft {
           const next = await this.api.getModelSettings();
           if (this.current(version)) this.update({ saved: next });
         } catch {
-          if (this.current(version)) this.update({ error: "请重新打开设置查看保存状态。" });
+          if (this.current(version)) this.update({ error: "请重新打开设置。" });
         }
         if (this.current(version)) this.changed();
       }
     } catch {
-      if (this.current(version)) this.update({ error: "检测失败，请检查地址、密钥、权限和余额。" });
+      if (this.current(version)) this.update({ error: "模型检测失败。" });
     } finally {
       if (this.requestId === requestId) {
         const cancelled = this.cancellationRequested;
         this.requestId = null;
         this.cancellationRequested = false;
-        this.update({ operation: null, confirmed: false, ...(cancelled && !committedAfterCancel ? { notice: "已取消检测，草稿已保留。" } : {}) });
+        this.update({ operation: null, confirmed: false, ...(cancelled && !committedAfterCancel ? { notice: "已取消检测。" } : {}) });
       }
     }
   }
@@ -213,10 +213,10 @@ export class ModelSettingsDraft {
       if (!this.current(version)) return false;
       this.accept(next);
       this.changed();
-      this.update({ notice: "密钥已删除，新任务已停用。" });
+      this.update({ notice: "密钥已删除。" });
       return true;
     } catch {
-      if (this.current(version)) this.update({ error: "删除失败，请重新打开设置检查。" });
+      if (this.current(version)) this.update({ error: "删除密钥失败。" });
       return false;
     } finally {
       if (this.current(version)) this.update({ operation: null });

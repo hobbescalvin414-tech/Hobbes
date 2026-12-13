@@ -113,7 +113,7 @@ async function runProbe(provider: ProviderAdapter, signal: AbortSignal): Promise
     }
     checks.push("普通工具调用", "工具结果续轮与推理状态", "独立终结动作");
     if (signal.aborted) throw new Error("cancelled");
-    return { ok: true, checkedAt, checks, message: "连接与工具能力检测通过。探针未读取任何项目内容。" };
+    return { ok: true, checkedAt, checks, message: "检测通过。" };
   } catch (error) {
     const code = signal.aborted ? "cancelled" : toolUsageMissing ? "usage-unavailable" : error instanceof Error && "code" in error ? String(error.code) : error instanceof Error ? error.message : "provider";
     return { ok: false, checkedAt, checks, message: modelFailureMessage(code) };
@@ -124,12 +124,12 @@ async function runProbe(provider: ProviderAdapter, signal: AbortSignal): Promise
 
 export function modelFailureMessage(code: string): string {
   if (code === "cancelled") return "检测已取消。";
-  if (code === "authentication") return "密钥无效或没有模型访问权限，请检查密钥与服务区域。";
-  if (code === "billing") return "模型账户余额或额度不足，请检查 Provider 计费设置。";
-  if (code === "rate-limit") return "模型服务限流，请稍后手动重试。";
-  if (code === "deadline" || code === "response-start" || code === "stream-idle") return "模型响应超时，请检查网络后重试。";
-  if (code === "provider-network") return "无法连接模型服务，请检查网络和官方服务地址。";
-  if (code === "usage-unavailable") return "模型未返回所需用量信息，暂不能通过能力检测。";
-  if (code === "provider-contract" || code === "capability") return "模型未完成所需的工具调用流程，此配置暂不可用于 Hobbes 任务。";
-  return "模型检测失败，请检查模型名称、访问权限和服务状态。";
+  if (code === "authentication") return "密钥无效或无访问权限。";
+  if (code === "billing") return "模型账户余额或额度不足。";
+  if (code === "rate-limit") return "请求过多，请稍后重试。";
+  if (code === "deadline" || code === "response-start" || code === "stream-idle") return "模型响应超时。";
+  if (code === "provider-network") return "无法连接模型服务。";
+  if (code === "usage-unavailable") return "模型未返回用量。";
+  if (code === "provider-contract" || code === "capability") return "工具调用失败。";
+  return "模型检测失败。";
 }

@@ -510,9 +510,6 @@ export function App(): React.JSX.Element {
       title={trash.pending.kind === "document"
         ? `将“${trash.pending.title || "未命名章节"}”移到废稿箱？`
         : "将这条批注移到废稿箱？"}
-      description={trash.pending.kind === "document"
-        ? "章节和批注可恢复。废稿不计字数，不发给 Hobbes。"
-        : "可从废稿箱恢复到原位置。"}
       busy={trash.busyId !== null}
       onCancel={trash.close}
       onConfirm={trash.confirm}
@@ -581,7 +578,7 @@ export function App(): React.JSX.Element {
         await manuscript.flush();
         await window.hobbes.closeReady({ quit: quitAfterSave.current });
       } catch (cause) {
-        setError(message(cause, "内容保存失败，窗口仍保持打开。"));
+        setError(message(cause, "保存失败，请重试。"));
         closeInFlight.current = false;
         setClosing(false);
       }
@@ -590,10 +587,10 @@ export function App(): React.JSX.Element {
 
   async function flushForReading(projectId: string): Promise<void> {
     const token = openingToken.current;
-    if (projectTransition.current || dataRef.current?.project.id !== projectId) throw new Error("项目已切换，请重新打开操作。");
+    if (projectTransition.current || dataRef.current?.project.id !== projectId) throw new Error("项目已切换，请重试。");
     if (storyDirty.current) throw new Error("请先保存或放弃故事信息的修改。");
     await manuscript.flush();
-    if (projectTransition.current || !isCurrentProject(projectId, token)) throw new Error("项目已切换，请重新打开操作。");
+    if (projectTransition.current || !isCurrentProject(projectId, token)) throw new Error("项目已切换，请重试。");
   }
 }
 

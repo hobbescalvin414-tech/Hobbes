@@ -106,7 +106,7 @@ app.whenReady().then(async () => {
       const project = store.getProject(input.projectId);
       const selected = input.documentIds ? new Set(input.documentIds) : null;
       if (store.recoveryDocumentIds(input.projectId).some((id) => !selected || selected.has(id))) {
-        throw new Error("请先处理要导出正文的恢复内容，再导出稿件。");
+        throw new Error("请先恢复正文。");
       }
       return exportManuscript(project, input, {
         defaultDirectory: app.getPath("documents"),
@@ -128,13 +128,7 @@ app.whenReady().then(async () => {
     cruise,
     developerLog,
     modelSettings,
-    cruiseDisclosure: {
-      provider: "unavailable",
-      model: "unavailable",
-      sentData: ["活动正文", "故事信息", "作者批注", "相关 Memory", "人物关系图和情节图"],
-      excludedData: ["废稿", "恢复副本", "其他项目", "界面偏好", "API key"],
-      notice: "巡航会产生费用，服务商可能留存输入。关闭巡航会取消当前任务。"
-    }
+    cruiseDisclosure: { model: "Hobbes", baseURL: "" }
   };
   const openWindow = (): void => {
     clearIpc();

@@ -41,11 +41,7 @@ export function DeveloperPanel({ projectId, onClose }: { projectId: string; onCl
   return <div className="developer-overlay" role="dialog" aria-modal="true" aria-label="开发者日志">
     <section className="developer-panel">
       <header>
-        <div>
-          <p className="eyebrow">Developer</p>
-          <h2>Hobbes 工作日志</h2>
-          <p>仅开发版、仅本机、当前应用会话。思考内容可能包含发送给模型的敏感上下文。</p>
-        </div>
+        <h2>工作日志</h2>
         <button type="button" aria-label="关闭开发者日志" onClick={onClose}>×</button>
       </header>
       <nav className="developer-filters" aria-label="日志分类">
@@ -58,7 +54,7 @@ export function DeveloperPanel({ projectId, onClose }: { projectId: string; onCl
       </nav>
       <div className="developer-body">
         <ol className="developer-events">
-          {visible.length === 0 && <li className="developer-empty">当前分类还没有日志。</li>}
+          {visible.length === 0 && <li className="developer-empty">暂无日志</li>}
           {visible.map((event) => <li key={event.id}>
             <button type="button" className={selectedId === event.id ? "active" : ""} onClick={() => setSelectedId(event.id)}>
               <time>{formatTime(event.occurredAt)}</time>
@@ -70,7 +66,6 @@ export function DeveloperPanel({ projectId, onClose }: { projectId: string; onCl
           </li>)}
         </ol>
         <aside className="developer-detail">
-          {!selected && <p>选择一条日志查看结构化详情。</p>}
           {selected && <>
             <h3>{selected.summary}</h3>
             <dl>

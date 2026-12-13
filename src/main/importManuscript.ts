@@ -14,7 +14,7 @@ export async function chooseManuscript(window: BrowserWindow) {
   });
   if (canceled || !filePaths.length) return null;
   const file = filePaths[0];
-  const bytes = await readFile(file).catch(() => { throw new Error("无法打开文件，请检查文件是否可读。"); });
+  const bytes = await readFile(file).catch(() => { throw new Error("无法打开文件。"); });
   const { single, chapters } = await parseManuscript(basename(file), bytes);
   const text = getDocumentText(single);
   if (!text.trim()) throw new Error("没有找到正文。");

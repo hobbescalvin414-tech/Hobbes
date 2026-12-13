@@ -52,7 +52,7 @@ export function ModelSettingsForm({ session, onClose, registerClose }: Props & {
   const savedKeyAvailable = saved?.authentication !== "none" && !!saved?.keyHint;
   const endpointChanged = (!sameSavedTarget || saved?.customEndpointConfirmed !== true) && !!draft && !!provider && draft.baseURL.replace(/\/+$/, "") !== provider.baseURL.replace(/\/+$/, "");
   const canSave = !!draft && !!saved && !busy && !!draft.model.trim() && !!draft.baseURL.trim() && (!endpointChanged || draft.customEndpointConfirmed === true);
-  const saveHint = busy ? "请等待当前操作完成" : !draft ? "正在读取配置" : !draft.model.trim() ? "请填写模型 ID" : !draft.baseURL.trim() ? "请填写 Base URL" : endpointChanged && !draft.customEndpointConfirmed ? "请先确认 Base URL 的信任选项" : "保存当前配置";
+  const saveHint = busy ? "处理中…" : !draft ? "正在读取配置" : !draft.model.trim() ? "请填写模型 ID" : !draft.baseURL.trim() ? "请填写 Base URL" : endpointChanged && !draft.customEndpointConfirmed ? "请确认服务地址" : "保存当前配置";
   const models = [...state.models];
   if (draft?.model && !models.some((model) => model.id === draft.model)) {
     models.unshift({ id: draft.model, label: `${draft.model}（当前配置）`, supported: false });
@@ -99,7 +99,7 @@ export function ModelSettingsForm({ session, onClose, registerClose }: Props & {
         <label className="model-field">Base URL<input type="url" value={draft.baseURL} autoComplete="off" spellCheck={false} placeholder="https://your-relay.example/v1" onChange={(event) => session.edit({ baseURL: event.target.value, customEndpointConfirmed: false })} /></label>
         {endpointChanged && <label className="model-check"><input type="checkbox" checked={draft.customEndpointConfirmed === true} onChange={(event) => session.edit({ customEndpointConfirmed: event.target.checked })} /><span>允许向此地址发送{draft.authentication === "none" ? "" : "密钥和"}模型请求</span></label>}
         <PreferenceSelect label="认证方式" value={draft.authentication ?? "api-key"} options={[{ value: "api-key", label: "API key" }, { value: "none", label: "无需 API key" }]} onChange={(authentication) => session.edit({ authentication, apiKey: "" })} />
-        {draft.authentication === "none" ? (savedKeyAvailable && <p className="model-hint">保存后将删除原密钥。</p>) : (
+        {draft.authentication === "none" ? (savedKeyAvailable && <p className="model-hint">保存后删除原密钥。</p>) : (
           <label className="model-field">API key<input type="password" value={draft.apiKey ?? ""} autoComplete="new-password" spellCheck={false} maxLength={4096} placeholder={savedKeyAvailable && sameSavedTarget ? `沿用 ${saved.keyHint}` : "输入 API key"} onChange={(event) => session.edit({ apiKey: event.target.value })} /></label>
         )}
         <button type="button" className="model-secondary" disabled={busy} onClick={() => void session.refreshModels()}>{operation === "models" ? "正在刷新…" : "刷新模型"}</button>
@@ -110,12 +110,12 @@ export function ModelSettingsForm({ session, onClose, registerClose }: Props & {
           <button type="button" disabled={busy || !state.confirmed || !draft.model.trim() || !draft.baseURL.trim() || (endpointChanged && !draft.customEndpointConfirmed)} onClick={() => void session.testAndSave()}>{operation === "testing" ? `检测中 · ${elapsedSeconds} 秒` : "检测并保存"}</button>
           {operation === "testing" && <button type="button" onClick={() => session.cancelTest()}>取消检测</button>}
         </div>
-        {operation === "cancelling" && <p role="status">正在取消检测…</p>}
-        {state.test && <div className="model-test-result" role="status"><strong>{state.test.ok ? "模型检测通过" : "模型检测失败"}</strong><p>{state.test.message}</p>{state.test.checks.length > 0 && <ul>{state.test.checks.map((check, index) => <li key={index}>{check}</li>)}</ul>}{state.test.ok && !state.test.settings && <p>点击“保存配置”应用检测结果。</p>}</div>}
+        {state.test && !state.test.ok && !state.error && <p className="error" role="alert">{state.test.message}</p>}
+        {state.test?.ok && !state.test.settings && <p className="model-hint" role="status">检测通过，保存后生效。</p>}
       </section>
       {savedKeyAvailable && <div className="model-key-delete">
         <button type="button" disabled={busy || session.dirty} onClick={() => setDeleting(true)}>删除密钥</button>
-        {deleting && <div className="model-confirm"><p>删除后不能启动新任务，当前任务继续。</p><button type="button" disabled={busy} onClick={() => void session.deleteKey().then((ok) => { if (ok) setDeleting(false); })}>确认删除密钥</button><button type="button" disabled={busy} onClick={() => setDeleting(false)}>保留密钥</button></div>}
+        {deleting && <div className="model-confirm"><button type="button" disabled={busy} onClick={() => void session.deleteKey().then((ok) => { if (ok) setDeleting(false); })}>确认删除密钥</button><button type="button" disabled={busy} onClick={() => setDeleting(false)}>保留密钥</button></div>}
       </div>}
     </>}
     {state.error && <p className="error" role="alert">{state.error}</p>}
@@ -123,7 +123,7 @@ export function ModelSettingsForm({ session, onClose, registerClose }: Props & {
     {state.notice && <p role="status" className="model-hint">{state.notice}</p>}
     {closing && <div className="model-confirm" role="alert"><p>{operation === "deleting" ? "正在删除密钥…" : locked ? "正在保存配置…" : session.dirty ? "关闭前保存修改？" : "配置已保存。"}</p><div className="model-actions">
       {session.dirty ? <button type="button" disabled={!canSave} onClick={() => void session.save().then((ok) => { if (ok) finishClose(); })}>保存并关闭</button> : <button type="button" disabled={busy} onClick={finishClose}>关闭</button>}
-      {session.dirty && <button type="button" disabled={locked} onClick={finishClose}>放弃修改并关闭</button>}
+      {session.dirty && <button type="button" disabled={locked} onClick={finishClose}>放弃修改</button>}
       <button type="button" disabled={locked} onClick={() => { afterClose.current = undefined; setClosing(false); }}>继续编辑</button>
     </div></div>}
   </section>;

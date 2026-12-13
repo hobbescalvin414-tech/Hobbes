@@ -22,11 +22,8 @@ export type CruiseSettings = {
 
 export type CruiseDisclosure = {
   configurationRevision?: number;
-  provider: string;
   model: string;
-  sentData: readonly string[];
-  excludedData: readonly string[];
-  notice: string;
+  baseURL: string;
 };
 
 export type CruiseState = {

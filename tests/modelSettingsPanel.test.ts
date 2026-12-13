@@ -194,7 +194,7 @@ describe("model settings draft isolation", () => {
     expect(client.saveModelSettings).not.toHaveBeenCalled();
     expect(session.snapshot().confirmed).toBe(false);
     const html = renderToStaticMarkup(createElement(ModelSettingsForm, { session, api: client, onClose() {}, registerClose() {} }));
-    expect(html).toContain("点击“保存配置”应用检测结果。");
+    expect(html).toContain("检测通过，保存后生效。");
     expect(session.dirty).toBe(false);
     await session.save();
     expect(client.saveModelSettings).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 1 }));

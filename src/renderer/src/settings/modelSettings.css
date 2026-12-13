@@ -22,8 +22,8 @@
 .model-settings .model-primary { color: #514a40; font-weight: 600; }
 .model-settings .model-primary:disabled { color: #81796d; opacity: 1; }
 .model-key-delete { border-top: 1px solid #e7dfd2; margin-top: 20px; padding-top: 12px; }
-.model-confirm, .model-test-result { margin-top: 12px; padding: 12px; background: #f1ece3; }
-.model-confirm p, .model-test-result p { margin: 0 0 8px; }
+.model-confirm { margin-top: 12px; padding: 12px; background: #f1ece3; }
+.model-confirm p { margin: 0 0 8px; }
 .project-model-settings { display: inline-block; margin-top: 24px; padding: 8px 0; color: #81796d; font-size: 13px; }
 @media (max-width: 560px) { .model-settings { top: 16px; right: 16px; max-height: calc(100vh - 32px); padding: 20px; } }
 @media (max-width: 560px) { .model-settings > .model-settings-header { top: 0; margin: -20px -20px 16px; padding: 16px 20px; } }

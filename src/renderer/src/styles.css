@@ -201,17 +201,16 @@ button:disabled { cursor: default; opacity: 0.45; }
 .trash-row small { overflow: hidden; color: #91897d; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .trash-row button { flex: 0 0 auto; padding: 7px 10px; color: #6e5b39; font-size: 13px; }
 .trash-confirm { width: min(430px, calc(100vw - 48px)); padding: 26px; background: #fffdf8; box-shadow: 0 20px 60px rgb(43 41 37 / 24%); }
-.cruise-consent { width: min(560px, calc(100vw - 48px)); padding: 26px; background: #fffdf8; box-shadow: 0 20px 60px rgb(43 41 37 / 24%); }
+.cruise-consent { width: min(420px, calc(100vw - 48px)); padding: 22px; background: #fffdf8; box-shadow: 0 20px 60px rgb(43 41 37 / 24%); }
 .cruise-consent h2 { margin: 0 0 16px; }
-.cruise-consent p { color: #625b51; font-size: 14px; line-height: 1.65; }
+.cruise-consent p { overflow-wrap: anywhere; color: #625b51; font-size: 14px; line-height: 1.65; }
 .cruise-interval { width: min(420px, calc(100vw - 48px)); padding: 26px; background: #fffdf8; box-shadow: 0 20px 60px rgb(43 41 37 / 24%); }
 .cruise-interval h2 { margin: 0 0 12px; }
 .cruise-interval p { color: #625b51; font-size: 14px; line-height: 1.6; }
 .cruise-interval label { display: grid; gap: 7px; color: #625b51; font-size: 13px; }
 .cruise-interval input { padding: 9px; border: 0; border-bottom: 1px solid #cfc6b8; background: white; }
 .trash-confirm h2 { margin: 0; color: #37332d; font-size: 20px; line-height: 1.4; }
-.trash-confirm p { margin: 12px 0 24px; color: #776f64; font-size: 14px; line-height: 1.7; }
-.trash-confirm .actions { justify-content: flex-end; }
+.trash-confirm .actions { margin-top: 20px; justify-content: flex-end; }
 .trash-confirm .destructive { color: #9b3f36 !important; font-weight: 600; }
 .trash-confirm .destructive:hover:not(:disabled) { background: rgb(155 63 54 / 10%) !important; }
 
@@ -219,7 +218,6 @@ button:disabled { cursor: default; opacity: 0.45; }
 .developer-panel { display: grid; width: min(1240px, calc(100vw - 56px)); height: min(820px, calc(100vh - 56px)); grid-template-rows: auto auto minmax(0, 1fr); overflow: hidden; border: 1px solid #4d4943; background: #25231f; color: #e8e1d6; box-shadow: 0 24px 80px rgb(0 0 0 / 38%); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .developer-panel > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 20px 22px 14px; border-bottom: 1px solid #45413b; }
 .developer-panel h2 { margin: 3px 0 6px; font: 600 20px ui-sans-serif, system-ui, sans-serif; }
-.developer-panel header p:last-child { margin: 0; color: #aaa196; font: 12px/1.5 ui-sans-serif, system-ui, sans-serif; }
 .developer-panel header > button { width: 32px; height: 32px; color: #cfc6b8; font-size: 22px; }
 .developer-filters { display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid #45413b; }
 .developer-filters button { padding: 6px 10px; color: #aaa196; font-size: 12px; }

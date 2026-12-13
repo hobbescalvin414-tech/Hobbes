@@ -44,7 +44,7 @@ export async function exportManuscript(project: ProjectData, input: ExportManusc
     desktop.onSaved?.(destination);
     return { status: "saved", fileName: basename(destination) };
   } catch {
-    throw new Error("无法写入导出文件，请检查保存位置和磁盘空间后重试。正文已保存，不受影响。");
+    throw new Error("无法写入文件，请更换保存位置。");
   } finally {
     await rm(temporary, { force: true }).catch(() => undefined);
   }
@@ -61,6 +61,6 @@ export async function assertExportDestination(destination: string, protectedDire
     const path = relative(root, actualDestination);
     const parentPath = relative(root, actualParent);
     const inside = (value: string): boolean => value === "" || (!value.startsWith(`..${sep}`) && value !== ".." && !isAbsolute(value));
-    if (inside(path) || inside(parentPath)) throw new Error("请选择应用数据目录以外的位置，避免覆盖正在使用的项目或配置。");
+    if (inside(path) || inside(parentPath)) throw new Error("请选择应用数据目录以外的位置。");
   }
 }

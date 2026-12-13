@@ -108,7 +108,7 @@ export function useTrash({ currentProject, manuscript, setData, onError, onRemov
         setItems((list) => list && { ...list, annotations: list.annotations.filter((item) => item.id !== id) });
       }
     } catch (cause) {
-      const fallback = kind === "document" ? "无法恢复章节" : "恢复失败。若章节已移除，请先恢复章节。";
+      const fallback = kind === "document" ? "无法恢复章节" : "恢复批注失败。";
       if (currentProject()) onError(cause instanceof Error ? cause.message : fallback);
     } finally {
       if (currentProject()) setBusyId(null);

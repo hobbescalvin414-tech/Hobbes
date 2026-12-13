@@ -62,17 +62,17 @@ export class ModelSettingsService {
       customEndpointConfirmed: current?.customEndpointConfirmed === true,
       keyHint: current?.apiKey ? `••••${current.apiKey.length > 8 ? current.apiKey.slice(-4) : ""}` : "",
       status: this.loadError ? "storage-error" : !current || (!current.apiKey && current.authentication !== "none") ? "unconfigured" : ready ? "ready" : "unverified",
-      message: this.loadError ? "无法安全读取模型设置。写作与保存仍可使用，请检查系统密钥存储后重新打开应用。"
-        : this.store.lastWriteDurability === "uncertain" ? "设置已写入，但磁盘持久性尚未确认。请检查设备存储后重新保存。"
+      message: this.loadError ? "无法读取模型设置，请检查系统密钥存储。"
+        : this.store.lastWriteDurability === "uncertain" ? "请检查磁盘后重新保存。"
         : !this.initialized ? "正在读取设备模型设置。"
-          : current?.migration?.includes("pending") ? "密钥已加密，但旧配置的明文清理尚未完成。请重新打开应用完成迁移。" : undefined,
+          : current?.migration?.includes("pending") ? "重启后清理旧配置中的明文密钥。" : undefined,
       verifiedAt: ready ? current?.verification?.checkedAt : undefined,
       providers: structuredClone(providerOptions)
     };
   }
 
   provider(): ProviderAdapter {
-    if (!this.isReady() || !this.current) throw new RuntimeError("capability", "请在“模型与隐私”中保存配置并完成连接与能力检测。");
+    if (!this.isReady() || !this.current) throw new RuntimeError("capability", "请先在“模型与隐私”中检测并保存。");
     if (this.active?.revision !== this.current.revision) {
       this.active = { revision: this.current.revision, provider: this.current.provider === "deepseek"
         ? new DeepSeekChatAdapter({ ...this.current, reasoningLog: this.reasoningLog }, this.fetcher(this.current))
@@ -98,12 +98,7 @@ export class ModelSettingsService {
 
   disclosure(): CruiseDisclosure {
     const view = this.view();
-    return {
-      provider: view.provider, model: view.model, configurationRevision: view.revision,
-      sentData: ["活动正文", "故事信息", "作者批注", "相关 Memory", "人物关系图和情节图"],
-      excludedData: ["废稿", "恢复副本", "其他项目", "界面偏好", "API key"],
-      notice: `${this.isReady() ? "" : "请先在“模型与隐私”中验证模型。"}请求发送至 ${view.baseURL}。巡航会产生费用，服务商或中转站可能留存输入。`
-    };
+    return { model: view.model, baseURL: view.baseURL, configurationRevision: view.revision };
   }
 
   allowsCruise(confirmedAt?: string): boolean {
@@ -160,7 +155,7 @@ export class ModelSettingsService {
     const config = this.resolve(input);
     const fallback = providerOptions.find((item) => item.id === config.provider)?.models ?? [];
     if (config.provider === "doubao" || config.provider === "qwen") {
-      return { models: structuredClone(fallback), message: "显示已知型号。此 Provider 的模型发现接口尚未验证；可手动填写模型名，未知型号不会自动启用。" };
+      return { models: structuredClone(fallback), message: "可手动填写模型 ID。" };
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
@@ -181,7 +176,7 @@ export class ModelSettingsService {
       }
       return { models: [...ids].map((id) => ({ id, label: id, supported: Boolean(resolveModelProfile(config.provider, id)) })) };
     } catch {
-      return { models: structuredClone(fallback), message: "模型列表暂不可用，已保留推荐型号；这不代表连接或能力检测通过。" };
+      return { models: structuredClone(fallback), message: "刷新失败，显示推荐型号。" };
     } finally { clearTimeout(timer); }
   }
 
@@ -193,13 +188,13 @@ export class ModelSettingsService {
     let config: ResolvedDraft;
     try {
       this.assertRevision(input.expectedRevision);
-      if (!input.confirmed) return failed("请先确认合成检测的费用与数据边界。");
-      if (this.tests.size) return failed("已有模型检测正在运行，请先取消或等待完成。");
+      if (!input.confirmed) return failed("请先允许发送测试文本。");
+      if (this.tests.size) return failed("正在检测模型。");
       config = this.resolve(input);
     } catch (error) {
-      return failed(error instanceof ModelSettingsInputError ? error.message : "Base URL 无效，请检查 HTTPS 地址及目标主机。");
+      return failed(error instanceof ModelSettingsInputError ? error.message : "服务地址无效。");
     }
-    if (!resolveModelProfile(config.provider, config.model)) return failed("这个模型 ID 尚未适配，检测请求未发送。请从模型列表选择已适配的型号。");
+    if (!resolveModelProfile(config.provider, config.model)) return failed("该模型尚未适配。");
     const controller = new AbortController();
     this.proof = undefined;
     this.tests.set(input.requestId, controller);
@@ -207,15 +202,15 @@ export class ModelSettingsService {
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 5 * 60_000);
     try {
       const result = await this.probe(createModelProvider(config, this.fetcher(config)), controller.signal);
-      if (controller.signal.aborted) return { ...result, ok: false, message: timedOut ? "检测等待超过五分钟，已停止请求。配置未启用，请稍后重试。" : "检测已取消。" };
+      if (controller.signal.aborted) return { ...result, ok: false, message: timedOut ? "检测超过五分钟。" : "检测已取消。" };
       if ((this.current?.revision ?? 0) !== input.expectedRevision) {
-        return { ...result, ok: false, message: "检测期间配置已改变，请重新检测当前配置。" };
+        return { ...result, ok: false, message: "配置已改变，请重新检测。" };
       }
       if (result.ok) {
         if (input.saveOnSuccess) {
           return await this.serialize(async () => {
-            if (controller.signal.aborted) return { ...result, ok: false, message: timedOut ? "检测等待超过五分钟，配置未启用。" : "检测已取消，配置未启用。" };
-            if ((this.current?.revision ?? 0) !== input.expectedRevision) return { ...result, ok: false, message: "检测期间配置已改变，请重新检测当前配置。" };
+            if (controller.signal.aborted) return { ...result, ok: false, message: timedOut ? "检测超过五分钟。" : "检测已取消。" };
+            if ((this.current?.revision ?? 0) !== input.expectedRevision) return { ...result, ok: false, message: "配置已改变，请重新检测。" };
             const profile = resolveModelProfile(config.provider, config.model)!;
             const activatedAt = this.current && sameConfig(config, this.current) && this.isReady() && this.current.activatedAt
               ? this.current.activatedAt : new Date().toISOString();
@@ -232,16 +227,16 @@ export class ModelSettingsService {
               this.notify();
               const settings = this.view();
               return { ...result, ok: settings.status === "ready", settings,
-                message: settings.status === "ready" ? "检测通过，配置已保存并生效，可以开启后台阅读。" : "检测完成，但配置未就绪，请检查配置状态。" };
+                message: settings.status === "ready" ? "配置已生效。" : "模型未就绪。" };
             } catch {
-              return { ...result, ok: false, message: timedOut ? "检测等待超过五分钟，配置未启用。" : controller.signal.aborted ? "检测已取消，配置未启用。" : "检测通过，但保存失败，配置尚未启用。请检查设备存储后重试。" };
+              return { ...result, ok: false, message: timedOut ? "检测超过五分钟。" : controller.signal.aborted ? "检测已取消。" : "检测通过，保存失败。" };
             }
           });
         }
         // Detection never publishes configuration. Only a subsequent explicit save
         // may consume this proof; cancelling a test therefore cannot activate a model.
         this.proof = { config, checkedAt: result.checkedAt, requestId: input.requestId };
-        return { ...result, message: "连接与工具能力检测通过。请点击保存配置，应用检测结果。" };
+        return { ...result, message: "检测通过，保存后生效。" };
       }
       return result;
     } catch (error) {
@@ -276,9 +271,9 @@ export class ModelSettingsService {
       throw new ModelSettingsInputError("请确认此 Base URL 会接收密钥和模型请求。");
     }
     const authentication = input.authentication ?? "api-key";
-    if (authentication === "none" && isOfficialModelEndpoint(input.provider, baseURL)) throw new ModelSettingsInputError("官方服务需要 API key；无需密钥模式仅用于明确支持它的自定义网关。");
+    if (authentication === "none" && isOfficialModelEndpoint(input.provider, baseURL)) throw new ModelSettingsInputError("官方服务需要 API key。");
     const apiKey = authentication === "none" ? "" : input.apiKey?.trim() || (sameEndpoint ? existing?.apiKey ?? "" : "");
-    if (!apiKey && authentication !== "none") throw new ModelSettingsInputError("请填写 API key；如果中转站无需客户端密钥，请选择“无需 API key”。");
+    if (!apiKey && authentication !== "none") throw new ModelSettingsInputError("请填写 API key。");
     if (!/^[a-zA-Z0-9_.:/-]{1,200}$/.test(input.model)) throw new ModelSettingsInputError("模型名称格式无效。");
     return { provider: input.provider, baseURL, model: input.model, apiKey, authentication, customEndpointConfirmed: confirmed };
   }

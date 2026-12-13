@@ -186,7 +186,7 @@ describe("device model settings service", () => {
     const missing = await service.test({ ...draft, apiKey: "", expectedRevision: 0, requestId: "missing", confirmed: true });
     expect(missing).toMatchObject({ ok: false, message: expect.stringContaining("API key"), checks: [] });
     const unknown = await service.test({ ...draft, model: "unlisted", expectedRevision: 0, requestId: "unknown", confirmed: true });
-    expect(unknown).toMatchObject({ ok: false, message: expect.stringContaining("检测请求未发送") });
+    expect(unknown).toMatchObject({ ok: false, message: expect.stringContaining("尚未适配") });
     expect(probe).not.toHaveBeenCalled();
   });
 
@@ -335,7 +335,7 @@ describe("device model settings service", () => {
     await service.save({ ...custom, expectedRevision: 1 });
     expect(service.isReady()).toBe(true);
     expect((await store.load())?.customEndpointConfirmed).toBe(true);
-    expect(service.disclosure().notice).toContain(custom.baseURL);
+    expect(service.disclosure().baseURL).toBe(custom.baseURL);
     const reopened = new ModelSettingsService(store, undefined, request, undefined, relay);
     await reopened.initialize();
     expect(reopened.isReady()).toBe(true);
