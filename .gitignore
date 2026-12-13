@@ -14,3 +14,8 @@ release/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+/.npmrc
+/AGENTS.md
+/docs/
+/src/renderer/src/assets/hobbes/original/
+/src/renderer/src/assets/hobbes/README.md
