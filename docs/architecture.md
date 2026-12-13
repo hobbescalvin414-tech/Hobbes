@@ -12,6 +12,8 @@ Windows 优先。界面用 React 和 Tiptap，Electron 主进程负责本地数�
 
 ## 正文与保存
 
+写作界面由 `App.tsx` 连接各功能并处理项目切换和退出。`useManuscript` 管理正文和章名保存、章节结构合并及冲突恢复，`useTrash` 负责章节与批注的移除和恢复，`useCruise` 负责当前项目的巡航设置和状态订阅。
+
 全文项目使用一个固定的 Document，分章项目按顺序排列多个 Document。两种模式共用 ProseMirror JSON、批注和阅读工具。文档内容、项目结构、故事信息各有自己的版本。改章名只影响结构。移入废稿箱保留身份和内容，活动正文、统计、导出和 Agent 读取排除废稿。
 
 `src/domain/manuscript.ts` 统一正文文本、选区位置、Unicode 偏移、自然段和字数。中文字符逐个计数，连续非中文的字母数字按词计数。段号在编辑器中单独绘制。

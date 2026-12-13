@@ -52,6 +52,7 @@ import { App } from "../src/renderer/src/App";
 import { WritingScreen } from "../src/renderer/src/writing/WritingScreen";
 import { ProjectList } from "../src/renderer/src/project/ProjectList";
 import { StoryInfoDialog } from "../src/renderer/src/story/StoryInfoDialog";
+import { TrashConfirmDialog } from "../src/renderer/src/trash/TrashConfirmDialog";
 import { TrashDialog } from "../src/renderer/src/trash/TrashDialog";
 import { useStuckSession } from "../src/renderer/src/stuck/useStuckSession";
 import type { StuckDraft, StuckSaveResult } from "../src/shared/stuck";
@@ -115,7 +116,8 @@ function fixture() {
     resolveDocumentRecovery: vi.fn(async ({ projectId, documentId, action, expectedRevision }: {
       projectId: string; documentId: string; action: "use-recovery" | "discard-recovery"; expectedRevision: number;
     }) => documents.resolveRecovery(projectId, documentId, action, expectedRevision)),
-    onCloseRequested: noopSubscribe, onCruiseStatus: noopSubscribe, onStuckActivity: noopSubscribe, onReviewActivity: noopSubscribe,
+    onCloseRequested: vi.fn<(callback: () => void) => () => void>(noopSubscribe), closeReady: vi.fn(async () => undefined),
+    onCruiseStatus: noopSubscribe, onStuckActivity: noopSubscribe, onReviewActivity: noopSubscribe,
     listReviewReports: vi.fn(async () => []),
     cancelCruise: vi.fn(async () => undefined), cancelStuck: vi.fn(async () => undefined), discardStuck: vi.fn(async () => undefined), cancelReview: vi.fn(async () => undefined),
     saveDocument: vi.fn(async (input: { id: string; content: DocumentContent; expectedRevision: number; baseContent: DocumentContent }) => documents.save(input.id, input.content, input.expectedRevision, input.baseContent)),
@@ -127,6 +129,7 @@ function fixture() {
         versions: project.documents.map(({ id, revision }) => ({ id, revision })) }
     })),
     listTrashedDocuments: vi.fn(async () => []), listTrashedTags: vi.fn(async () => []),
+    moveDocumentToTrash: vi.fn(async (input: Parameters<MemoryStore["moveDocumentToTrash"]>[0]) => store.moveDocumentToTrash(input)),
     restoreDocument: vi.fn(async (input: Parameters<MemoryStore["restoreDocument"]>[0]) => store.restoreDocument(input)),
     startStuck: vi.fn(async () => ({ sessionId: "session", recognition: "recognized", question: "question" }))
   };
@@ -146,6 +149,56 @@ afterEach(() => {
 });
 
 describe("App project lifetimes", () => {
+  it("flushes the latest project from the close listener registered on startup", async () => {
+    const { api, b, store } = fixture();
+    await settle();
+    const close = api.onCloseRequested.mock.calls[0][0];
+    writing().onBack();
+    await settle();
+    const list = find<Parameters<typeof ProjectList>[0]>(render(App), ProjectList);
+    await list.onOpen(b.project.id);
+    await settle();
+    const id = b.documents[0].id;
+    writing().onContentChange(id, content("Final edit"));
+    close();
+    expect(api.closeReady).not.toHaveBeenCalled();
+    await settle();
+    expect(api.saveDocument).toHaveBeenCalledBefore(api.closeReady);
+    expect(store.getDocument(id)?.content).toEqual(content("Final edit"));
+    expect(api.closeReady).toHaveBeenCalledExactlyOnceWith({ quit: false });
+  });
+
+  it("ignores stale cruise settings and status after opening a different project", async () => {
+    const { api, b } = fixture();
+    const pending = deferred<Awaited<ReturnType<typeof api.getCruiseSettings>>>();
+    api.getCruiseSettings.mockReturnValueOnce(pending.promise);
+    await settle();
+    writing().onBack();
+    await settle();
+    const list = find<Parameters<typeof ProjectList>[0]>(render(App), ProjectList);
+    await list.onOpen(b.project.id);
+    await settle();
+    pending.resolve({ settings: { mode: "quiet" }, disclosure: {} });
+    await settle();
+    expect(writing().cruiseMode).toBe("off");
+    expect(writing().cruiseStatus?.projectId).toBe(b.project.id);
+  });
+
+  it("moves the active chapter only after confirmation and flushing edits", async () => {
+    const { api, project } = fixture();
+    await settle();
+    const [first, second] = project.documents;
+    writing().onContentChange(first.id, content("Not yet saved"));
+    writing().onTrashDocument(first);
+    expect(api.moveDocumentToTrash).not.toHaveBeenCalled();
+    const dialog = find<Parameters<typeof TrashConfirmDialog>[0]>(render(App), TrashConfirmDialog);
+    await dialog.onConfirm();
+    await settle();
+    expect(api.saveDocument).toHaveBeenCalledBefore(api.moveDocumentToTrash);
+    expect(writing().data.documents).toEqual([second]);
+    expect(writing().active.id).toBe(second.id);
+  });
+
   it("waits for recovery checks before editing and allows deferring a choice until reopening", async () => {
     const { api, store, project } = fixture();
     const chapter = project.documents[0];
