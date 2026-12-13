@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto";
-import type { JsonValue } from "../shared/json";
-import type { ContentReferenceStore, RuntimeAuditEvent } from "./persistence";
+import type { AppendEvent } from "./journal";
+import type { ContentReferenceStore } from "./persistence";
 import type { CanonicalMessage, EvidenceRecord, RuntimeComponents, SourceVersion, ToolResultMessage } from "./types";
-
-type AppendEvent = (type: string, payload: JsonValue, auditExtras?: Partial<RuntimeAuditEvent>) => Promise<void>;
 
 // Each invocation tracks its own model-visible history, including rewrites during compaction.
 export class InvocationEvidence {

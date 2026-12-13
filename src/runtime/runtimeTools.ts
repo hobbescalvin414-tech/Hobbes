@@ -1,5 +1,6 @@
 import type { JsonValue } from "../shared/json";
 import { DomainError } from "../shared/domainError";
+import type { AppendEvent } from "./journal";
 import { addToolVersions } from "./runtimeEvidence";
 import { RuntimeError } from "./runtimeError";
 import type {
@@ -29,7 +30,6 @@ export const MODEL_TOOL_MESSAGES = {
   executionFailed: "工具执行失败；本次调用没有产生可用结果。"
 } as const;
 
-type AppendEvent = (type: string, payload: JsonValue) => Promise<void>;
 type EmitActivity = (event: RuntimeActivityEvent) => void;
 
 export function validateToolCall(

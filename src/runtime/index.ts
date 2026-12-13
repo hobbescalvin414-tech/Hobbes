@@ -1,7 +1,7 @@
 export * from "./fakeProvider";
 export * from "./deepSeekProvider";
 export * from "./contextCompaction";
-export * from "./journal";
+export { MemoryExecutionJournal } from "./journal";
 export * from "./memoryInstructions";
 export * from "./memoryTools";
 export * from "./persistence";

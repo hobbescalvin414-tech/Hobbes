@@ -1,19 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { JsonValue } from "../shared/json";
-import { auditFields, compactAuditFields, toTraceEvent } from "./audit";
+import { createJournalWriter } from "./journal";
 import { addVersions, InvocationEvidence } from "./runtimeEvidence";
 import { compactionRequest, readSummary, taskPrompt, taskRequest } from "./providerRequest";
 import { readProviderResponse } from "./providerResponse";
 import { fitInitialManuscriptRequest } from "./manuscriptRequest";
 import { ContextRecovery, ContextRecoveryError } from "./recovery";
-import { MemoryContentReferenceStore, type RuntimeAuditEvent } from "./persistence";
+import { MemoryContentReferenceStore } from "./persistence";
 import { RuntimeError } from "./runtimeError";
 import { RuntimeToolExecutor, validateToolCall } from "./runtimeTools";
-import { journalPayload } from "./modelHistory";
 import type {
   CanonicalMessage,
   CanonicalRequest,
-  ExecutionJournalEvent,
   ProviderUsage,
   RuntimeActivityEvent,
   RuntimeComponents,
@@ -51,11 +49,11 @@ export class AgentRuntime {
     const listeners = new Set<(event: RuntimeActivityEvent) => void>();
     let closed = false;
     const emit = (event: RuntimeActivityEvent): void => {
-      if (closed && event.type !== "invocation/completed") return;
+      if (closed) return;
+      if (event.type === "invocation/completed") closed = true;
       for (const listener of listeners) {
         try { listener(event); } catch { /* listener failures are isolated */ }
       }
-      if (event.type === "invocation/completed") closed = true;
     };
     const result = Promise.resolve().then(() => this.run(task, input, project, invocationId, controller.signal, emit));
     return {
@@ -102,45 +100,14 @@ export class AgentRuntime {
     const sourceVersions: SourceVersion[] = [];
     const errors: RuntimeDiagnosticError[] = [];
     const seenCallIds = new Set<string>();
-    let sequence = 0;
     let transitions = 0;
     let modelTurns = 0;
     let toolTurns = 0;
     let requireTerminal = false;
     let terminalPreparationAttempts = 0;
-    const auditableToolNames = new Set([
-      task.primaryTerminal.name,
-      ...this.components.tools.map((tool) => tool.name)
-    ]);
-    const append = async (
-      type: string,
-      payload: JsonValue,
-      auditExtras: Partial<RuntimeAuditEvent> = {}
-    ): Promise<void> => {
-      const event: ExecutionJournalEvent = {
-        eventId: this.ids.next(), invocationId, sequence: ++sequence, version: 1,
-        occurredAt: new Date(this.clock.now()).toISOString(), type, payload: journalPayload(type, payload)
-      };
-      await this.components.executionJournal.append(event);
-      if (this.components.auditLog || this.components.traceSink) {
-        this.observe({
-          eventId: `audit:${event.eventId}`,
-          invocationId,
-          sequence: event.sequence,
-          projectId: project.projectId,
-          taskId: task.id,
-          taskVersion: task.version,
-          provider: this.components.provider.id,
-          model: this.components.provider.model,
-          eventType: type,
-          promptVersion: task.version,
-          schemaVersion: `${task.input.version}/${task.primaryTerminal.input.version}`,
-          occurredAt: event.occurredAt,
-          ...auditFields(payload, auditableToolNames),
-          ...compactAuditFields(auditExtras)
-        });
-      }
-    };
+    const append = createJournalWriter(this.components, task, {
+      invocationId, projectId: project.projectId, ids: this.ids, clock: this.clock
+    });
     const evidence = new InvocationEvidence(invocationId, this.ids, this.components.tools, this.contentStore, append);
     const readResponse = async (request: CanonicalRequest) => {
       // Count each request here, even if recovery handles or rethrows its failure.
@@ -156,13 +123,6 @@ export class AgentRuntime {
         throw cause;
       }
     };
-    let finished = false;
-    const finish = (status: "succeeded" | "cancelled" | "failed" | "emergency-stopped"): void => {
-      if (finished) return;
-      finished = true;
-      emit({ type: "invocation/completed", invocationId, status });
-    };
-
     emit({ type: "invocation/started", invocationId });
     try {
       if (!Number.isInteger(turnPolicy.maxToolTurns) || turnPolicy.maxToolTurns < 1
@@ -360,7 +320,7 @@ export class AgentRuntime {
             estimatedCostUsd,
             compactionCount: recovery.ledger.context.compactions
           });
-          finish("succeeded");
+          emit({ type: "invocation/completed", invocationId, status: "succeeded" });
           return {
             value,
             diagnostics: {
@@ -413,25 +373,8 @@ export class AgentRuntime {
       } catch {
         // A failed journal must not prevent the application from observing terminal state.
       }
-      finish(status);
+      emit({ type: "invocation/completed", invocationId, status });
       throw error;
-    }
-  }
-
-  private observe(event: RuntimeAuditEvent): void {
-    if (this.components.auditLog) {
-      try {
-        void Promise.resolve(this.components.auditLog.appendAudit(event)).catch(() => undefined);
-      } catch {
-        // Durable audit is best-effort and cannot change task authority or progression.
-      }
-    }
-    if (this.components.traceSink) {
-      try {
-        void Promise.resolve(this.components.traceSink.publish(toTraceEvent(event))).catch(() => undefined);
-      } catch {
-        // Trace is observational and cannot change task authority or progression.
-      }
     }
   }
 

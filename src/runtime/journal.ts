@@ -1,4 +1,48 @@
-import type { ExecutionJournal, ExecutionJournalEvent } from "./types";
+import type { JsonValue } from "../shared/json";
+import { auditFields, compactAuditFields, publishAudit } from "./audit";
+import { journalPayload } from "./modelHistory";
+import type { RuntimeAuditEvent } from "./persistence";
+import type { ExecutionJournal, ExecutionJournalEvent, RuntimeComponents, TaskProfile } from "./types";
+
+export type AppendEvent = (type: string, payload: JsonValue, auditExtras?: Partial<RuntimeAuditEvent>) => Promise<void>;
+
+export function createJournalWriter(
+  { executionJournal, auditLog, traceSink, provider, tools }: Pick<RuntimeComponents, "executionJournal" | "auditLog" | "traceSink" | "provider" | "tools">,
+  task: TaskProfile<unknown, unknown>,
+  { invocationId, projectId, ids, clock }: {
+    invocationId: string;
+    projectId: string;
+    ids: { next(): string };
+    clock: { now(): number };
+  }
+): AppendEvent {
+  let sequence = 0;
+  const auditableToolNames = new Set([task.primaryTerminal.name, ...tools.map((tool) => tool.name)]);
+  return async (type, payload, extras = {}) => {
+    const event: ExecutionJournalEvent = {
+      eventId: ids.next(), invocationId, sequence: ++sequence, version: 1,
+      occurredAt: new Date(clock.now()).toISOString(), type, payload: journalPayload(type, payload)
+    };
+    await executionJournal.append(event);
+    if (!auditLog && !traceSink) return;
+    publishAudit(auditLog, traceSink, {
+      eventId: `audit:${event.eventId}`,
+      invocationId,
+      sequence: event.sequence,
+      projectId,
+      taskId: task.id,
+      taskVersion: task.version,
+      provider: provider.id,
+      model: provider.model,
+      eventType: type,
+      promptVersion: task.version,
+      schemaVersion: `${task.input.version}/${task.primaryTerminal.input.version}`,
+      occurredAt: event.occurredAt,
+      ...auditFields(payload, auditableToolNames),
+      ...compactAuditFields(extras)
+    });
+  };
+}
 
 export class MemoryExecutionJournal implements ExecutionJournal {
   private readonly events: ExecutionJournalEvent[] = [];
