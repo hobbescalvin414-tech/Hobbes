@@ -515,7 +515,6 @@ export function App(): React.JSX.Element {
       onConfirm={trash.confirm}
     />}
     {cruise.dialog === "consent" && cruise.disclosure && <CruiseConsentDialog
-      disclosure={cruise.disclosure}
       busy={cruise.busy}
       onCancel={cruise.dismiss}
       onConfirm={cruise.confirm}

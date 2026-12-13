@@ -108,7 +108,7 @@ export class CruiseController {
 
   async updateSettings(projectId: string, mode: CruiseMode, confirmed = false, intervalMinutes?: number) {
     if (mode === "quiet" && !confirmed && !this.modelAdmission(this.store.getCruiseSettings(projectId).confirmedAt)) {
-      throw new Error("模型设置已改变，请重新确认巡航的数据与费用说明。");
+      throw new Error("请重新开启巡航。");
     }
     const settings = this.store.updateCruiseSettings(projectId, mode, confirmed, intervalMinutes);
     this.log(projectId, "scheduler.settings-updated", `巡航设置为${mode === "quiet" ? "安静巡航" : "关闭"}`, {

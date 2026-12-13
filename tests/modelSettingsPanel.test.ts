@@ -345,7 +345,7 @@ describe("model settings draft isolation", () => {
     expect(html).toContain("模型与隐私");
     expect(html).toContain('type="password"');
     expect(html).toContain("••••1234");
-    expect(html).toContain("允许发送测试文本，可能计费");
+    expect(html).toContain("允许发送测试文本");
     expect(html).toContain("检测并保存");
     expect(html.slice(0, html.indexOf("</header>"))).toContain("保存配置");
     expect(html).toContain("Base URL");

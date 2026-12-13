@@ -109,7 +109,7 @@ export class ModelSettingsService {
   updateCruise<T>(expectedRevision: number | undefined, operation: () => Promise<T>): Promise<T> {
     return this.serialize(async () => {
       await this.initialize();
-      if (expectedRevision === undefined) throw new Error("请重新打开巡航说明，确认当前模型与费用。");
+      if (expectedRevision === undefined) throw new Error("请重新开启巡航。");
       this.assertRevision(expectedRevision);
       if (!this.isReady()) throw new Error("请先在“模型与隐私”中验证并保存模型配置。");
       return operation();

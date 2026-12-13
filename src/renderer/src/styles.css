@@ -201,9 +201,8 @@ button:disabled { cursor: default; opacity: 0.45; }
 .trash-row small { overflow: hidden; color: #91897d; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .trash-row button { flex: 0 0 auto; padding: 7px 10px; color: #6e5b39; font-size: 13px; }
 .trash-confirm { width: min(430px, calc(100vw - 48px)); padding: 26px; background: #fffdf8; box-shadow: 0 20px 60px rgb(43 41 37 / 24%); }
-.cruise-consent { width: min(420px, calc(100vw - 48px)); padding: 22px; background: #fffdf8; box-shadow: 0 20px 60px rgb(43 41 37 / 24%); }
+.cruise-consent { width: min(320px, calc(100vw - 48px)); padding: 22px; background: #fffdf8; box-shadow: 0 20px 60px rgb(43 41 37 / 24%); }
 .cruise-consent h2 { margin: 0 0 16px; }
-.cruise-consent p { overflow-wrap: anywhere; color: #625b51; font-size: 14px; line-height: 1.65; }
 .cruise-interval { width: min(420px, calc(100vw - 48px)); padding: 26px; background: #fffdf8; box-shadow: 0 20px 60px rgb(43 41 37 / 24%); }
 .cruise-interval h2 { margin: 0 0 12px; }
 .cruise-interval p { color: #625b51; font-size: 14px; line-height: 1.6; }

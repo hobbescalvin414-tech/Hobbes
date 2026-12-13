@@ -105,7 +105,7 @@ export function ModelSettingsForm({ session, onClose, registerClose }: Props & {
         <button type="button" className="model-secondary" disabled={busy} onClick={() => void session.refreshModels()}>{operation === "models" ? "正在刷新…" : "刷新模型"}</button>
       </fieldset>
       <section aria-label="模型检测">
-        <label className="model-check"><input type="checkbox" checked={state.confirmed} disabled={busy} onChange={(event) => session.confirm(event.target.checked)} /><span>允许发送测试文本，可能计费</span></label>
+        <label className="model-check"><input type="checkbox" checked={state.confirmed} disabled={busy} onChange={(event) => session.confirm(event.target.checked)} /><span>允许发送测试文本</span></label>
         <div className="model-actions">
           <button type="button" disabled={busy || !state.confirmed || !draft.model.trim() || !draft.baseURL.trim() || (endpointChanged && !draft.customEndpointConfirmed)} onClick={() => void session.testAndSave()}>{operation === "testing" ? `检测中 · ${elapsedSeconds} 秒` : "检测并保存"}</button>
           {operation === "testing" && <button type="button" onClick={() => session.cancelTest()}>取消检测</button>}
