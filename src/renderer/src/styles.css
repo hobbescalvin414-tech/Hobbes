@@ -304,6 +304,9 @@ button:active:not(:disabled) { background: rgb(98 91 81 / 15%) !important; }
   pointer-events: none;
 }
 
+.tools-toggle.immerse, .tools-toggle.exit-immersive { flex: none; width: auto; padding: 0 7px; font-size: 14px; }
+.exit-immersive { position: fixed; z-index: 12; right: 12px; top: 34px; opacity: 0; }
+.exit-immersive:is(:hover, :focus-visible) { opacity: 1; }
 :root:has(.immersive) { scrollbar-width: none; }
 .app-shell.immersive { display: block; }
 .immersive :is(.chapters, .document-header, .chapter-title, .annotation-bookmark),

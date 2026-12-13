@@ -164,9 +164,11 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
         saveLabel={saveLabel}
         saveError={saveStatus.error}
         onFind={openFind}
+        onImmerse={toggleImmersive}
         sidebarOpen={sidebarOpen}
         onOpenTools={() => sidebarOpen ? onCloseSidebar() : onOpenSidebar(sidebarTab)}
       />
+      {immersive && <button className="tools-toggle exit-immersive" title="退出沉浸写作 (Esc)" onClick={toggleImmersive}>退出沉浸</button>}
       {find !== null && <FindText editors={editors} documents={data.documents} initial={find} onClose={closeFind} />}
       <ManuscriptFlow
         editors={editors}

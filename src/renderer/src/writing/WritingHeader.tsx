@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-export function WritingHeader({ format, onSave, navHidden, onToggleNav, manuscriptMode, title, counts, saveState, saveLabel, saveError, sidebarOpen, onFind, onOpenTools }: {
+export function WritingHeader({ format, onSave, navHidden, onToggleNav, manuscriptMode, title, counts, saveState, saveLabel, saveError, sidebarOpen, onFind, onImmerse, onOpenTools }: {
   format: ReactNode;
   navHidden: boolean;
   onToggleNav(): void;
@@ -13,6 +13,7 @@ export function WritingHeader({ format, onSave, navHidden, onToggleNav, manuscri
   sidebarOpen: boolean;
   onSave(): void;
   onFind(): void;
+  onImmerse(): void;
   onOpenTools(): void;
 }): React.JSX.Element {
   const [waiting, setWaiting] = useState(false);
@@ -35,6 +36,7 @@ export function WritingHeader({ format, onSave, navHidden, onToggleNav, manuscri
         <button className="tools-toggle" title="查找正文 (Ctrl + F)" onClick={onFind}>
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
         </button>
+        <button className="tools-toggle immerse" title="沉浸写作 (F9)" aria-label="沉浸写作" onClick={onImmerse}>沉浸</button>
         <button className="tools-toggle" aria-label={sidebarOpen ? "收起功能侧边栏" : "打开功能侧边栏"} aria-expanded={sidebarOpen} title="功能侧边栏" onClick={onOpenTools}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16"/><path d="M15 4v16M18 8v4"/></svg>
         </button>
