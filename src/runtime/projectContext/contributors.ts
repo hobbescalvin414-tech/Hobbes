@@ -1,4 +1,5 @@
 import { getDocumentText } from "../../domain/document";
+import { MemoryEvidence } from "../memoryEvidence";
 import { hobbesText, markAnnotationQuotes } from "./manuscript";
 import type { ContextContribution, ContextContributor } from "../types";
 import {
@@ -17,7 +18,8 @@ export const PROJECT_CONTEXT_CONTRIBUTOR_IDS = {
   nearby: "GenerousNearbyManuscriptContext",
   authorInput: "CurrentAuthorInputContext",
   annotations: "AuthorAnnotationsContext",
-  storyInfo: "StoryInfoContext"
+  storyInfo: "StoryInfoContext",
+  memoryReview: "MemoryReviewContext"
 } as const;
 
 export function createProjectContextContributors(reader: ProjectContextReader): ContextContributor[] {
@@ -83,6 +85,17 @@ export function createProjectContextContributors(reader: ProjectContextReader): 
         authority: "author-story-info",
         sourceVersions: [{ source: "story-info", id: project.projectId, revision: data.storyInfo.revision }]
       }];
+    }),
+    contributor(PROJECT_CONTEXT_CONTRIBUTOR_IDS.memoryReview, async (_input, project) => {
+      const data = project.snapshot;
+      if (!data || data.project.id !== project.projectId || !data.memory.files.some(file => file.claims?.length)) return [];
+      const queue = new MemoryEvidence(data).analyze(data.memory).queue;
+      if (!queue) return [];
+      return [{
+        kind: "memory-review", authority: "ai-inference",
+        content: { total: queue.total, next: queue.next },
+        sourceVersions: [{ source: "project-memory-directory", id: project.projectId, revision: data.memory.generation }]
+      }];
     })
   ];
 }
@@ -97,7 +110,8 @@ function manuscriptContribution(kind: string, text: string, document: Parameters
 }
 
 function contributor(id: string, contribute: ContextContributor["contribute"]): ContextContributor {
-  const key = id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.focus ? "manuscript.focus"
+  const key = id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.memoryReview ? "project-memory.read"
+    : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.focus ? "manuscript.focus"
     : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby ? "manuscript.nearby"
       : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput ? "author-input.current"
         : id === PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations ? "author-annotations.read"

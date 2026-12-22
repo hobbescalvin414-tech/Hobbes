@@ -51,6 +51,13 @@ export function ProjectMemoryPanel({ memory, story, onClear }: Props): React.JSX
                 <p>{file.claims?.find(item => item.id === note.id)?.text}</p>
                 <span>{note.sources.join("、")}</span>
                 {note.reason && <p className="memory-review">待核对 · {note.reason}</p>}
+                {file.claims?.find(item => item.id === note.id)?.history?.map((reading, index) => (
+                  <details className="memory-history" key={index}>
+                    <summary>旧读法 · {formatUpdatedAt(reading.savedAt)}</summary>
+                    <p>{reading.text}</p>
+                    <span>保留原因 · {reading.reason}</span>
+                  </details>
+                ))}
               </div>)}
             </details> : null}
           </details>

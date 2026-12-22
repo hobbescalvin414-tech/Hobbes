@@ -63,7 +63,7 @@ async function perform(store: Store, projectId: string, steps: ProviderEvent[][]
     const message = provider.requests.at(-1)!.messages.find(m => m.role === "tool" && m.callId === id);
     return message?.role === "tool" && message.content.find(b => b.type === "json")?.value;
   };
-  return { diagnostics, result };
+  return { diagnostics, result, initial: provider.requests[0].messages };
 }
 
 async function seed(store: Store, projectId: string, documentId: string) {
@@ -82,6 +82,107 @@ async function seed(store: Store, projectId: string, documentId: string) {
 }
 
 describe("evidence for long-term Memory", () => {
+  it("schedules sources before dependent judgments, including pending changes, without leaking prose", async () => {
+    const store = new MemoryStore();
+    const { projectId, documentId } = startProject(store);
+    await seed(store, projectId, documentId);
+    const before = await perform(store, projectId, []);
+    expect(JSON.stringify(before.initial)).not.toContain("memory-review");
+    store.saveDocument(documentId, prose("玄回来了。", "他听见车铃。"), store.getDocument(documentId)!.revision);
+    const h = await perform(store, projectId, [
+      list, read("xuan.md"), full,
+      call("revise", "edit_memory_file", { path: "xuan.md", decision: {
+        action: "revise", id: "fate", text: "玄回来了。", sources: [paragraph(documentId, 1)]
+      } })
+    ]);
+    const queue = { total: 3, next: [
+      { key: "xuan.md#fate", level: 0, dependents: 1 },
+      { key: "motif.md#well", level: 1, dependents: 1 },
+      { key: "review.md#spoiler", level: 2, dependents: 0 }
+    ] };
+    const hint = h.initial.find(m => m.role === "user" && m.content[0].text.includes("memory-review"));
+    if (hint?.role !== "user") throw new Error("missing review queue");
+    expect(JSON.parse(hint.content[0].text)).toMatchObject({ authority: "ai-inference", content: queue });
+    expect(hint.content[0].text).not.toContain(root);
+    expect(h.result("list")).toMatchObject({ reviewQueue: queue });
+    expect(h.result("revise")).toMatchObject({ reviewQueue: { total: 2, next: [
+      { key: "motif.md#well", level: 0 }, { key: "review.md#spoiler", level: 1 }
+    ] } });
+    // The uncommitted correction must not escape the invocation.
+    expect((await perform(store, projectId, [list])).result("list")).toMatchObject({ reviewQueue: queue });
+  });
+
+  it("can preserve a previous interpretation privately, retrieve it separately and clear it across restarts", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hobbes-history-"));
+    directories.push(dir);
+    const path = join(dir, "project.sqlite");
+    let store = new SqliteStore(path);
+    try {
+      const { projectId, documentId } = startProject(store);
+      await seed(store, projectId, documentId);
+      const reason = "最初的误读说明悬念有效。";
+      const revised = "玄的去向仍然未知。";
+      const change = await perform(store, projectId, [
+        read("xuan.md"), full, call("correct", "edit_memory_file", {
+          path: "xuan.md", decision: { id: "fate", action: "revise", text: revised, keepPrevious: reason, sources: [paragraph(documentId, 1)] }
+        }), commit
+      ]);
+      expect(change.result("commit")).toMatchObject({ status: "committed" });
+      store.close();
+      store = new SqliteStore(path);
+      const history = call("past", "read_memory_file", { path: "xuan.md", historyFor: "fate" });
+      const h = await perform(store, projectId, [
+        read("xuan.md"), history,
+        call("clear", "edit_memory_file", { path: "xuan.md", decision: { action: "clear_history", id: "fate" } }), commit
+      ]);
+      expect(h.result("read-xuan.md")).toMatchObject({ content: revised, historyAvailable: ["fate"] });
+      expect(JSON.stringify(h.result("read-xuan.md"))).not.toContain(root);
+      expect(h.result("past")).toMatchObject({ pastReadings: [{ text: root, reason }], claims: [{ text: revised }] });
+      expect(h.result("commit")).toMatchObject({ status: "committed" });
+      const after = await perform(store, projectId, [history]);
+      expect(after.result("past")).toMatchObject({ content: revised, pastReadings: [] });
+      expect(JSON.stringify(store.getMemoryDirectory(projectId))).not.toContain(reason);
+    } finally { store.close(); }
+  });
+
+  it("can forget one judgment, retain its sibling and propagate the missing reference", async () => {
+    const store = new MemoryStore();
+    const { projectId, documentId } = startProject(store);
+    await seed(store, projectId, documentId);
+    const h = await perform(store, projectId, [
+      read("motif.md"), call("forget", "edit_memory_file", { path: "motif.md", decision: { action: "forget", id: "well" } }),
+      read("review.md"), commit
+    ]);
+    expect(h.result("read-review.md")).toMatchObject({ review: [{ id: "spoiler", reason: "motif.md#well 已移除" }] });
+    const file = store.getMemoryDirectory(projectId).files.find(f => f.path === "motif.md");
+    expect(file?.content.trim()).toBe(independent);
+    expect(file?.claims?.map(c => c.id)).toEqual(["bell"]);
+  });
+
+  it("tracks continuation separately from paragraph movement and requires seeing the end again to confirm", async () => {
+    const store = new MemoryStore();
+    const { projectId, documentId } = startProject(store);
+    const sources = [paragraph(documentId, 1), { kind: "ending" as const }];
+    const ref = [{ id: "fate", text: root, sources }];
+    const firstOnly = call("one", "read_manuscript_range", { documentId, startParagraph: 1, endParagraph: 1 });
+    const h = await perform(store, projectId, [firstOnly, list, read("MEMORY.md"), index, write("unread.md", root, ref),
+      full, write("xuan.md", root + independent, [...ref, { id: "bell", text: independent, sources: [paragraph(documentId, 2)] }]), commit]);
+    expect(h.result("write-unread.md")).toMatchObject({ error: { code: "memory-source-unread" } });
+    const save = (...parts: string[]) => store.saveDocument(documentId, prose(...parts), store.getDocument(documentId)!.revision);
+    save("玄再也没回来。", "那年夏天。", "他听见车铃。");
+    expect((await perform(store, projectId, [read("xuan.md")])).result("read-xuan.md")).toMatchObject({ review: [] });
+    save("玄再也没回来。", "那年夏天。", "他听见车铃。", "水面上有雨点。");
+    const confirm = { path: "xuan.md", decision: { action: "confirm", id: "fate", sources } };
+    const changed = await perform(store, projectId, [read("xuan.md"), firstOnly,
+      call("omit", "edit_memory_file", { path: "xuan.md", decision: { action: "confirm", id: "fate", sources: [paragraph(documentId, 1)] } }),
+      call("early", "edit_memory_file", confirm), full, call("confirm", "edit_memory_file", confirm), commit]);
+    expect(changed.result("read-xuan.md")).toMatchObject({ review: [{ id: "fate", reason: "已有后文或结尾发生变化" }] });
+    expect(changed.result("early")).toMatchObject({ error: { code: "memory-source-unread" } });
+    expect(changed.result("omit")).toMatchObject({ error: { code: "memory-ending-required" } });
+    expect(changed.result("confirm")).toMatchObject({ status: "staged" });
+    expect((await perform(store, projectId, [read("xuan.md")])).result("read-xuan.md")).toMatchObject({ review: [] });
+  });
+
   it.each(["sqlite", "in-memory"])("follows a moved paragraph and propagates edits only along relevant links (%s)", async kind => {
     const dir = mkdtempSync(join(tmpdir(), "hobbes-claims-"));
     directories.push(dir);

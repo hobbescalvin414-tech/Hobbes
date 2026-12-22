@@ -1,6 +1,6 @@
 import type { LegacyProjectMemoryItem } from "./legacyMemory";
 import { DomainError } from "../shared/domainError";
-import { updateClaims, validateClaimLinks, type MemoryClaim } from "./memoryClaims";
+import { updateClaims, orderedClaimKeys, type MemoryClaim } from "./memoryClaims";
 import { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH } from "./memoryIndex";
 
 export { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH, isMemoryDirectoryEmpty } from "./memoryIndex";
@@ -109,7 +109,7 @@ export function validateMemoryDirectory(files: readonly Pick<MemoryFile, "path" 
     total += bytes;
   }
   if (total > MEMORY_LIMITS.directoryBytes) throw new DomainError("memory-directory-full", "项目 Memory 超过目录大小限制；请精简重复或陈旧记忆后重试。");
-  validateClaimLinks(files);
+  orderedClaimKeys(files);
 }
 
 export function memoryMetadata(content: string): Pick<MemoryFile, "name" | "description" | "type"> {

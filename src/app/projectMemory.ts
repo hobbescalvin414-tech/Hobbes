@@ -25,6 +25,7 @@ export class ProjectMemoryService {
           switch (source.kind) {
             case "paragraph": return (titles.get(source.documentId) ?? "已移出的章节") + " · 第 " + source.paragraph + " 段";
             case "story": return "故事信息";
+            case "ending": return "截至当时的正文结尾";
             case "annotation": return "作者批注";
             case "memory": return source.path + "#" + source.id;
           }

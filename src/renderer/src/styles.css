@@ -150,6 +150,8 @@ button:disabled { cursor: default; opacity: 0.45; }
 .memory-sources p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .memory-sources span { color: #81796d; overflow-wrap: anywhere; }
 .memory-sources .memory-review { color: #8f592c; margin-top: 2px; }
+.memory-history { margin: 6px 0 10px; padding: 6px 10px; background: #f4efe5; border-radius: 4px; }
+.memory-history summary { font-weight: 500; }
 .clear-memory { padding: 5px 8px; background: transparent; color: #625b51; font-size: 12px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .note-draft { padding: 12px 14px; border-left: 3px solid #a49368; background: #fffaf0; line-height: 1.6; }
