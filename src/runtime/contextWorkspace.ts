@@ -1,0 +1,272 @@
+import type { JsonObject, JsonValue } from "../shared/json";
+import { collectSourceVersions, completeToolRounds } from "./contextCompaction";
+import type { ContextOperation } from "./contextTool";
+import { estimateTokens } from "./projectContext/data";
+import type { AuthorityClass, CanonicalMessage, ToolCallBlock, ToolResultMessage } from "./types";
+
+type Material = {
+  id: string;
+  bodyId: string;
+  call: ToolCallBlock;
+  result: ToolResultMessage;
+  authority: AuthorityClass;
+  tokens: number;
+};
+type Folder = {
+  id: string;
+  title: string;
+  description: string;
+  summary?: string;
+  children: string[];
+  depth: number;
+  tokens: number;
+};
+type View = {
+  folders: Map<string, Folder>;
+  // A visible body lives in exactly one message, native, expanded, or reorganized.
+  visible: Map<string, string>;
+  open: Map<string, string>;
+  directory?: string;
+};
+
+function number(prefix: string, size: number) {
+  return prefix + String(size + 1).padStart(2, "0");
+}
+
+function original(m: Material): JsonObject {
+  return {
+    id: m.id, tool: m.result.toolName, callId: m.result.callId,
+    input: m.call.parsedInput ?? m.call.rawInput, status: m.result.status,
+    result: [...m.result.content], authority: m.authority, sourceVersions: [...collectSourceVersions(m.result)]
+  };
+}
+
+function parents(view: View) {
+  const parent = new Map<string, string>();
+  for (const folder of view.folders.values()) {
+    for (const id of folder.children) if (view.folders.has(id)) parent.set(id, folder.id);
+  }
+  return parent;
+}
+
+function label(folder: Folder, level: number): JsonObject {
+  const { children, ...fields } = folder;
+  return { ...fields, level, childCount: children.length };
+}
+
+function index(m: Material, level: number): JsonObject {
+  const input = JSON.stringify(m.call.parsedInput ?? m.call.rawInput);
+  return {
+    id: m.id, level, depth: 0, tokens: m.tokens, tool: m.result.toolName,
+    inputPreview: input.length > 180 ? input.slice(0, 180) + "…" : input,
+    sourceVersions: [...collectSourceVersions(m.result)]
+  };
+}
+
+export class ContextWorkspace {
+  private readonly materials = new Map<string, Material>();
+  private view: View = { folders: new Map(), visible: new Map(), open: new Map() };
+  private readonly bodies = new Set<string>();
+
+  constructor(private readonly nextId: () => string, private readonly fixedCount: number) {}
+
+  // Only the model-facing copy gets a label. Keep the original typed result intact.
+  register(call: ToolCallBlock, result: ToolResultMessage, authority: AuthorityClass): ToolResultMessage {
+    const id = number("M", this.materials.size);
+    const bodyId = this.nextId();
+    this.bodies.add(bodyId);
+    const tokens = estimateTokens(JSON.stringify(result.content)) + estimateTokens(JSON.stringify(call.rawInput));
+    this.materials.set(id, { id, bodyId, call, result, tokens, authority });
+    this.view.visible.set(id, result.id);
+    return { ...result, content: [{ type: "text", text: "[" + id + "]" }, ...result.content] };
+  }
+
+  isRetainedBody(message: CanonicalMessage) {
+    return this.bodies.has(message.id);
+  }
+
+  recoveryIndex(removed: ReadonlySet<string>) {
+    const grouped = new Set([...this.view.folders.values()].flatMap(folder => folder.children));
+    return [...this.materials.values()].flatMap(m => {
+      const location = this.view.visible.get(m.id);
+      if (grouped.has(m.id) || (location && !removed.has(location))) return [];
+      return [index(m, 1)];
+    });
+  }
+
+  afterCompaction(messages: readonly CanonicalMessage[]) {
+    const remaining = new Set(messages.map(message => message.id));
+    for (const map of [this.view.visible, this.view.open]) {
+      for (const [id, location] of map) if (!remaining.has(location)) map.delete(id);
+    }
+  }
+
+  get activeIds() { return [...this.view.visible.keys()]; }
+
+  // Last resort on physical overflow. Only bodies the working model already saw can leave.
+  parkDelivered(messages: readonly CanonicalMessage[]) {
+    const latest = completeToolRounds(messages).at(-1);
+    const protectedIds = new Set(latest?.resultIndexes.map(i => messages[i].id));
+    const operations: ContextOperation[] = [];
+    for (const [id, location] of this.view.visible) {
+      if (!protectedIds.has(location)) operations.push({ op: "evict", id });
+    }
+    return operations.length ? this.plan(messages, operations) : undefined;
+  }
+
+  // Stage all mutations against a private view. No material bodies are copied.
+  plan(messages: readonly CanonicalMessage[], operations: ContextOperation[], resultId?: string) {
+    const draft: View = {
+      ...this.view, folders: new Map(this.view.folders),
+      visible: new Map(this.view.visible), open: new Map(this.view.open)
+    };
+    const touched = new Set<string>();
+    const output: JsonValue[] = [];
+    let expanding = false;
+    for (const operation of operations) {
+      if (operation.op === "expand") {
+        if (!resultId) throw new Error("专项整理期间不能展开材料。");
+        expanding = true;
+        output.push(this.expand(draft, operation.id, resultId));
+        continue;
+      }
+      if (expanding) throw new Error("请先整理再展开。");
+      if (operation.op === "fold") {
+        const folder = this.fold(draft, operation, touched);
+        output.push({ op: operation.op, id: folder.id });
+      } else if (operation.op === "summarize") {
+        const folder = draft.folders.get(operation.id);
+        if (!folder) throw new Error("摘要需要已有的 F 编号。");
+        draft.folders.set(folder.id, { ...folder, summary: operation.summary });
+        touched.add(folder.id);
+        output.push({ op: operation.op, id: folder.id });
+      } else {
+        if (!this.materials.has(operation.id)) throw new Error("移出需要已有的 M 编号。");
+        draft.visible.delete(operation.id);
+        touched.add(operation.id);
+        output.push({ op: operation.op, id: operation.id });
+      }
+    }
+    const next = touched.size ? this.rebuild(messages, draft, touched) : [...messages];
+    return { messages: next, output, commit: () => { this.view = draft; } };
+  }
+
+  private fold(view: View, op: Extract<ContextOperation, { op: "fold" }>, touched: Set<string>) {
+    let folder: Folder;
+    if ("id" in op) {
+      const existing = view.folders.get(op.id);
+      if (!existing) throw new Error("收起需要已有的 F 编号。");
+      folder = existing;
+    } else {
+      const parent = parents(view);
+      if (new Set(op.ids).size !== op.ids.length) throw new Error("同一目录中不能有重复子项。");
+      let depth = 0;
+      let tokens = 0;
+      for (const id of op.ids) {
+        const child = view.folders.get(id);
+        const material = this.materials.get(id);
+        if (!child && !material) throw new Error("只能折叠已读材料或已有目录。");
+        if (parent.has(id)) throw new Error("目录只能有一个上级，请选择顶层 F 编号。");
+        depth = Math.max(depth, 1 + (child?.depth ?? 0));
+        tokens += child?.tokens ?? material!.tokens;
+      }
+      // New parents can only point at existing roots, so cycles cannot be created.
+      folder = {
+        id: number("F", view.folders.size), children: op.ids, title: op.title,
+        description: op.description, ...(op.summary ? { summary: op.summary } : {}), depth, tokens
+      };
+      view.folders.set(folder.id, folder);
+    }
+    const keep = new Set(op.keep);
+    const members = new Set<string>();
+    const close = (id: string) => {
+      members.add(id);
+      touched.add(id);
+      const branch = view.folders.get(id);
+      if (branch) {
+        view.open.delete(id);
+        branch.children.forEach(close);
+      } else if (!keep.has(id)) view.visible.delete(id);
+    };
+    close(folder.id);
+    for (const id of keep) {
+      if (!this.materials.has(id) || !members.has(id) || !view.visible.has(id)) {
+        throw new Error("keep 只能保留本次折叠中可见的材料，请用 expand 回读其他材料。");
+      }
+    }
+    return folder;
+  }
+
+  private expand(view: View, id: string, resultId: string): JsonObject {
+    const folder = view.folders.get(id);
+    if (folder) {
+      const parent = parents(view);
+      let level = 1;
+      for (let p = parent.get(id); p; p = parent.get(p)) level++;
+      view.open.set(id, resultId);
+      return {
+        ...label(folder, level),
+        children: folder.children.map(key => {
+          const child = view.folders.get(key);
+          return child ? label(child, level + 1) : index(this.materials.get(key)!, level + 1);
+        })
+      };
+    }
+    const m = this.materials.get(id);
+    if (!m) throw new Error("未找到可展开的编号。");
+    const location = view.visible.get(id);
+    if (location) return { id, location: location === m.bodyId ? "已整理上下文" : "增量上下文" };
+    view.visible.set(id, resultId);
+    return original(m);
+  }
+
+  private rebuild(messages: readonly CanonicalMessage[], draft: View, touched: Set<string>): CanonicalMessage[] {
+    const locations = new Set([...touched].map(id => this.view.visible.get(id) ?? this.view.open.get(id)));
+    const removed = new Set<string>();
+    const rounds = completeToolRounds(messages);
+    const boundary = rounds.findLastIndex(round => round.resultIndexes.some(i => locations.has(messages[i].id)));
+    for (const round of rounds.slice(0, boundary + 1)) {
+      for (const i of round.indexes) removed.add(messages[i].id);
+    }
+    for (const location of locations) {
+      if (location && !removed.has(location) && location !== this.view.directory && !this.bodies.has(location)) {
+        throw new Error("工具轮次不完整，保留原上下文。");
+      }
+    }
+    const directory = this.nextId();
+    draft.directory = directory;
+    for (const [id, location] of draft.open) {
+      if (removed.has(location) || location === this.view.directory) draft.open.set(id, directory);
+    }
+    const parent = parents(draft);
+    const grouped = new Set([...draft.folders.values()].flatMap(f => f.children));
+    const entry = (id: string, level: number): JsonObject => {
+      const folder = draft.folders.get(id);
+      if (!folder) return index(this.materials.get(id)!, level);
+      const item = label(folder, level);
+      if (draft.open.get(id) === directory) item.children = folder.children.map(key => entry(key, level + 1));
+      return item;
+    };
+    const roots = [...draft.folders.keys()].filter(id => !parent.has(id)).map(id => entry(id, 1));
+    const bodies: CanonicalMessage[] = [];
+    for (const m of this.materials.values()) {
+      const location = draft.visible.get(m.id);
+      if (location && (removed.has(location) || location === m.bodyId)) {
+        draft.visible.set(m.id, m.bodyId);
+        bodies.push({
+          id: m.bodyId, role: "user",
+          content: [{ type: "text", text: JSON.stringify({ contextKind: "retained-tool-result", level: 1, depth: 0, ...original(m) }) }]
+        });
+      } else if (!location && !grouped.has(m.id)) roots.push(index(m, 1));
+    }
+    const tail = messages.slice(this.fixedCount).filter(m =>
+      !removed.has(m.id) && m.id !== this.view.directory && !this.bodies.has(m.id)
+    );
+    const listing: CanonicalMessage = {
+      id: directory, role: "user", content: [{ type: "text", text: JSON.stringify({
+        contextKind: "context-directory", authority: "ai-inference", roots
+      }) }]
+    };
+    return [...messages.slice(0, this.fixedCount), listing, ...bodies, ...tail];
+  }
+}

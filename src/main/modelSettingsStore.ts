@@ -3,9 +3,10 @@ import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
-import { providerIds, type ModelProvider } from "../shared/modelSettings";
+import { contextModeSchema, providerIds, type ContextMode, type ModelProvider } from "../shared/modelSettings";
 
 export type StoredModelSettings = {
+  contextMode?: ContextMode;
   revision: number;
   provider: ModelProvider;
   baseURL: string;
@@ -29,6 +30,7 @@ export class ModelSettingsStoreError extends Error {
   }
 }
 const metadataSchema = z.object({
+  contextMode: contextModeSchema.optional(),
   revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   provider: z.enum(providerIds),
   baseURL: z.string().min(1).max(2048),

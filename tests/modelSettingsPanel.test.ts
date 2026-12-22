@@ -37,6 +37,22 @@ async function opened(client = api()) {
 }
 
 describe("model settings draft isolation", () => {
+  it("shows the classic default and saves folding without running a connection test", async () => {
+    const { session, client } = await opened();
+    const render = () => renderToStaticMarkup(createElement(ModelSettingsForm, { session, api: client, onClose() {}, registerClose() {} }));
+    expect(render()).toContain("传统压缩");
+    session.edit({ contextMode: "folding" });
+    expect(session.dirty).toBe(true);
+    expect(render()).toContain("主动折叠");
+    expect(render()).toContain("50%");
+    expect(render()).toContain("90%");
+    vi.mocked(client.saveModelSettings).mockResolvedValue({ ...view(2), contextMode: "folding" });
+    expect(await session.save()).toBe(true);
+    expect(session.dirty).toBe(false);
+    expect(client.saveModelSettings).toHaveBeenCalledWith(expect.objectContaining({ contextMode: "folding" }));
+    expect(client.testModelSettings).not.toHaveBeenCalled();
+  });
+
   it("detects then saves the exact successful draft through one explicit action", async () => {
     const { session, client } = await opened();
     vi.mocked(client.testModelSettings).mockResolvedValue({ ...success, settings: { ...view(2), status: "ready" } });

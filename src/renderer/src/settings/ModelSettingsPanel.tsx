@@ -104,6 +104,14 @@ export function ModelSettingsForm({ session, onClose, registerClose }: Props & {
         )}
         <button type="button" className="model-secondary" disabled={busy} onClick={() => void session.refreshModels()}>{operation === "models" ? "正在刷新…" : "刷新模型"}</button>
       </fieldset>
+      <fieldset disabled={locked}>
+        <PreferenceSelect label="上下文管理" value={draft.contextMode ?? "classic"} options={[
+          { value: "classic", label: "传统压缩" }, { value: "folding", label: "主动折叠" }
+        ]} onChange={(contextMode) => session.edit({ contextMode })} />
+        <p className="model-hint">{draft.contextMode === "folding"
+          ? "输入用量超过 50% 时，Hobbes 可整理已读材料，按需展开原文。达到 90% 时优先折叠，必要时再摘要。整理会增加模型调用和费用。"
+          : "输入用量达到 90% 时，Hobbes 会尝试将较早的工具轮次压缩为摘要。"}</p>
+      </fieldset>
       <section aria-label="模型检测">
         <label className="model-check"><input type="checkbox" checked={state.confirmed} disabled={busy} onChange={(event) => session.confirm(event.target.checked)} /><span>允许发送测试文本</span></label>
         <div className="model-actions">

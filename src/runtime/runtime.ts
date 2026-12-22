@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { JsonValue } from "../shared/json";
 import { createJournalWriter } from "./journal";
+import { manageContext, organizeContext } from "./contextFolding";
+import { contextTool } from "./contextTool";
+import { ContextWorkspace } from "./contextWorkspace";
 import { addVersions, InvocationEvidence } from "./runtimeEvidence";
 import { compactionRequest, readSummary, taskPrompt, taskRequest } from "./providerRequest";
 import { readProviderResponse } from "./providerResponse";
@@ -104,7 +107,7 @@ export class AgentRuntime {
       invocationId, projectId: project.projectId, ids: this.ids, clock: this.clock
     });
     const evidence = new InvocationEvidence(invocationId, this.ids, this.components.tools, this.contentStore, append);
-    const readResponse = async (request: CanonicalRequest, requestKind: "task" | "finalize" | "compaction", estimatedInput: number) => {
+    const readResponse = async (request: CanonicalRequest, requestKind: "task" | "finalize" | "compaction" | "folding", estimatedInput: number) => {
       const started = this.clock.now();
       const tokens = createUsageAccumulator();
       const cost = createCostAccumulator();
@@ -157,7 +160,11 @@ export class AgentRuntime {
       if (capabilities.maxOutputTokens >= capabilities.contextWindow) {
         throw new RuntimeError("validation", "模型输出上限必须小于上下文窗口，并为输入保留容量");
       }
+      const capacity = capabilities.contextWindow - capabilities.maxOutputTokens;
+      let workspace: ContextWorkspace | undefined;
       const recovery = new ContextRecovery({
+        isRetainedBody: message => workspace?.isRetainedBody(message) ?? false,
+        recoveryIndex: removed => workspace?.recoveryIndex(removed),
         countTokens: (request) => this.components.provider.countTokens(request),
         nextId: () => this.ids.next(),
         contextWindow: capabilities.contextWindow,
@@ -238,6 +245,9 @@ export class AgentRuntime {
           });
         }
       }
+      if (this.components.contextMode === "folding" && task.tools.length) {
+        workspace = new ContextWorkspace(() => this.ids.next(), messages.length);
+      }
       for (;;) {
         if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new RuntimeError("cancelled", "Invocation cancelled");
         if (++transitions > EXTREME_TRANSITION_FUSE) throw new RuntimeError("emergency-stop", "Extreme runtime transition fuse reached");
@@ -256,8 +266,22 @@ export class AgentRuntime {
           );
           messages.splice(0, messages.length, ...request.messages);
         }
-        const prepared = await recovery.prepare(request, true);
+        const prepared = await recovery.prepare(request, true).catch(async cause => {
+          signal.throwIfAborted();
+          if (!workspace || !(cause instanceof ContextRecoveryError)
+            || (cause.code !== "context-exhausted" && cause.code !== "compaction-circuit-open")) throw cause;
+          const plan = workspace.parkDelivered(request.messages);
+          if (!plan) throw cause;
+          const parked = { ...request, messages: plan.messages };
+          if ((await this.components.provider.countTokens(parked)).inputTokens > capacity) throw cause;
+          // Check capacity without starting a second semantic compaction in the same turn.
+          const safe = await recovery.prepare(parked, false);
+          await append("context/parked", { requestId, materials: plan.output });
+          plan.commit();
+          return safe;
+        });
         request = prepared.request;
+        if (prepared.compacted) workspace?.afterCompaction(request.messages);
         messages.splice(0, messages.length, ...request.messages);
         for (const event of prepared.events) {
           if (event.type === "context/reduced" || event.type === "context/externalized") {
@@ -289,6 +313,7 @@ export class AgentRuntime {
           }
         }
         for (const call of calls) seenCallIds.add(call.callId!);
+        const oldLength = messages.length;
         messages.push(response);
         await append("assistant/completed", response as unknown as JsonValue);
 
@@ -366,7 +391,50 @@ export class AgentRuntime {
           emit({ type: "protocol/repairing", invocationId, category: "missing-terminal" });
           continue;
         }
-        await this.toolExecutor.execute(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit);
+        if (workspace && calls.some(call => call.toolName === contextTool.name)) {
+          if (calls.length !== 1) {
+            await this.toolExecutor.reject(calls, "请单独调用 manage_context，将多项操作放在 operations 中。",
+              messages, toolTrace, append, emit, invocationId);
+          } else {
+            const call = calls[0];
+            const identity = { callId: call.callId!, toolName: contextTool.name };
+            await append("tool/requested", { ...identity, requestId });
+            emit({ type: "tool/requested", invocationId, ...identity });
+            let result: ToolResultMessage;
+            try {
+              const managed = await manageContext(workspace, { ...request, messages: messages.slice(0, oldLength) },
+                response, call, this.components.provider, capacity, this.ids.next(), signal);
+              messages.splice(0, oldLength, ...managed.history);
+              result = managed.result;
+            } catch (cause) {
+              signal.throwIfAborted();
+              result = this.toolExecutor.error(call, cause instanceof Error ? cause.message : "整理失败，已保留原上下文。");
+            }
+            messages.push(result);
+            toolTrace.push({ ...identity, outcome: result.status });
+            await append(result.status === "ok" ? "tool/completed" : "tool/rejected", result as unknown as JsonValue);
+            emit({ type: "tool/completed", invocationId, ...identity, outcome: result.status });
+          }
+        } else {
+          await this.toolExecutor.execute(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit);
+          if (workspace) {
+            const eligible = workspace.activeIds;
+            for (const [index, call] of calls.entries()) {
+              const offset = oldLength + index + 1;
+              const result = messages[offset];
+              if (result?.role !== "tool" || result.callId !== call.callId) {
+                throw new RuntimeError("provider-contract", "工具调用与结果不匹配。");
+              }
+              messages[offset] = workspace.register(call, result, result.status === "ok" ? evidence.toolResultAuthority(result) : "ai-inference");
+            }
+            const organized = await organizeContext(workspace, { ...request, messages }, oldLength, eligible,
+              this.components.provider, capacity, () => this.ids.next(), signal, append, (plan, tokens) => {
+                emit({ type: "context/compacting", invocationId });
+                return readResponse(plan, "folding", tokens);
+              });
+            if (organized !== messages) messages.splice(0, messages.length, ...organized);
+          }
+        }
         toolTurns += 1;
         if (toolTurns >= turnPolicy.maxToolTurns) {
           messages.push(this.terminalPreparation(task.primaryTerminal.name));

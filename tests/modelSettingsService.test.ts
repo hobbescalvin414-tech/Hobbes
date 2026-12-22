@@ -26,6 +26,22 @@ async function setup(probe = vi.fn(async () => passed()), request = vi.fn<typeof
   return { service, store, path, probe, request, relay };
 }
 describe("device model settings service", () => {
+  it("persists context mode across restarts without invalidating a verified connection", async () => {
+    const { service, store, probe } = await setup();
+    expect(service.view().contextMode).toBe("classic");
+    const tested = await service.test({
+      ...draft, contextMode: "folding", expectedRevision: 0, requestId: "fold", confirmed: true, saveOnSuccess: true
+    });
+    expect(tested.settings).toMatchObject({ status: "ready", contextMode: "folding" });
+    const reopened = new ModelSettingsService(store, probe);
+    await reopened.initialize();
+    expect(reopened.contextMode).toBe("folding");
+    expect(await reopened.save({ ...draft, apiKey: "", contextMode: "classic", expectedRevision: 1 }))
+      .toMatchObject({ status: "ready", contextMode: "classic" });
+    expect((await store.load())?.contextMode).toBe("classic");
+    expect(probe).toHaveBeenCalledOnce();
+  });
+
   it("does not let a late cancellation for an older request erase a newer successful proof", async () => {
     const { service } = await setup();
     await service.test({ ...draft, expectedRevision: 0, requestId: "old", confirmed: true });

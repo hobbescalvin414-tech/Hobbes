@@ -2,7 +2,10 @@ import { z } from "zod";
 
 export const providerIds = ["deepseek", "openai", "qwen", "doubao", "anthropic"] as const;
 export type ModelProvider = typeof providerIds[number];
+export const contextModeSchema = z.enum(["classic", "folding"]);
+export type ContextMode = z.infer<typeof contextModeSchema>;
 export const modelDraftSchema = z.object({
+  contextMode: contextModeSchema.optional(),
   provider: z.enum(providerIds),
   baseURL: z.string().trim().min(1).max(2048),
   model: z.string().trim().min(1).max(200),
@@ -23,6 +26,7 @@ export const modelRevisionSchema = z.object({ expectedRevision: z.number().int()
 export type ModelOption = { id: string; label: string; supported: boolean };
 export type ProviderOption = { id: ModelProvider; label: string; baseURL: string; models: ModelOption[] };
 export type ModelSettingsView = {
+  contextMode?: ContextMode;
   revision: number;
   provider: ModelProvider;
   baseURL: string;

@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from "../shared/json";
+import type { ContextMode } from "../shared/modelSettings";
 import type { ProjectData } from "../domain/project";
 import type { AuditLog, ContentRef, ContentReferenceStore, TraceSink } from "./persistence";
 import type { Schema } from "./schema";
@@ -327,6 +328,7 @@ export interface RuntimeHandle<Result> {
 }
 
 export type RuntimeComponents = {
+  contextMode?: ContextMode;
   provider: ProviderAdapter;
   tools: readonly ToolDefinition<unknown, unknown>[];
   contextContributors?: readonly ContextContributor[];

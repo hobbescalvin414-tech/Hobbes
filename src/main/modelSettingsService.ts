@@ -49,11 +49,14 @@ export class ModelSettingsService {
     return () => this.listeners.delete(listener);
   }
 
+  get contextMode() { return this.current?.contextMode ?? "classic"; }
+
   view(): ModelSettingsView {
     const current = this.current;
     const ready = this.isReady();
     return {
       revision: current?.revision ?? 0,
+      contextMode: this.contextMode,
       provider: current?.provider ?? "deepseek",
       baseURL: current?.baseURL ?? "https://api.deepseek.com",
       model: current?.model ?? "deepseek-v4-pro",
@@ -127,7 +130,10 @@ export class ModelSettingsService {
       const verification = proof && profile ? { fingerprint: fingerprint(config), checkedAt: proof.checkedAt, profileVersion: profile.version }
         : same ? this.current?.verification : undefined;
       const activatedAt = same && this.isReady() && this.current?.activatedAt ? this.current.activatedAt : new Date().toISOString();
-      this.current = await this.store.save({ ...config, revision: input.expectedRevision, verification, activatedAt, migration: this.current?.migration }, input.expectedRevision);
+      this.current = await this.store.save({
+        ...config, contextMode: input.contextMode ?? this.contextMode,
+        revision: input.expectedRevision, verification, activatedAt, migration: this.current?.migration
+      }, input.expectedRevision);
       this.loadError = false;
       this.proof = undefined;
       this.active = undefined;
@@ -216,7 +222,8 @@ export class ModelSettingsService {
               ? this.current.activatedAt : new Date().toISOString();
             try {
               const committed = await this.store.save({
-                ...config, revision: input.expectedRevision, activatedAt, migration: this.current?.migration,
+                ...config, contextMode: input.contextMode ?? this.contextMode,
+                revision: input.expectedRevision, activatedAt, migration: this.current?.migration,
                 verification: { fingerprint: fingerprint(config), checkedAt: result.checkedAt, profileVersion: profile.version }
               }, input.expectedRevision, { signal: controller.signal });
               // Store publication is the commit point. Cancellation after publication

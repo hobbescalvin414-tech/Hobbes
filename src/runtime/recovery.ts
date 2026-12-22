@@ -57,6 +57,8 @@ type ContextRecoveryOptions = {
   compactionThresholdRatio?: number;
   compactContext?: SemanticCompactor;
   beforeSemanticCompaction?(messages: readonly CanonicalMessage[]): Promise<void>;
+  isRetainedBody?(message: CanonicalMessage): boolean;
+  recoveryIndex?: Parameters<typeof buildContextCompactionCandidate>[0]["recoveryIndex"];
   shouldAbortCompactionFailure?(cause: unknown): boolean;
   evidenceIds?(message: CanonicalMessage): readonly string[];
   toolResultAuthority?(message: ToolResultMessage): AuthorityClass | "invocation-local";
@@ -114,12 +116,15 @@ export class ContextRecovery {
       throw new ContextRecoveryError("context-exhausted", "Semantic context compaction is unavailable");
     }
 
-    let candidate = buildContextCompactionCandidate({
+    const candidateForHistory = () => buildContextCompactionCandidate({
       messages,
+      isRetainedBody: this.options.isRetainedBody,
+      recoveryIndex: this.options.recoveryIndex,
       primaryTerminal: request.primaryTerminal.name,
       toolResultAuthority: this.options.toolResultAuthority,
       evidenceIds: this.options.evidenceIds
     });
+    let candidate = candidateForHistory();
     if (!candidate) {
       if (tokens <= capacity) return { request: { ...request, messages }, events, tokens, compacted: false };
       this.consecutiveCompactionFailures += 1;
@@ -128,12 +133,7 @@ export class ContextRecovery {
 
     try {
       await this.options.beforeSemanticCompaction?.(candidate.removedMessages);
-      candidate = buildContextCompactionCandidate({
-        messages,
-        primaryTerminal: request.primaryTerminal.name,
-        toolResultAuthority: this.options.toolResultAuthority,
-        evidenceIds: this.options.evidenceIds
-      }) ?? candidate;
+      candidate = candidateForHistory() ?? candidate;
       const summaryId = this.options.nextId();
       const summary = await semanticCompaction({
         invocationId: request.invocationId,

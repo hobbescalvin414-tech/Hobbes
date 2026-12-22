@@ -78,7 +78,7 @@ export type RuntimeAuditEvent = {
   cacheWriteTokens?: number;
   reasoningTokens?: number;
   providerRequests?: number;
-  requestKind?: "task" | "finalize" | "compaction";
+  requestKind?: "task" | "finalize" | "compaction" | "folding";
   firstContentMs?: number;
   estimatedCostUsd?: number;
   retryCount?: number;

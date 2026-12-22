@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { JsonObject } from "../shared/json";
 import type { ContentRef } from "./persistence";
 import type { AuthorityClass, CanonicalMessage, SourceVersion, ToolResultMessage } from "./types";
 
@@ -32,6 +33,7 @@ export type ContextCompactionRound = {
 };
 
 export type ContextCompactionManifest = {
+  materialIndex?: JsonObject[];
   kind: "hobbes-context-compaction";
   objective: string;
   previousSummaryMessageIds: readonly string[];
@@ -64,25 +66,32 @@ export type ContextCompactionCandidate = {
 export function buildContextCompactionCandidate(input: {
   messages: readonly CanonicalMessage[];
   primaryTerminal: string;
+  isRetainedBody?: (message: CanonicalMessage) => boolean;
+  recoveryIndex?: (removed: ReadonlySet<string>) => JsonObject[] | undefined;
   toolResultAuthority?: (message: ToolResultMessage) => AuthorityClass | "invocation-local";
   evidenceIds?: (message: CanonicalMessage) => readonly string[];
 }): ContextCompactionCandidate | undefined {
   const rounds = completeToolRounds(input.messages);
-  if (rounds.length === 0) return undefined;
   // The last round contains results the task model has not received yet.
   // Even physical overflow must not summarize those results before delivery.
   const selected = rounds.slice(0, -1);
-  if (selected.length === 0) return undefined;
-
   const selectedIndexes = new Set(selected.flatMap((round) => round.indexes));
+  // Only runtime-owned material messages are eligible. Never infer this from user text.
+  const retained = input.messages.filter((message, index) => {
+    if (!input.isRetainedBody?.(message)) return false;
+    selectedIndexes.add(index);
+    return true;
+  });
+  if (!selectedIndexes.size) return undefined;
   const previousSummaryIndexes = input.messages.flatMap((message, index) =>
     message.role === "context-summary" ? [index] : []
   );
   for (const index of previousSummaryIndexes) selectedIndexes.add(index);
   const removedIndexes = [...selectedIndexes].sort((left, right) => left - right);
   const removedMessages = removedIndexes.map((index) => input.messages[index]);
+  const materialIndex = input.recoveryIndex?.(new Set(removedMessages.map(message => message.id)));
   const previousSummaryMessageIds = previousSummaryIndexes.map((index) => input.messages[index].id);
-  const inherited = collectPreviousSummaryIdentity(previousSummaryIndexes.map((index) => input.messages[index]));
+  const inherited = collectPreviousSummaryIdentity([...previousSummaryIndexes.map((index) => input.messages[index]), ...retained]);
   const manifestRounds = selected.map((round): ContextCompactionRound => {
     const assistant = input.messages[round.assistantIndex];
     if (assistant.role !== "assistant") throw new Error("压缩候选中的工具轮次缺少 assistant 消息");
@@ -118,6 +127,7 @@ export function buildContextCompactionCandidate(input: {
     removedMessages,
     manifest: {
       kind: "hobbes-context-compaction",
+      ...(materialIndex ? { materialIndex } : {}),
       objective: objectiveText(input.messages),
       previousSummaryMessageIds,
       removedMessageIds: removedMessages.map((message) => message.id),
@@ -132,6 +142,7 @@ export function buildContextCompactionCandidate(input: {
       ]),
       evidenceIds: [...new Set([
         ...manifestRounds.flatMap((round) => round.toolResults.flatMap((result) => result.evidenceIds)),
+        ...retained.flatMap(message => input.evidenceIds?.(message) ?? []),
         ...inherited.evidenceIds
       ])],
       primaryTerminal: input.primaryTerminal
@@ -159,7 +170,9 @@ export function applySemanticCompaction(
         ...candidate.manifest,
         authority: "ai-inference",
         summary: normalized,
-        continuationRule: "摘要只用于恢复工作连续性。完成任务所需的最新或精确来源必须通过已授权工具重新读取，不得把摘要当成正文事实、作者事实或 Memory 事实。"
+        continuationRule: candidate.manifest.materialIndex
+          ? "摘要只是推断。可按材料编号用 manage_context 展开当时的原文。核对最新状态请用获准的读取工具。"
+          : "摘要只用于恢复工作连续性。完成任务所需的最新或精确来源必须通过已授权工具重新读取，不得把摘要当成正文事实、作者事实或 Memory 事实。"
       })
     }]
   });
@@ -249,7 +262,7 @@ function collectPreviousSummaryIdentity(messages: readonly CanonicalMessage[]): 
   const contentRefs: ContextRefIdentity[] = [];
   const evidenceIds: string[] = [];
   for (const message of messages) {
-    if (message.role !== "context-summary") continue;
+    if (message.role !== "context-summary" && message.role !== "user") continue;
     for (const block of message.content) {
       try {
         collectIdentity(JSON.parse(block.text), sourceVersions, contentRefs, evidenceIds);

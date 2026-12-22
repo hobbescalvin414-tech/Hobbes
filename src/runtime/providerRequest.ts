@@ -1,4 +1,5 @@
 import type { SemanticCompactionInput } from "./contextCompaction";
+import { contextTool } from "./contextTool";
 import { withoutPrivateContinuation } from "./modelHistory";
 import { RuntimeError } from "./runtimeError";
 import type {
@@ -17,7 +18,7 @@ export function taskPrompt<Input, Result>(task: TaskProfile<Input, Result>): str
 
 export function taskRequest<Input, Result>(
   task: TaskProfile<Input, Result>,
-  { provider, tools }: Pick<RuntimeComponents, "provider" | "tools">,
+  { provider, tools, contextMode }: Pick<RuntimeComponents, "provider" | "tools" | "contextMode">,
   { invocationId, requestId, messages }: Pick<CanonicalRequest, "invocationId" | "requestId" | "messages">,
   requireTerminal: boolean
 ): CanonicalRequest {
@@ -27,6 +28,7 @@ export function taskRequest<Input, Result>(
   const grantedTools = requireTerminal
     ? []
     : tools.filter((tool) => granted.has(tool.name)).map(providerTool);
+  if (!requireTerminal && contextMode === "folding" && task.tools.length) grantedTools.push(contextTool);
   return {
     invocationId,
     requestId,

@@ -1,13 +1,14 @@
 import type { JsonValue } from "../shared/json";
 import { auditFields, compactAuditFields, publishAudit } from "./audit";
 import { journalPayload } from "./modelHistory";
+import { contextTool } from "./contextTool";
 import type { RuntimeAuditEvent } from "./persistence";
 import type { ExecutionJournal, ExecutionJournalEvent, RuntimeComponents, TaskProfile } from "./types";
 
 export type AppendEvent = (type: string, payload: JsonValue, auditExtras?: Partial<RuntimeAuditEvent>) => Promise<void>;
 
 export function createJournalWriter(
-  { executionJournal, auditLog, traceSink, provider, tools }: Pick<RuntimeComponents, "executionJournal" | "auditLog" | "traceSink" | "provider" | "tools">,
+  { executionJournal, auditLog, traceSink, provider, tools, contextMode }: RuntimeComponents,
   task: TaskProfile<unknown, unknown>,
   { invocationId, projectId, ids, clock }: {
     invocationId: string;
@@ -18,6 +19,7 @@ export function createJournalWriter(
 ): AppendEvent {
   let sequence = 0;
   const auditableToolNames = new Set([task.primaryTerminal.name, ...tools.map((tool) => tool.name)]);
+  if (contextMode === "folding" && task.tools.length) auditableToolNames.add(contextTool.name);
   return async (type, payload, extras = {}) => {
     const event: ExecutionJournalEvent = {
       eventId: ids.next(), invocationId, sequence: ++sequence, version: 1,

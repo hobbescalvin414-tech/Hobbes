@@ -58,6 +58,7 @@ app.whenReady().then(async () => {
   const graphs = new GraphService(store.story, store);
   const reader = new ReaderService(store.story);
   const runtime = new ModelRuntime(() => modelSettings.provider(), {
+    get contextMode() { return modelSettings.contextMode; },
     tools: [...createProjectReadTools(projectReader), ...createMemoryTools(agentMemory), ...createGraphTools(graphs), ...reader.tools],
     contextContributors: [...createProjectContextContributors(projectReader), stuckSessionContextContributor, reviewContextContributor, reader.context],
     executionJournal: store,

@@ -37,6 +37,7 @@ export class ModelSettingsDraft {
   get dirty(): boolean {
     const { saved, draft } = this.state;
     return !!saved && !!draft && (saved.provider !== draft.provider || saved.model !== draft.model
+      || (saved.contextMode ?? "classic") !== (draft.contextMode ?? "classic")
       || saved.baseURL !== draft.baseURL || (saved.authentication ?? "api-key") !== (draft.authentication ?? "api-key") || !!draft.apiKey?.trim());
   }
 
@@ -55,7 +56,11 @@ export class ModelSettingsDraft {
   private accept(saved: ModelSettingsView): void {
     this.update({
       saved,
-      draft: { provider: saved.provider, model: saved.model, baseURL: saved.baseURL, apiKey: "", ...(saved.authentication === "none" ? { authentication: "none" as const } : {}), customEndpointConfirmed: false },
+      draft: {
+        provider: saved.provider, model: saved.model, baseURL: saved.baseURL, apiKey: "",
+        ...(saved.contextMode ? { contextMode: saved.contextMode } : {}),
+        ...(saved.authentication === "none" ? { authentication: "none" as const } : {}), customEndpointConfirmed: false
+      },
       models: saved.providers.find((provider) => provider.id === saved.provider)?.models ?? [],
       confirmed: false, test: null
     });
