@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH, type MemoryDirectorySnapshot } from "../../../domain/memoryFiles";
+import type { MemoryDirectorySnapshot } from "../../../domain/memoryFiles";
+import { isMemoryDirectoryEmpty, MEMORY_INDEX_PATH } from "../../../domain/memoryIndex";
 import { Maintenance } from "../story/StoryPanels";
 import type { StorySession } from "../story/useStorySession";
 
@@ -17,9 +18,7 @@ export function ProjectMemoryPanel({ memory, story, onClear }: Props): React.JSX
     if (right.path === MEMORY_INDEX_PATH) return 1;
     return left.path.localeCompare(right.path);
   });
-  const topics = files.filter((file) => file.path !== MEMORY_INDEX_PATH);
-  const index = files.find((file) => file.path === MEMORY_INDEX_PATH);
-  const hasMemory = topics.length > 0 || index?.content !== EMPTY_MEMORY_INDEX;
+  const hasMemory = !isMemoryDirectoryEmpty(memory);
 
   const clear = async (): Promise<void> => {
     if (!window.confirm("清空本项目的 Memory？")) return;
@@ -46,6 +45,14 @@ export function ProjectMemoryPanel({ memory, story, onClear }: Props): React.JSX
             </summary>
             {file.description && <p className="memory-description">{file.description}</p>}
             <pre>{file.content}</pre>
+            {file.reviewNotes?.length ? <details className="memory-sources">
+              <summary>判断依据 · {file.reviewNotes.length}</summary>
+              {file.reviewNotes.map(note => <div key={note.id}>
+                <p>{file.claims?.find(item => item.id === note.id)?.text}</p>
+                <span>{note.sources.join("、")}</span>
+                {note.reason && <p className="memory-review">待核对 · {note.reason}</p>}
+              </div>)}
+            </details> : null}
           </details>
         ))}
       </div>

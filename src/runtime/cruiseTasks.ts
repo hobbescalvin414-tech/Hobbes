@@ -50,7 +50,7 @@ export function maintenanceTask(plan: GraphPlan): TaskProfile<{ guidance?: strin
   const cruise = plan.mode === "cruise";
   return {
     id: cruise ? "cruise-memory-maintenance" : "project-maintenance",
-    version: "3",
+    version: "4",
     input: defineSchema("1", z.object({ guidance: z.string().optional() }).strict()),
     objective: goal(plan),
     instructions: [
@@ -64,7 +64,7 @@ export function maintenanceTask(plan: GraphPlan): TaskProfile<{ guidance?: strin
       }] : []),
       manuscriptReadingInstructions,
       memoryInstructions,
-      { id: "completion", text: "可按需读写 Memory，有修改用 commit_memory_changes 提交。整理完毕后单独调用结束工具。" }
+      { id: "completion", text: "先用 list_memory_files 查看需要复核的主题。先核对直接来源，再处理受影响的推论。提交前可再次列目录查看暂存修改的影响。有修改用 commit_memory_changes 一起提交。整理完毕后单独调用结束工具。" }
     ],
     context: {
       contributors: [PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo, ...(cruise ? [] : [PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput])],

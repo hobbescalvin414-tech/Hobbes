@@ -145,6 +145,11 @@ button:disabled { cursor: default; opacity: 0.45; }
 .memory-card pre { margin: 10px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; color: #625b51; font: inherit; line-height: 1.55; }
 .memory-description { margin: 8px 0 0; color: #81796d; line-height: 1.5; }
 .memory-meta { color: #91897d; font-size: 11px; }
+.memory-sources { margin-top: 12px; padding-left: 10px; border-left: 2px solid #ded7cb; font-size: 12px; line-height: 1.6; }
+.memory-sources summary { display: list-item; color: #716554; }
+.memory-sources p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.memory-sources span { color: #81796d; overflow-wrap: anywhere; }
+.memory-sources .memory-review { color: #8f592c; margin-top: 2px; }
 .clear-memory { padding: 5px 8px; background: transparent; color: #625b51; font-size: 12px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .note-draft { padding: 12px 14px; border-left: 3px solid #a49368; background: #fffaf0; line-height: 1.6; }

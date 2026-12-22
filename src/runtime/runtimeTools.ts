@@ -12,6 +12,7 @@ import type {
   RuntimeToolTrace,
   SourceVersion,
   TaskProfile,
+  ToolContext,
   ToolCallBlock,
   ToolResultMessage
 } from "./types";
@@ -53,7 +54,7 @@ export class RuntimeToolExecutor {
   async execute<Input, Result>(
     task: TaskProfile<Input, Result>, calls: readonly ToolCallBlock[], project: ProjectContext, invocationId: string,
     requestId: string, signal: AbortSignal, messages: CanonicalMessage[], trace: RuntimeToolTrace[], errors: RuntimeDiagnosticError[],
-    sourceVersions: SourceVersion[], append: AppendEvent, emit: EmitActivity
+    sourceVersions: SourceVersion[], append: AppendEvent, emit: EmitActivity, memoryEvidence?: ToolContext["memoryEvidence"]
   ): Promise<void> {
     for (const [index, call] of calls.entries()) {
       if (!call.callId) throw new RuntimeError("provider-contract", "Provider omitted the tool call ID");
@@ -110,7 +111,7 @@ export class RuntimeToolExecutor {
       const timing = () => ({ requestId, durationMs: this.clock.now() - started });
       try {
         const parsed = tool.input.parse(call.parsedInput);
-        const context = { invocationId, requestId, signal, deadline: this.clock.now() + TOOL_DEADLINE_MS, project };
+        const context = { invocationId, requestId, signal, deadline: this.clock.now() + TOOL_DEADLINE_MS, project, memoryEvidence };
         const domain = await tool.validate?.(parsed, context);
         signal.throwIfAborted();
         if (domain && !domain.ok) {

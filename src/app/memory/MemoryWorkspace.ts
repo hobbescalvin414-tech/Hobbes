@@ -1,4 +1,5 @@
 import { DomainError } from "../../shared/domainError";
+import { updateClaims, type MemoryClaim } from "../../domain/memoryClaims";
 import {
   MEMORY_INDEX_PATH,
   isMemoryDirectoryEmpty,
@@ -18,7 +19,7 @@ import {
 export type MemoryView = "base" | "latest" | "staged";
 
 type StagedFile =
-  | { operation: "write"; content: string }
+  | { operation: "write"; content: string; claims?: MemoryClaim[] }
   | { operation: "delete" };
 
 export type MemoryConflictDecision =
@@ -68,6 +69,14 @@ export class MemoryWorkspace {
     return this.stagedDirectory();
   }
 
+  // Checking dependencies must not count as the model reading the directory.
+  forReview(view: MemoryView): MemoryDirectorySnapshot {
+    if (view === "staged") return this.stagedDirectory();
+    if (view === "base") return cloneDirectory(this.base);
+    if (!this.latest) throw latestUnavailable();
+    return cloneDirectory(this.latest);
+  }
+
   generation(view: MemoryView = "staged"): number {
     if (view === "latest") {
       if (!this.latest) throw latestUnavailable();
@@ -106,18 +115,20 @@ export class MemoryWorkspace {
     if (view === "base") return cloneFile(fileMap(this.base).get(path));
     const staged = this.staged.get(path);
     if (staged?.operation === "delete") return null;
-    if (staged?.operation === "write") return stagedFile(path, staged.content, this.currentFile(path));
+    if (staged?.operation === "write") return cloneFile(this.currentFile(path));
     return cloneFile(fileMap(this.base).get(path));
   }
 
-  write(path: string, content: string): "create" | "replace" {
+  write(path: string, content: string, updates?: MemoryClaim[]): "create" | "replace" {
     this.assertWritable();
     validateMemoryPath(path);
     this.assertContentSize(path, content);
     const current = this.currentFile(path);
     this.assertReadBeforeWrite(path, !!current);
     const previous = this.staged.get(path);
-    this.staged.set(path, { operation: "write", content });
+    const source = !previous && this.latestReadPaths.has(path) && this.latest
+      ? fileMap(this.latest).get(path) : current;
+    this.staged.set(path, { operation: "write", content, claims: updateClaims(content, source?.claims, updates) });
     try {
       this.assertDirectoryLimits();
     } catch (error) {
@@ -128,7 +139,7 @@ export class MemoryWorkspace {
     return current ? "replace" : "create";
   }
 
-  edit(path: string, edits: readonly { oldText: string; newText: string; replaceAll?: boolean }[]): string {
+  edit(path: string, edits: readonly { oldText: string; newText: string; replaceAll?: boolean }[], updates?: MemoryClaim[]): string {
     this.assertWritable();
     validateMemoryPath(path);
     const current = this.currentFile(path);
@@ -142,16 +153,7 @@ export class MemoryWorkspace {
       if (!edit.replaceAll && occurrences !== 1) throw new DomainError("memory-edit-ambiguous", "Memory 编辑文本不唯一；请使用更大的精确匹配范围，或仅在确实要替换全部匹配时使用 replaceAll。");
       content = edit.replaceAll ? content.split(edit.oldText).join(edit.newText) : content.replace(edit.oldText, edit.newText);
     }
-    this.assertContentSize(path, content);
-    const previous = this.staged.get(path);
-    this.staged.set(path, { operation: "write", content });
-    try {
-      this.assertDirectoryLimits();
-    } catch (error) {
-      if (previous) this.staged.set(path, previous);
-      else this.staged.delete(path);
-      throw error;
-    }
+    this.write(path, content, updates);
     return content;
   }
 
@@ -238,9 +240,9 @@ export class MemoryWorkspace {
         if (!expected) throw new DomainError("memory-latest-read-required", `重新尝试删除前，请先读取 latest 视图中的 ${path}`);
         return [{ operation: "delete", path, expectedRevision: expected.revision }];
       }
-      const metadata = memoryMetadata(staged.content);
+      const metadata = { ...memoryMetadata(staged.content), ...(staged.claims ? { claims: staged.claims } : {}) };
       if (!expected) return [{ operation: "create", path, content: staged.content, ...metadata }];
-      if (expected.content === staged.content) return [];
+      if (expected.content === staged.content && JSON.stringify(expected.claims) === JSON.stringify(staged.claims)) return [];
       return [{ operation: "update", path, expectedRevision: expected.revision, content: staged.content, ...metadata }];
     });
   }
@@ -249,7 +251,7 @@ export class MemoryWorkspace {
     const files = fileMap(this.base);
     for (const [path, staged] of this.staged) {
       if (staged.operation === "delete") files.delete(path);
-      else files.set(path, stagedFile(path, staged.content, files.get(path)));
+      else files.set(path, stagedFile(path, staged, files.get(path)));
     }
     return { generation: this.base.generation, files: [...files.values()].sort((left, right) => left.path.localeCompare(right.path)) };
   }
@@ -257,7 +259,7 @@ export class MemoryWorkspace {
   private currentFile(path: string): MemoryFile | undefined {
     const staged = this.staged.get(path);
     if (staged?.operation === "delete") return undefined;
-    if (staged?.operation === "write") return stagedFile(path, staged.content, fileMap(this.base).get(path));
+    if (staged?.operation === "write") return stagedFile(path, staged, fileMap(this.base).get(path));
     return fileMap(this.base).get(path);
   }
 
@@ -321,12 +323,13 @@ function fileMap(directory: MemoryDirectorySnapshot): Map<string, MemoryFile> {
   return new Map(directory.files.map((file) => [file.path, structuredClone(file)]));
 }
 
-function stagedFile(path: string, content: string, original?: MemoryFile): MemoryFile {
+function stagedFile(path: string, { content, claims }: Extract<StagedFile, { operation: "write" }>, original?: MemoryFile): MemoryFile {
   const now = original?.updatedAt ?? new Date(0).toISOString();
   return {
     path,
     content,
     ...memoryMetadata(content),
+    ...(claims ? { claims: structuredClone(claims) } : {}),
     byteLength: memoryByteLength(content),
     revision: original?.revision ?? 0,
     createdAt: original?.createdAt ?? now,

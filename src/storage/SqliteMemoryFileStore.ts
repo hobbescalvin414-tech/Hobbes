@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { storedClaims } from "../domain/memoryClaims";
 import type { DatabaseSync } from "node:sqlite";
 import {
   MEMORY_INDEX_PATH,
@@ -18,6 +19,7 @@ import { validateChanges, type MemoryFileStore } from "./MemoryFileStore";
 import { memoryFromRow, type MemoryRow } from "./SqliteRows";
 
 type MemoryFileRow = {
+  claims_json: string | null;
   project_id: string;
   path: string;
   content: string;
@@ -215,7 +217,7 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
     if (change.operation === "delete") {
       this.database.prepare(
         `UPDATE project_memory_files
-         SET content = '', name = NULL, description = NULL, file_type = NULL, byte_length = 0,
+         SET content = '', claims_json = NULL, name = NULL, description = NULL, file_type = NULL, byte_length = 0,
              revision = revision + 1, status = 'deleted', updated_at = ?, deleted_at = ?
          WHERE project_id = ? AND path = ?`
       ).run(now, now, projectId, change.path);
@@ -226,11 +228,12 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
     const metadata = memoryMetadata(change.content);
     this.database.prepare(
       `INSERT INTO project_memory_files (
-         project_id, path, content, name, description, file_type, byte_length,
+         project_id, path, content, claims_json, name, description, file_type, byte_length,
          revision, status, created_at, updated_at, deleted_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL)
        ON CONFLICT(project_id, path) DO UPDATE SET
          content = excluded.content,
+         claims_json = excluded.claims_json,
          name = excluded.name,
          description = excluded.description,
          file_type = excluded.file_type,
@@ -243,6 +246,7 @@ export class SqliteMemoryFileStore implements MemoryFileStore {
       projectId,
       change.path,
       change.content,
+      change.claims?.length ? JSON.stringify(change.claims) : null,
       metadata.name ?? null,
       metadata.description ?? null,
       metadata.type ?? null,
@@ -401,6 +405,7 @@ function fileFromRow(row: MemoryFileRow): MemoryFile {
   return {
     path: row.path,
     content: row.content,
+    ...(row.claims_json ? { claims: storedClaims.parse(JSON.parse(row.claims_json)) } : {}),
     name: row.name ?? undefined,
     description: row.description ?? undefined,
     type: row.file_type ?? undefined,

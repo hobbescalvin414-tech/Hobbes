@@ -1,5 +1,6 @@
 import type { JsonObject, JsonValue } from "../shared/json";
 import type { ContextMode } from "../shared/modelSettings";
+import type { MemoryEvidence } from "./memoryEvidence";
 import type { ProjectData } from "../domain/project";
 import type { AuditLog, ContentRef, ContentReferenceStore, TraceSink } from "./persistence";
 import type { Schema } from "./schema";
@@ -223,6 +224,7 @@ export type AccessScope =
   | "application-action:request";
 
 export type ToolContext = {
+  memoryEvidence?: MemoryEvidence;
   invocationId: string;
   requestId: string;
   signal: AbortSignal;

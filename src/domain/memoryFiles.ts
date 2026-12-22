@@ -1,9 +1,9 @@
 import type { LegacyProjectMemoryItem } from "./legacyMemory";
 import { DomainError } from "../shared/domainError";
+import { updateClaims, validateClaimLinks, type MemoryClaim } from "./memoryClaims";
+import { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH } from "./memoryIndex";
 
-export const MEMORY_INDEX_PATH = "MEMORY.md";
-export const EMPTY_MEMORY_INDEX = "# 项目 Memory\n";
-const LEGACY_EMPTY_MEMORY_INDEX = "# Project Memory\n";
+export { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH, isMemoryDirectoryEmpty } from "./memoryIndex";
 export const MEMORY_LIMITS = {
   indexBytes: 32 * 1024,
   topicBytes: 128 * 1024,
@@ -15,6 +15,9 @@ export type MemoryMode = "interactive" | "cruising" | "author" | "migration";
 export type MemoryChangeKind = "agent" | "clear" | "migration";
 
 export type MemoryFile = {
+  claims?: MemoryClaim[];
+  /** Computed for the read-only panel, never persisted. */
+  reviewNotes?: { id: string; sources: string[]; reason?: string }[];
   path: string;
   content: string;
   name?: string;
@@ -34,11 +37,13 @@ export type MemoryDirectorySnapshot = {
 export type MemoryFileChange =
   | {
       operation: "create";
+      claims?: MemoryClaim[];
       path: string;
       content: string;
     }
   | {
       operation: "update";
+      claims?: MemoryClaim[];
       path: string;
       expectedRevision: number;
       content: string;
@@ -86,25 +91,25 @@ export function memoryByteLength(content: string): number {
   return Buffer.byteLength(content, "utf8");
 }
 
-export function isMemoryDirectoryEmpty(directory: Pick<MemoryDirectorySnapshot, "files">): boolean {
-  return directory.files.length === 1
-    && directory.files[0]?.path === MEMORY_INDEX_PATH
-    && [EMPTY_MEMORY_INDEX.trim(), LEGACY_EMPTY_MEMORY_INDEX.trim()].includes(directory.files[0].content.trim());
-}
-
-export function validateMemoryDirectory(files: readonly Pick<MemoryFile, "path" | "content">[]): void {
+export function validateMemoryDirectory(files: readonly Pick<MemoryFile, "path" | "content" | "claims">[]): void {
   if (files.filter((file) => file.path === MEMORY_INDEX_PATH).length !== 1) {
     throw new DomainError("memory-index-required", "项目 Memory 必须且只能包含一个 MEMORY.md；请保留这个索引文件。");
   }
   if (files.length > MEMORY_LIMITS.files) throw new DomainError("memory-directory-full", "项目 Memory 文件过多；请合并相关主题后重试。");
   let total = 0;
   for (const file of files) {
+    if (file.claims?.length) {
+      if (file.path === MEMORY_INDEX_PATH) throw new DomainError("memory-index-claim", "请把判断写在主题文件中。");
+      updateClaims(file.content, [], file.claims);
+      total += memoryByteLength(JSON.stringify(file.claims));
+    }
     const bytes = memoryByteLength(file.content);
     const limit = file.path === MEMORY_INDEX_PATH ? MEMORY_LIMITS.indexBytes : MEMORY_LIMITS.topicBytes;
     if (bytes > limit) throw new DomainError("memory-file-too-large", `${file.path} 超过 Memory 文件大小限制；请精简内容或拆分主题后重试。`);
     total += bytes;
   }
   if (total > MEMORY_LIMITS.directoryBytes) throw new DomainError("memory-directory-full", "项目 Memory 超过目录大小限制；请精简重复或陈旧记忆后重试。");
+  validateClaimLinks(files);
 }
 
 export function memoryMetadata(content: string): Pick<MemoryFile, "name" | "description" | "type"> {

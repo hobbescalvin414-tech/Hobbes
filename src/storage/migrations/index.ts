@@ -695,5 +695,9 @@ export const migrations: Migration[] = [
       ALTER TABLE writing_activity_v16 RENAME TO writing_activity;
       CREATE INDEX writing_open_days ON writing_activity(day) WHERE baseline IS NOT NULL;
     `
+  },
+  {
+    version: 17,
+    sql: `ALTER TABLE project_memory_files ADD COLUMN claims_json TEXT;`
   }
 ];

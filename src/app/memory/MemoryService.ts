@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { MemoryClaim } from "../../domain/memoryClaims";
 import type { MemoryDirectorySnapshot, MemoryMode } from "../../domain/memoryFiles";
 import type { MemoryFileStore } from "../../storage/MemoryFileStore";
 import { MemoryWorkspaces, type MemoryView } from "./MemoryWorkspace";
@@ -31,6 +32,10 @@ export class MemoryService {
     return this.workspaces.get(invocationId, projectId).list();
   }
 
+  forReview(invocationId: string, projectId: string, view: MemoryView) {
+    return this.workspaces.get(invocationId, projectId).forReview(view);
+  }
+
   read(invocationId: string, projectId: string, path: string, view?: MemoryView) {
     return this.workspaces.get(invocationId, projectId).read(path, view);
   }
@@ -51,17 +56,18 @@ export class MemoryService {
     return this.workspaces.get(invocationId, projectId).isEmpty(view);
   }
 
-  write(invocationId: string, projectId: string, path: string, content: string) {
-    return this.workspaces.get(invocationId, projectId).write(path, content);
+  write(invocationId: string, projectId: string, path: string, content: string, claims?: MemoryClaim[]) {
+    return this.workspaces.get(invocationId, projectId).write(path, content, claims);
   }
 
   edit(
     invocationId: string,
     projectId: string,
     path: string,
-    edits: readonly { oldText: string; newText: string; replaceAll?: boolean }[]
+    edits: readonly { oldText: string; newText: string; replaceAll?: boolean }[],
+    claims?: MemoryClaim[]
   ) {
-    return this.workspaces.get(invocationId, projectId).edit(path, edits);
+    return this.workspaces.get(invocationId, projectId).edit(path, edits, claims);
   }
 
   delete(invocationId: string, projectId: string, path: string): void {

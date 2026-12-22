@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { JsonValue } from "../shared/json";
 import { createJournalWriter } from "./journal";
+import { MemoryEvidence } from "./memoryEvidence";
 import { manageContext, organizeContext } from "./contextFolding";
 import { contextTool } from "./contextTool";
 import { ContextWorkspace } from "./contextWorkspace";
@@ -107,6 +108,8 @@ export class AgentRuntime {
       invocationId, projectId: project.projectId, ids: this.ids, clock: this.clock
     });
     const evidence = new InvocationEvidence(invocationId, this.ids, this.components.tools, this.contentStore, append);
+    const memoryEvidence = project.snapshot?.project.id === project.projectId && task.tools.some(grant => grant.toolName === "read_memory_file")
+      ? new MemoryEvidence(project.snapshot) : undefined;
     const readResponse = async (request: CanonicalRequest, requestKind: "task" | "finalize" | "compaction" | "folding", estimatedInput: number) => {
       const started = this.clock.now();
       const tokens = createUsageAccumulator();
@@ -237,6 +240,7 @@ export class AgentRuntime {
             }]
           });
           addVersions(sourceVersions, contribution.sourceVersions ?? []);
+          if (contribution.kind === "story-info") memoryEvidence?.includeStory();
           await append("context/added", {
             contributorId,
             kind: contribution.kind,
@@ -303,6 +307,7 @@ export class AgentRuntime {
         await append("provider/requested", request as unknown as JsonValue);
         emit({ type: "provider/requested", invocationId, requestId });
         const response = await readResponse(request, requireTerminal ? "finalize" : "task", recovery.ledger.context.currentTokens);
+        memoryEvidence?.observe(request.messages);
         modelTurns += 1;
         const calls = response.content
           .filter((block): block is ToolCallBlock => block.type === "tool_call")
@@ -416,7 +421,7 @@ export class AgentRuntime {
             emit({ type: "tool/completed", invocationId, ...identity, outcome: result.status });
           }
         } else {
-          await this.toolExecutor.execute(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit);
+          await this.toolExecutor.execute(task, calls, project, invocationId, requestId, signal, messages, toolTrace, errors, sourceVersions, append, emit, memoryEvidence);
           if (workspace) {
             const eligible = workspace.activeIds;
             for (const [index, call] of calls.entries()) {

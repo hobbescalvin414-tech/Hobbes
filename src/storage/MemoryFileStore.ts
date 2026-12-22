@@ -61,6 +61,7 @@ export class InMemoryMemoryFileStore implements MemoryFileStore {
         .map((file) => structuredClone({
           path: file.path,
           content: file.content,
+          ...(file.claims ? { claims: file.claims } : {}),
           name: file.name,
           description: file.description,
           type: file.type,
@@ -104,6 +105,7 @@ export class InMemoryMemoryFileStore implements MemoryFileStore {
         nextFiles.set(change.path, {
           ...current!,
           content: "",
+          claims: undefined,
           name: undefined,
           description: undefined,
           type: undefined,
@@ -119,6 +121,7 @@ export class InMemoryMemoryFileStore implements MemoryFileStore {
         nextFiles.set(change.path, {
           path: change.path,
           content: change.content,
+          ...(change.claims ? { claims: structuredClone(change.claims) } : {}),
           ...metadata,
           byteLength: memoryByteLength(change.content),
           revision,
