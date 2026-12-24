@@ -1,5 +1,5 @@
 import { DomainError } from "../../shared/domainError";
-import { updateClaims, type ClaimDecision, type ClaimInput, type MemoryClaim, type MemorySource } from "../../domain/memoryClaims";
+import { updateClaims, type MemoryClaim } from "../../domain/memoryClaims";
 import {
   MEMORY_INDEX_PATH,
   isMemoryDirectoryEmpty,
@@ -67,14 +67,6 @@ export class MemoryWorkspace {
   list(): MemoryDirectorySnapshot {
     this.directoryRead = true;
     return this.stagedDirectory();
-  }
-
-  // Checking dependencies must not count as the model reading the directory.
-  forReview(view: MemoryView): MemoryDirectorySnapshot {
-    if (view === "staged") return this.stagedDirectory();
-    if (view === "base") return cloneDirectory(this.base);
-    if (!this.latest) throw latestUnavailable();
-    return cloneDirectory(this.latest);
   }
 
   generation(view: MemoryView = "staged"): number {
@@ -151,38 +143,7 @@ export class MemoryWorkspace {
       const occurrences = countOccurrences(content, edit.oldText);
       if (occurrences === 0) throw new DomainError("memory-edit-not-found", "未找到 Memory 编辑文本；请读取 staged 视图，并使用其中的精确原文作为 oldText。");
       if (!edit.replaceAll && occurrences !== 1) throw new DomainError("memory-edit-ambiguous", "Memory 编辑文本不唯一；请使用更大的精确匹配范围，或仅在确实要替换全部匹配时使用 replaceAll。");
-      content = edit.replaceAll ? content.split(edit.oldText).join(edit.newText) : content.replace(edit.oldText, edit.newText);
-    }
-    this.write(path, content, updates);
-    return content;
-  }
-
-  decide(path: string, decision: ClaimDecision, resolve: (ref: ClaimInput["sources"][number]) => MemorySource): string {
-    this.assertWritable();
-    validateMemoryPath(path);
-    this.assertReadBeforeWrite(path, true);
-    const file = this.currentFile(path);
-    const claim = file?.claims?.find(item => item.id === decision.id);
-    if (!file || !claim) throw new DomainError("memory-claim-missing", "找不到这条判断，请重新读取暂存文件并核对编号。");
-    const replacement = decision.action === "forget" ? "" : decision.action === "revise" ? decision.text : claim.text;
-    if (decision.action === "revise" && replacement === claim.text) {
-      throw new DomainError("memory-claim-unchanged", "判断原句没有变化，请用 confirm 更新依据。");
-    }
-    // Use literal replacement, including when the new prose contains dollar signs.
-    const content = file.content.replace(claim.text, () => replacement);
-    if (file.claims?.some(other => other.id !== claim.id && !content.includes(other.text))) {
-      throw new DomainError("memory-claim-overlap", "改动会同时移除其他判断，请用完整编辑明确处理重叠原句。");
-    }
-    const updates: MemoryClaim[] = [];
-    if (decision.action === "clear_history") {
-      updates.push({ ...claim, history: [] });
-    } else if (decision.action !== "forget") {
-      const sources = decision.sources.map(resolve);
-      const previous = decision.action === "revise" && decision.keepPrevious;
-      const history = previous ? [
-        ...(claim.history ?? []), { text: claim.text, reason: previous, savedAt: new Date().toISOString() }
-      ].slice(-3) : claim.history;
-      updates.push({ id: claim.id, text: replacement, sources, history });
+      content = edit.replaceAll ? content.split(edit.oldText).join(edit.newText) : content.replace(edit.oldText, () => edit.newText);
     }
     this.write(path, content, updates);
     return content;

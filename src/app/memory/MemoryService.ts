@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { MemoryClaim } from "../../domain/memoryClaims";
 import type { MemoryDirectorySnapshot, MemoryMode } from "../../domain/memoryFiles";
 import type { MemoryFileStore } from "../../storage/MemoryFileStore";
-import { MemoryWorkspaces, type MemoryView, type MemoryWorkspace } from "./MemoryWorkspace";
+import { MemoryWorkspaces, type MemoryView } from "./MemoryWorkspace";
 
 export class MemoryService {
   private readonly completed = new Map<string, { status: "committed" | "no-changes" | "deferred" | "failed" }>();
@@ -30,10 +30,6 @@ export class MemoryService {
 
   list(invocationId: string, projectId: string) {
     return this.workspaces.get(invocationId, projectId).list();
-  }
-
-  forReview(invocationId: string, projectId: string, view: MemoryView) {
-    return this.workspaces.get(invocationId, projectId).forReview(view);
   }
 
   read(invocationId: string, projectId: string, path: string, view?: MemoryView) {
@@ -72,10 +68,6 @@ export class MemoryService {
 
   delete(invocationId: string, projectId: string, path: string): void {
     this.workspaces.get(invocationId, projectId).delete(path);
-  }
-
-  decide(invocationId: string, projectId: string, ...args: Parameters<MemoryWorkspace["decide"]>) {
-    return this.workspaces.get(invocationId, projectId).decide(...args);
   }
 
   commit(invocationId: string, projectId: string) {

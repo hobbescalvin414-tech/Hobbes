@@ -50,7 +50,7 @@ export function maintenanceTask(plan: GraphPlan): TaskProfile<{ guidance?: strin
   const cruise = plan.mode === "cruise";
   return {
     id: cruise ? "cruise-memory-maintenance" : "project-maintenance",
-    version: "5",
+    version: "6",
     input: defineSchema("1", z.object({ guidance: z.string().optional() }).strict()),
     objective: goal(plan),
     instructions: [
@@ -64,11 +64,10 @@ export function maintenanceTask(plan: GraphPlan): TaskProfile<{ guidance?: strin
       }] : []),
       manuscriptReadingInstructions,
       memoryInstructions,
-      { id: "completion", text: "若有初始复核清单，按顺序从第零层的直接来源开始，优先核对影响多项推论的判断。清单只显示前八条，暂存修改后以最新返回为准。可用 list_memory_files 刷新。上游判断仍成立时，下游可能无需修改。有修改用 commit_memory_changes 一起提交。整理完毕后单独调用结束工具。" }
+      { id: "completion", text: "用 list_memory_files 查看哪些主题的依据有变化，结合任务按需核对。有修改用 commit_memory_changes 一起提交。整理完毕后单独调用结束工具。" }
     ],
     context: {
-      contributors: [PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo, ...(cruise ? [] : [PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput]),
-        PROJECT_CONTEXT_CONTRIBUTOR_IDS.memoryReview],
+      contributors: [PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo, ...(cruise ? [] : [PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput])],
       availableSources: ["manuscript", "story-info", "author-annotations", "project-memory", "graph"]
     },
     tools: [...readGrants, ...memoryToolGrants(), graphReadGrant, ...(writing ? graphWriteGrants : [])],

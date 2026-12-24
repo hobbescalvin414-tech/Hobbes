@@ -1,6 +1,6 @@
 import type { LegacyProjectMemoryItem } from "./legacyMemory";
 import { DomainError } from "../shared/domainError";
-import { updateClaims, orderedClaimKeys, type MemoryClaim } from "./memoryClaims";
+import { validateClaims, type MemoryClaim } from "./memoryClaims";
 import { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH } from "./memoryIndex";
 
 export { EMPTY_MEMORY_INDEX, MEMORY_INDEX_PATH, isMemoryDirectoryEmpty } from "./memoryIndex";
@@ -17,7 +17,7 @@ export type MemoryChangeKind = "agent" | "clear" | "migration";
 export type MemoryFile = {
   claims?: MemoryClaim[];
   /** Computed for the read-only panel, never persisted. */
-  reviewNotes?: { id: string; sources: string[]; reason?: string }[];
+  reviewNotes?: { text: string; sources: string[]; reason?: string }[];
   path: string;
   content: string;
   name?: string;
@@ -100,7 +100,7 @@ export function validateMemoryDirectory(files: readonly Pick<MemoryFile, "path" 
   for (const file of files) {
     if (file.claims?.length) {
       if (file.path === MEMORY_INDEX_PATH) throw new DomainError("memory-index-claim", "请把判断写在主题文件中。");
-      updateClaims(file.content, [], file.claims);
+      validateClaims(file.content, file.claims);
       total += memoryByteLength(JSON.stringify(file.claims));
     }
     const bytes = memoryByteLength(file.content);
@@ -109,7 +109,6 @@ export function validateMemoryDirectory(files: readonly Pick<MemoryFile, "path" 
     total += bytes;
   }
   if (total > MEMORY_LIMITS.directoryBytes) throw new DomainError("memory-directory-full", "项目 Memory 超过目录大小限制；请精简重复或陈旧记忆后重试。");
-  orderedClaimKeys(files);
 }
 
 export function memoryMetadata(content: string): Pick<MemoryFile, "name" | "description" | "type"> {

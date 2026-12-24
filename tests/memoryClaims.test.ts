@@ -9,7 +9,6 @@ import type { ClaimInput } from "../src/domain/memoryClaims";
 import { AgentRuntime, createMemoryTools, createProjectContextContributors, createProjectReadTools,
   createStoreProjectReader, FakeProvider, MemoryExecutionJournal, toolCallEvents } from "../src/runtime";
 import { memoryMaintenanceTask } from "../src/runtime/cruiseTasks";
-import { MemoryEvidence } from "../src/runtime/memoryEvidence";
 import type { ProviderEvent } from "../src/runtime/types";
 import { MemoryStore } from "../src/storage/MemoryStore";
 import { SqliteStore } from "../src/storage/SqliteStore";
@@ -20,14 +19,12 @@ const prose = (...parts: string[]): DocumentContent => ({
 });
 const root = "玄可能已经死去。";
 const motif = "水井可能暗示死亡。";
-const advice = "井边的场景可能提前泄露结局。";
 const independent = "车铃和过去有关。";
-const memory = (path: string, id: string) => ({ kind: "memory" as const, path, id });
 const paragraph = (documentId: string, n: number) => ({ kind: "paragraph" as const, documentId, paragraph: n });
 const call = toolCallEvents;
 const write = (path: string, content: string, claims?: ClaimInput[]) => call("write-" + path, "write_memory_file", { path, content, claims });
 const read = (path: string) => call("read-" + path, "read_memory_file", { path });
-const index = write("MEMORY.md", "[玄](xuan.md) [意象](motif.md) [评稿](review.md)");
+const index = write("MEMORY.md", "[玄](xuan.md)");
 const list = call("list", "list_memory_files", {});
 const commit = call("commit", "commit_memory_changes", {});
 const full = call("book", "read_full_manuscript", {});
@@ -70,120 +67,16 @@ async function seed(store: Store, projectId: string, documentId: string) {
   const { diagnostics } = await perform(store, projectId, [
     full, call("fold", "manage_context", { operations: [{ op: "fold", ids: ["M01"], title: "前两段", description: "对照玄和车铃的描写。" }] }),
     list, read("MEMORY.md"), index,
-    write("xuan.md", root, [{ id: "fate", text: root, sources: [paragraph(documentId, 1)] }]),
-    read("xuan.md"),
-    write("motif.md", motif + "\n" + independent, [
-      { id: "well", text: motif, sources: [memory("xuan.md", "fate")] },
-      { id: "bell", text: independent, sources: [paragraph(documentId, 2)] }
-    ]), read("motif.md"),
-    write("review.md", advice, [{ id: "spoiler", text: advice, sources: [memory("motif.md", "well")] }]), commit
+    write("xuan.md", root + "\n" + independent, [
+      { text: root, sources: [paragraph(documentId, 1)] },
+      { text: independent, sources: [paragraph(documentId, 2)] }
+    ]), commit
   ], true);
   expect(diagnostics.toolTrace.filter(t => t.outcome !== "ok")).toEqual([]);
 }
 
 describe("evidence for long-term Memory", () => {
-  it("schedules sources before dependent judgments, including pending changes, without leaking prose", async () => {
-    const store = new MemoryStore();
-    const { projectId, documentId } = startProject(store);
-    await seed(store, projectId, documentId);
-    const before = await perform(store, projectId, []);
-    expect(JSON.stringify(before.initial)).not.toContain("memory-review");
-    store.saveDocument(documentId, prose("玄回来了。", "他听见车铃。"), store.getDocument(documentId)!.revision);
-    const h = await perform(store, projectId, [
-      list, read("xuan.md"), full,
-      call("revise", "edit_memory_file", { path: "xuan.md", decision: {
-        action: "revise", id: "fate", text: "玄回来了。", sources: [paragraph(documentId, 1)]
-      } })
-    ]);
-    const queue = { total: 3, next: [
-      { key: "xuan.md#fate", level: 0, dependents: 1 },
-      { key: "motif.md#well", level: 1, dependents: 1 },
-      { key: "review.md#spoiler", level: 2, dependents: 0 }
-    ] };
-    const hint = h.initial.find(m => m.role === "user" && m.content[0].text.includes("memory-review"));
-    if (hint?.role !== "user") throw new Error("missing review queue");
-    expect(JSON.parse(hint.content[0].text)).toMatchObject({ authority: "ai-inference", content: queue });
-    expect(hint.content[0].text).not.toContain(root);
-    expect(h.result("list")).toMatchObject({ reviewQueue: queue });
-    expect(h.result("revise")).toMatchObject({ reviewQueue: { total: 2, next: [
-      { key: "motif.md#well", level: 0 }, { key: "review.md#spoiler", level: 1 }
-    ] } });
-    // The uncommitted correction must not escape the invocation.
-    expect((await perform(store, projectId, [list])).result("list")).toMatchObject({ reviewQueue: queue });
-  });
-
-  it("can preserve a previous interpretation privately, retrieve it separately and clear it across restarts", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "hobbes-history-"));
-    directories.push(dir);
-    const path = join(dir, "project.sqlite");
-    let store = new SqliteStore(path);
-    try {
-      const { projectId, documentId } = startProject(store);
-      await seed(store, projectId, documentId);
-      const reason = "最初的误读说明悬念有效。";
-      const revised = "玄的去向仍然未知。";
-      const change = await perform(store, projectId, [
-        read("xuan.md"), full, call("correct", "edit_memory_file", {
-          path: "xuan.md", decision: { id: "fate", action: "revise", text: revised, keepPrevious: reason, sources: [paragraph(documentId, 1)] }
-        }), commit
-      ]);
-      expect(change.result("commit")).toMatchObject({ status: "committed" });
-      store.close();
-      store = new SqliteStore(path);
-      const history = call("past", "read_memory_file", { path: "xuan.md", historyFor: "fate" });
-      const h = await perform(store, projectId, [
-        read("xuan.md"), history,
-        call("clear", "edit_memory_file", { path: "xuan.md", decision: { action: "clear_history", id: "fate" } }), commit
-      ]);
-      expect(h.result("read-xuan.md")).toMatchObject({ content: revised, historyAvailable: ["fate"] });
-      expect(JSON.stringify(h.result("read-xuan.md"))).not.toContain(root);
-      expect(h.result("past")).toMatchObject({ pastReadings: [{ text: root, reason }], claims: [{ text: revised }] });
-      expect(h.result("commit")).toMatchObject({ status: "committed" });
-      const after = await perform(store, projectId, [history]);
-      expect(after.result("past")).toMatchObject({ content: revised, pastReadings: [] });
-      expect(JSON.stringify(store.getMemoryDirectory(projectId))).not.toContain(reason);
-    } finally { store.close(); }
-  });
-
-  it("can forget one judgment, retain its sibling and propagate the missing reference", async () => {
-    const store = new MemoryStore();
-    const { projectId, documentId } = startProject(store);
-    await seed(store, projectId, documentId);
-    const h = await perform(store, projectId, [
-      read("motif.md"), call("forget", "edit_memory_file", { path: "motif.md", decision: { action: "forget", id: "well" } }),
-      read("review.md"), commit
-    ]);
-    expect(h.result("read-review.md")).toMatchObject({ review: [{ id: "spoiler", reason: "motif.md#well 已移除" }] });
-    const file = store.getMemoryDirectory(projectId).files.find(f => f.path === "motif.md");
-    expect(file?.content.trim()).toBe(independent);
-    expect(file?.claims?.map(c => c.id)).toEqual(["bell"]);
-  });
-
-  it("tracks continuation separately from paragraph movement and requires seeing the end again to confirm", async () => {
-    const store = new MemoryStore();
-    const { projectId, documentId } = startProject(store);
-    const sources = [paragraph(documentId, 1), { kind: "ending" as const }];
-    const ref = [{ id: "fate", text: root, sources }];
-    const firstOnly = call("one", "read_manuscript_range", { documentId, startParagraph: 1, endParagraph: 1 });
-    const h = await perform(store, projectId, [firstOnly, list, read("MEMORY.md"), index, write("unread.md", root, ref),
-      full, write("xuan.md", root + independent, [...ref, { id: "bell", text: independent, sources: [paragraph(documentId, 2)] }]), commit]);
-    expect(h.result("write-unread.md")).toMatchObject({ error: { code: "memory-source-unread" } });
-    const save = (...parts: string[]) => store.saveDocument(documentId, prose(...parts), store.getDocument(documentId)!.revision);
-    save("玄再也没回来。", "那年夏天。", "他听见车铃。");
-    expect((await perform(store, projectId, [read("xuan.md")])).result("read-xuan.md")).toMatchObject({ review: [] });
-    save("玄再也没回来。", "那年夏天。", "他听见车铃。", "水面上有雨点。");
-    const confirm = { path: "xuan.md", decision: { action: "confirm", id: "fate", sources } };
-    const changed = await perform(store, projectId, [read("xuan.md"), firstOnly,
-      call("omit", "edit_memory_file", { path: "xuan.md", decision: { action: "confirm", id: "fate", sources: [paragraph(documentId, 1)] } }),
-      call("early", "edit_memory_file", confirm), full, call("confirm", "edit_memory_file", confirm), commit]);
-    expect(changed.result("read-xuan.md")).toMatchObject({ review: [{ id: "fate", reason: "已有后文或结尾发生变化" }] });
-    expect(changed.result("early")).toMatchObject({ error: { code: "memory-source-unread" } });
-    expect(changed.result("omit")).toMatchObject({ error: { code: "memory-ending-required" } });
-    expect(changed.result("confirm")).toMatchObject({ status: "staged" });
-    expect((await perform(store, projectId, [read("xuan.md")])).result("read-xuan.md")).toMatchObject({ review: [] });
-  });
-
-  it.each(["sqlite", "in-memory"])("follows a moved paragraph and propagates edits only along relevant links (%s)", async kind => {
+  it.each(["sqlite", "in-memory"])("follows a moved paragraph, flags only changed evidence and accepts a normal edit (%s)", async kind => {
     const dir = mkdtempSync(join(tmpdir(), "hobbes-claims-"));
     directories.push(dir);
     const path = join(dir, "project.sqlite");
@@ -201,77 +94,107 @@ describe("evidence for long-term Memory", () => {
       const save = (...parts: string[]) => store.saveDocument(documentId, prose(...parts), store.getDocument(documentId)!.revision);
       save("那年夏天。", "玄再也没回来。", "他听见车铃。");
       const moved = await perform(store, projectId, [read("xuan.md")]);
-      expect(moved.result("read-xuan.md")).toMatchObject({ review: [], claims: [{ sources: [paragraph(documentId, 2)] }] });
+      expect(moved.result("read-xuan.md")).toMatchObject({ claims: [
+        { text: root, sources: [paragraph(documentId, 2)] },
+        { text: independent, sources: [paragraph(documentId, 3)] }
+      ] });
       save("玄再也没回来。", "玄再也没回来。", "他听见车铃。");
       const ambiguous = await perform(store, projectId, [read("xuan.md")]);
-      expect(ambiguous.result("read-xuan.md")).toMatchObject({ review: [{ reason: "原段落有多个匹配位置" }] });
+      expect(ambiguous.result("read-xuan.md")).toMatchObject({ claims: [{ reason: "原段落有多个匹配位置" }, {}] });
+
       save("那年夏天。", "玄已经回来了。", "他听见车铃。");
-      const changed = await perform(store, projectId, [list, read("xuan.md"), read("motif.md"), read("review.md")]);
+      const changed = await perform(store, projectId, [list, read("xuan.md")]);
+      expect(JSON.stringify(changed.initial)).not.toContain("memory-review");
       expect(changed.result("list")).toMatchObject({ files: expect.arrayContaining([
-        expect.objectContaining({ path: "motif.md", needsReview: 1 }), expect.objectContaining({ path: "review.md", needsReview: 1 })
+        expect.objectContaining({ path: "xuan.md", needsReview: 1 })
       ]) });
-      expect(changed.result("read-xuan.md")).toMatchObject({ review: [{ id: "fate" }] });
-      expect(changed.result("read-motif.md")).toMatchObject({ review: [{ id: "well", reason: expect.stringContaining("xuan.md#fate") }] });
-      expect(changed.result("read-review.md")).toMatchObject({ review: [{ id: "spoiler" }] });
+      expect(changed.result("list")).not.toHaveProperty("reviewQueue");
+      expect(changed.result("read-xuan.md")).toMatchObject({ claims: [
+        { text: root, reason: expect.stringContaining("改写或删除") }, { text: independent }
+      ] });
       const panel = new ProjectMemoryService(store).get(projectId);
-      expect(panel.files.find(f => f.path === "motif.md")?.reviewNotes).toMatchObject([
-        { id: "well", sources: ["xuan.md#fate"], reason: expect.stringContaining("需要复核") },
-        { id: "bell", sources: [expect.stringContaining("第 3 段")] }
+      expect(panel.files.find(f => f.path === "xuan.md")?.reviewNotes).toMatchObject([
+        { text: root, reason: expect.stringContaining("改写或删除") },
+        { text: independent, sources: [expect.stringContaining("第 3 段")] }
       ]);
       expect(store.getMemoryDirectory(projectId).files).toEqual(files);
-
       const corrected = "玄回来了。";
       const revised = await perform(store, projectId, [
-        full, read("xuan.md"), write("xuan.md", corrected, [{ id: "fate", text: corrected, sources: [paragraph(documentId, 2)] }]),
-        read("motif.md"), call("edit", "edit_memory_file", { path: "motif.md", edits: [{ oldText: motif, newText: "" }] }),
-        read("review.md"), commit
+        read("xuan.md"), call("range", "read_manuscript_range", { documentId, startParagraph: 2, endParagraph: 2 }),
+        call("edit", "edit_memory_file", { path: "xuan.md", edits: [{ oldText: root, newText: corrected }],
+          claims: [{ text: corrected, sources: [paragraph(documentId, 2)] }] }),
+        call("staged", "read_memory_file", { path: "xuan.md" }), commit
       ]);
-      expect(revised.result("read-motif.md")).toMatchObject({ review: [{ id: "well", reason: expect.stringContaining("已改写") }] });
-      expect(revised.result("read-review.md")).toMatchObject({ review: [{ id: "spoiler", reason: expect.stringContaining("已移除") }] });
       expect(revised.result("commit")).toMatchObject({ status: "committed" });
-      const after = await perform(store, projectId, [read("motif.md"), read("xuan.md"), read("review.md")]);
-      expect(after.result("read-xuan.md")).toMatchObject({ review: [] });
-      expect(after.result("read-motif.md")).toMatchObject({ review: [], claims: [{ id: "bell" }] });
-      expect(after.result("read-review.md")).toMatchObject({ review: [{ id: "spoiler" }] });
-      const directory = store.getMemoryDirectory(projectId);
-      new ProjectMemoryService(store).clear(projectId, directory.generation, directory.files.map(({ path, revision }) => ({ path, revision })));
-      expect(store.getMemoryDirectory(projectId).files.map(f => f.path)).toEqual(["MEMORY.md"]);
-    } finally { store.close(); }
+      const expected = expect.arrayContaining([
+        { text: corrected, sources: [paragraph(documentId, 2)] },
+        { text: independent, sources: [paragraph(documentId, 3)] }
+      ]);
+      expect(revised.result("staged")).toMatchObject({ claims: expected });
+      expect((await perform(store, projectId, [read("xuan.md")])).result("read-xuan.md")).toMatchObject({ claims: expected });
+    } finally {
+      store.close();
+    }
   });
 
-  it("reconfirms an unchanged judgment against the new passage and clears inherited review flags", async () => {
+  it("refreshes an unchanged sentence without retyping the note, and drops removed evidence", async () => {
     const store = new MemoryStore();
     const { projectId, documentId } = startProject(store);
     await seed(store, projectId, documentId);
     store.saveDocument(documentId, prose("玄这一去就是十年。", "他听见车铃。"), store.getDocument(documentId)!.revision);
     const { result } = await perform(store, projectId, [
-      full, read("xuan.md"),
-      call("confirm", "edit_memory_file", { path: "xuan.md", edits: [],
-        claims: [{ id: "fate", text: root, sources: [paragraph(documentId, 1)] }] }), commit
+      full, read("xuan.md"), call("refresh", "edit_memory_file", { path: "xuan.md",
+        claims: [{ text: root, sources: [paragraph(documentId, 1)] }] }), commit
     ]);
     expect(result("commit")).toMatchObject({ status: "committed", changedFiles: ["xuan.md"] });
-    const data = store.getProject(projectId);
-    const check = new MemoryEvidence(data).review(data.memory);
-    for (const path of ["xuan.md", "motif.md", "review.md"]) expect(check(path).review).toEqual([]);
+    const after = await perform(store, projectId, [read("xuan.md"),
+      call("remove", "edit_memory_file", { path: "xuan.md", edits: [{ oldText: root, newText: "" }] }), commit]);
+    expect(after.result("read-xuan.md")).toMatchObject({ claims: [
+      { text: root, sources: [paragraph(documentId, 1)] }, { text: independent }
+    ] });
+    expect(JSON.stringify(after.result("read-xuan.md"))).not.toContain('"reason"');
+    expect(store.getMemoryDirectory(projectId).files.find(f => f.path === "xuan.md")?.claims).toMatchObject([{ text: independent }]);
   });
 
-  it("rejects invented or unread sources, repeated anchors and cycles without damaging earlier writes", async () => {
+  it("rejects unread sources and ambiguous anchors without blocking free notes", async () => {
     const store = new MemoryStore();
     const { projectId, documentId } = startProject(store);
-    const ref = (n: number) => [{ id: "fate", text: root, sources: [paragraph(documentId, n)] }];
+    const ref = (n: number) => [{ text: root, sources: [paragraph(documentId, n)] }];
     const { result } = await perform(store, projectId, [
       call("one", "read_manuscript_range", { documentId, startParagraph: 1, endParagraph: 1 }),
       list, read("MEMORY.md"), index, write("unread.md", root, ref(2)), write("duplicate.md", root + root, ref(1)),
-      write("xuan.md", root, ref(1)), read("xuan.md"),
-      write("motif.md", motif, [{ id: "well", text: motif, sources: [memory("xuan.md", "fate")] }]), read("motif.md"),
-      call("cycle", "write_memory_file", { path: "xuan.md", content: root, claims: [
-        { id: "fate", text: root, sources: [memory("motif.md", "well")] }
-      ] }), commit
+      write("xuan.md", root), commit
     ]);
     expect(result("write-unread.md")).toMatchObject({ error: { code: "memory-source-unread" } });
     expect(result("write-duplicate.md")).toMatchObject({ error: { code: "memory-claim-anchor" } });
-    expect(result("cycle")).toMatchObject({ error: { code: "memory-claim-cycle" } });
-    expect(store.getMemoryDirectory(projectId).files.find(f => f.path === "xuan.md")?.claims?.[0].sources[0].kind).toBe("paragraph");
+    const topic = store.getMemoryDirectory(projectId).files.find(f => f.path === "xuan.md");
+    expect(topic?.content).toBe(root);
+    expect(topic?.claims).toBeUndefined();
+  });
+
+  it("reads V17 notes without exposing old readings as evidence and retains them on refresh", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hobbes-legacy-"));
+    directories.push(dir);
+    const store = new SqliteStore(join(dir, "legacy.sqlite"));
+    try {
+      const { projectId } = startProject(store);
+      const history = [{ text: motif, reason: "早期推测", savedAt: new Date().toISOString() }];
+      store.commitMemoryChanges({ projectId, mode: "migration", expectedGeneration: store.getMemoryDirectory(projectId).generation,
+        changes: [{ operation: "update", path: "MEMORY.md", content: "[玄](xuan.md)", expectedRevision: 1 },
+          { operation: "create", path: "xuan.md", content: root, claims: [
+          { id: "fate", text: root, history, sources: [
+            { kind: "ending", stamp: "a".repeat(64) }, { kind: "memory", path: "other.md", id: "other", stamp: "b".repeat(64) }
+          ] }
+        ] }] });
+      const { result } = await perform(store, projectId, [read("xuan.md"),
+        call("refresh", "edit_memory_file", { path: "xuan.md", claims: [{ text: root, sources: [{ kind: "story" }] }] }), commit]);
+      expect(result("read-xuan.md")).toMatchObject({ claims: [{ text: root, sources: [], reason: expect.stringContaining("旧版") }] });
+      expect(JSON.stringify(result("read-xuan.md"))).not.toContain(motif);
+      expect(store.getMemoryDirectory(projectId).files.find(f => f.path === "xuan.md")?.claims)
+        .toMatchObject([{ history, sources: [{ kind: "story" }] }]);
+    } finally {
+      store.close();
+    }
   });
 
   it("detects story and annotation changes without copying the annotation text into Memory metadata", async () => {
@@ -282,15 +205,16 @@ describe("evidence for long-term Memory", () => {
     } });
     await perform(store, projectId, [call("notes", "read_annotations", {}), list, read("MEMORY.md"), index,
       write("xuan.md", root + motif, [
-        { id: "fate", text: root, sources: [{ kind: "story" }] },
-        { id: "well", text: motif, sources: [{ kind: "annotation", id: note.id }] }
+        { text: root, sources: [{ kind: "story" }] },
+        { text: motif, sources: [{ kind: "annotation", id: note.id }] }
       ]), commit]);
     const data = store.getProject(projectId);
     expect(JSON.stringify(data.memory)).not.toContain("水井用来误导读者");
-    expect(new MemoryEvidence(data).review(data.memory)("xuan.md").claims).toHaveLength(2);
     store.deleteAnnotation(projectId, note.id);
     store.updateStoryInfo({ projectId, title: "湖", description: "改写了结局", expectedRevision: data.storyInfo.revision });
     const { result } = await perform(store, projectId, [read("xuan.md")]);
-    expect(result("read-xuan.md")).toMatchObject({ review: [{ id: "fate" }, { id: "well" }] });
+    expect(result("read-xuan.md")).toMatchObject({ claims: [
+      { text: root, reason: "故事信息已更新" }, { text: motif, reason: "批注已修改或删除" }
+    ] });
   });
 });

@@ -144,8 +144,7 @@ describe("project context contributors", () => {
       PROJECT_CONTEXT_CONTRIBUTOR_IDS.nearby,
       PROJECT_CONTEXT_CONTRIBUTOR_IDS.authorInput,
       PROJECT_CONTEXT_CONTRIBUTOR_IDS.annotations,
-      PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo,
-      PROJECT_CONTEXT_CONTRIBUTOR_IDS.memoryReview
+      PROJECT_CONTEXT_CONTRIBUTOR_IDS.storyInfo
     ]);
 
     const input = {

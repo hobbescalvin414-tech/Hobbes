@@ -14,20 +14,17 @@ export class ProjectMemoryService {
     const directory = this.store.getMemoryDirectory(projectId);
     if (!directory.files.some(file => file.claims?.length)) return directory;
     const snapshot = this.store.getProject(projectId);
-    const inspect = new MemoryEvidence(snapshot).review(directory);
+    const evidence = new MemoryEvidence(snapshot);
     const titles = new Map(snapshot.documents.map(doc => [doc.id, doc.title || "正文"]));
     for (const file of directory.files) {
       if (!file.claims?.length) continue;
-      const { claims, review } = inspect(file.path);
-      file.reviewNotes = claims.map(({ id, sources }) => ({
-        id, reason: review.find(item => item.id === id)?.reason,
+      file.reviewNotes = evidence.review(file.claims).map(({ text, sources, reason }) => ({
+        text, reason,
         sources: sources.map(source => {
           switch (source.kind) {
             case "paragraph": return (titles.get(source.documentId) ?? "已移出的章节") + " · 第 " + source.paragraph + " 段";
             case "story": return "故事信息";
-            case "ending": return "截至当时的正文结尾";
             case "annotation": return "作者批注";
-            case "memory": return source.path + "#" + source.id;
           }
         })
       }));
