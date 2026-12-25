@@ -19,7 +19,8 @@ const task: TaskProfile<object, object> = {
 const project = { projectId: "p", currentDocumentId: "d", currentDocumentRevision: 7 };
 const read = (key: string) => toolCallEvents(key, "read", { key });
 const manage = (id: string, ...operations: unknown[]) => toolCallEvents(id, "manage_context", { operations });
-const fold = (...ids: string[]) => ({ op: "fold", ids, title: "水井意象调查", description: "对照井边动作和时态时展开。" });
+const fold = (...ids: string[]) => ({ op: "fold", ids, title: "水井意象调查", description: "对照井边动作和时态时展开。", summary: "水井多次出现。" });
+const discard = (...ids: string[]) => ({ op: "discard", ids, title: "查重", summary: "重复段落已核对。" });
 const expand = (id: string) => ({ op: "expand", id });
 const evict = (id: string) => ({ op: "evict", id });
 const finish = toolCallEvents("done", "finish", {});
@@ -163,6 +164,64 @@ describe("context folding", () => {
     ] });
     expect(h.data(6)[1].roots.map((item: { id: string }) => item.id)).toEqual(["F02", "F03"]);
     expect(h.data(6)[1].roots[0].children).toBeUndefined();
+  });
+
+  it("keeps only the discard summary, preserving parallel siblings and stable identifiers", async () => {
+    const h = setup([
+      parallel("甲", "乙"), manage("remove", discard("M01")), manage("missing", expand("M01")),
+      manage("summary", expand("F01")), read("丙"), manage("reuse", fold("M02", "M03")),
+      manage("back", expand("M02")), finish
+    ]);
+    const { diagnostics } = await h.start().result;
+    expect(h.data(2)[1].roots).toEqual([expect.objectContaining({
+      id: "F01", summaryOnly: true, summary: discard().summary, childCount: 0, depth: 0
+    })]);
+    expect(h.history(2)).not.toContain("甲原文");
+    expect(h.history(2)).toContain("乙原文");
+    expect(diagnostics.toolTrace.slice(3, 5).map(t => t.outcome)).toEqual(["rejected", "rejected"]);
+    expect(h.history(5)).toContain("[M03]");
+    expect(h.history(7)).toContain("乙原文");
+    expect(h.history(7)).not.toContain("甲原文");
+    expect(h.data(7)[1].roots[0].summary).toBe(discard().summary);
+  });
+
+  it("rejects partial deletion of a shared branch and deletes nested originals atomically", async () => {
+    const h = setup([
+      read("甲"), manage("build", fold("M01"), fold("F01"), fold("M01")),
+      manage("shared", discard("F02")), manage("rollback", discard("F02", "F03"), expand("M01")),
+      manage("check", expand("M01")), manage("all", discard("F02", "F03")),
+      manage("old", expand("F01")), read("乙"), manage("new", fold("M02")), finish
+    ]);
+    const { diagnostics } = await h.start().result;
+    expect(diagnostics.toolTrace.map(t => t.outcome)).toEqual([
+      "ok", "ok", "rejected", "rejected", "ok", "ok", "rejected", "ok", "ok", "ok"
+    ]);
+    expect(h.history(5)).toContain("甲原文");
+    expect(h.history(6)).not.toContain("甲原文");
+    expect(h.data(9)[1].roots.map((r: { id: string }) => r.id)).toEqual(["F04", "F05"]);
+  });
+
+  it("allows automatic discard only for delivered materials and requires a nonempty summary", async () => {
+    for (const op of [discard("M01"), discard("M02"), { ...discard("M01"), summary: " " }]) {
+      const h = setup([read("甲"), read("乙"), manage("plan", op), finish]);
+      simulatePressure(h.provider, 630);
+      await h.start().result;
+      const valid = op.ids[0] === "M01" && op.summary.trim() !== "";
+      expect(h.history(3).includes("甲原文")).toBe(!valid);
+      expect(h.history(3).includes(discard().summary)).toBe(valid);
+      expect(h.history(3)).toContain("乙原文");
+    }
+  });
+
+  it("removes stale recovery entries when discarding after emergency compaction", async () => {
+    const h = setup([read("甲"), read("乙"), manage("bad", evict("M99")), summarize,
+      manage("delete", discard("M01")), manage("check", expand("M01")), finish]);
+    simulatePressure(h.provider, 900);
+    const { diagnostics } = await h.start().result;
+    expect(h.history(5)).not.toContain("甲原文");
+    const previous = h.requests[5].messages.find(m => m.role === "context-summary");
+    expect(JSON.parse(previous!.content[0].text).materialIndex).toEqual([]);
+    expect(diagnostics.toolTrace.at(-2)?.outcome).toBe("rejected");
   });
 
   it("rolls back invalid batches and can restore an ungrouped evicted material", async () => {

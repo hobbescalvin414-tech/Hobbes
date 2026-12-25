@@ -65,7 +65,7 @@ async function perform(store: Store, projectId: string, steps: ProviderEvent[][]
 
 async function seed(store: Store, projectId: string, documentId: string) {
   const { diagnostics } = await perform(store, projectId, [
-    full, call("fold", "manage_context", { operations: [{ op: "fold", ids: ["M01"], title: "前两段", description: "对照玄和车铃的描写。" }] }),
+    full, call("fold", "manage_context", { operations: [{ op: "fold", ids: ["M01"], title: "前两段", description: "对照玄和车铃的描写。", summary: "记录玄与车铃。" }] }),
     list, read("MEMORY.md"), index,
     write("xuan.md", root + "\n" + independent, [
       { text: root, sources: [paragraph(documentId, 1)] },

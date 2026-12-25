@@ -23,6 +23,7 @@ export async function organizeContext(
     "现在只整理本次任务的已读材料。单独调用一次 manage_context，禁止展开、执行其他工具或提交任务。",
     urgent ? "容量已达九成。集中折叠旧材料，尽量降至一半以下，保留关键判断、来源和待核对的问题。" :
       "按主题折叠暂时不用的材料，保留下一步要精读的原文。只提交需要调整的部分。",
+    "自行选择折叠并摘要（fold）或删除并摘要（discard）。只对确定不再需要原文的冗余材料用后者，关键证据和存疑材料保留回读能力。",
     "当前可整理的原文编号为 " + eligible.join("、") + "。"
   ].join("");
   const planRequest: CanonicalRequest = {
