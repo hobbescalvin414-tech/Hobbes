@@ -205,7 +205,10 @@ export class MemoryStore implements Store {
 
   saveCruiseTaskState(state: CruiseTaskState): void {
     this.projectFor(state.projectId);
-    this.cruiseTaskStates.set(`${state.projectId}:${state.taskId}`, structuredClone(state));
+    const key = `${state.projectId}:${state.taskId}`;
+    const next = structuredClone(state);
+    next.baseline ??= this.cruiseTaskStates.get(key)?.baseline;
+    this.cruiseTaskStates.set(key, next);
   }
 
   createDocument(input: { projectId: string; afterDocumentId: string; expectedStructureRevision: number }): ProjectStructureResult {

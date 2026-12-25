@@ -699,5 +699,9 @@ export const migrations: Migration[] = [
   {
     version: 17,
     sql: `ALTER TABLE project_memory_files ADD COLUMN claims_json TEXT;`
+  },
+  {
+    version: 18,
+    sql: `ALTER TABLE project_cruise_task_state ADD COLUMN baseline_json TEXT;`
   }
 ];

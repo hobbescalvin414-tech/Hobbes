@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CruiseController, sourceFingerprint, type CruiseTask } from "../src/app/cruise";
+import { createMemoryMaintenanceCruiseTask, CruiseController, sourceFingerprint, type CruiseTask } from "../src/app/cruise";
+import { cruiseBaseline, cruiseDiff } from "../src/app/cruiseDiff";
+import type { DocumentContent } from "../src/domain/document";
 import { MemoryStore } from "../src/storage/MemoryStore";
 import { SqliteStore } from "../src/storage/SqliteStore";
 import { memoryMaintenanceTask } from "../src/runtime/cruiseTasks";
@@ -31,6 +33,135 @@ class TestClock {
     }
   }
 }
+
+function manuscript(...lines: string[]): DocumentContent {
+  return { schemaVersion: 1, value: { type: "doc", content: lines.map(text => ({
+    type: "paragraph", content: [{ type: "text", text }]
+  })) } };
+}
+
+describe("cruise changes", () => {
+  it("reports net changes at the current paragraph positions and hides discarded chapters", () => {
+    const store = new MemoryStore();
+    const project = store.createProject({ template: "chapters", projectTitle: "湖" });
+    const doc = project.documents[0];
+    const phrase = "很长的开头".repeat(150);
+    doc.content = manuscript("一样", phrase + "旧结尾", "原样", "删除句", "仍然一样");
+    const old = cruiseBaseline(project);
+    old.chapters.push({ id: "trash", title: "废弃章名", revision: 1, paragraphs: ["废弃正文"] });
+    old.annotations.push({ id: "trash-note", documentId: "trash", text: "废弃批注", kind: "author-note", quote: "" });
+    doc.revision++;
+    doc.title = "阴天";
+    doc.content = manuscript("一样", phrase + "新结尾", "原样", "仍然一样", "新增句");
+    project.storyInfo.description = "新增设定";
+    const current = cruiseBaseline(project, old);
+    current.annotations.push({ id: "a", documentId: doc.id, text: "新增意图", kind: "author-intent", quote: "" });
+    const diff = cruiseDiff(old, current);
+    expect(diff).toContain("原第2章已移出正文");
+    expect(diff).not.toMatch(/废弃|仍然一样/);
+    expect(diff).toMatch(/改写 原第2段.*旧结尾.*新结尾/);
+    expect(diff).toContain("删除 原第4段");
+    expect(diff).toContain("新增 现第5段");
+    expect(diff).toContain("新增意图");
+    expect(diff).toContain("新增设定");
+    expect(diff).toContain("阴天");
+    expect(cruiseDiff(current, current)).toContain("无实质变化");
+    store.close();
+  });
+
+  it("bounds large changes and distinguishes a first run from rewriting a chapter", () => {
+    const store = new MemoryStore();
+    const current = cruiseBaseline(store.openProject());
+    const previous = structuredClone(current);
+    expect(cruiseDiff(undefined, current)).toContain("首次巡航");
+    previous.chapters[0].paragraphs = ["开头"];
+    current.chapters[0].revision++;
+    current.chapters[0].paragraphs = Array.from({ length: 700 }, (_, i) => "新增" + i);
+    expect(cruiseDiff(previous, current)).toContain("大幅改动");
+    current.chapters[0].paragraphs.unshift("开头");
+    expect(cruiseDiff(previous, current)).toContain("新增 现第2～701段");
+    current.annotations = Array.from({ length: 500 }, (_, i) => ({
+      id: String(i), documentId: current.chapters[0].id, text: "长".repeat(500), kind: "author-note", quote: ""
+    }));
+    const diff = cruiseDiff(previous, current);
+    expect(diff.length).toBeLessThan(5800);
+    expect(diff).toContain("未全部列出");
+    store.close();
+  });
+
+  it.each(["memory", "sqlite"])("keeps the last successful snapshot across interruption and retries (%s)", async kind => {
+    const store = kind === "memory" ? new MemoryStore() : new SqliteStore(":memory:");
+    try {
+      const project = store.createProject({ template: "single", projectTitle: "湖" });
+      const id = project.project.id, doc = project.documents[0];
+      const clock = new TestClock();
+      const reports: string[] = [];
+      const task: CruiseTask = {
+        id: "test", version: 1, activity: "reading", trackChanges: true, shouldRun: () => true,
+        async run(_, signal, _activity, changes) {
+          reports.push(changes!);
+          if (reports.length === 2) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve()));
+          if (reports.length === 3) return "failed";
+          if (reports.length === 4) return "deferred";
+          return reports.length === 1 ? "no-change" : "succeeded";
+        }
+      };
+      const controller = new CruiseController(store, [task], { pauseMs: 1, cooldownMs: 1, longWorkMs: 1000, maxRunsPerSession: 8 }, clock);
+      await controller.activate(id);
+      await controller.updateSettings(id, "quiet", true);
+      function edit(text: string) {
+        store.saveDocument(doc.id, manuscript(text), store.getProject(id).documents[0].revision);
+        controller.noteSuccessfulSave(id, doc.id);
+      }
+      const state = () => store.getCruiseTaskState(id, task.id);
+      edit("上次稿");
+      clock.advance(2);
+      edit("工作中修改");
+      await vi.waitFor(() => expect(state()?.lastStatus).toBe("no-change"));
+      expect(state()?.baseline?.chapters[0].paragraphs).toEqual(["上次稿"]);
+      clock.advance(2);
+      await controller.cancel();
+      expect(state()?.lastStatus).toBe("cancelled");
+      expect(reports[1]).toContain("工作中修改");
+      for (const status of ["failed", "deferred", "succeeded"]) {
+        edit("重试稿" + status);
+        clock.advance(2);
+        await vi.waitFor(() => expect(state()?.lastStatus).toBe(status));
+        expect(reports.at(-1)).toContain("上次稿");
+        expect(reports.at(-1)).toContain("重试稿" + status);
+      }
+      expect(state()?.baseline?.chapters[0].paragraphs).toEqual(["重试稿succeeded"]);
+    } finally { store.close(); }
+  });
+
+  it("delivers the saved diff in the first model request after reopening SQLite", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "hobbes-cruise-")), "project.sqlite");
+    const first = new SqliteStore(path);
+    const project = first.createProject({ template: "single", projectTitle: "湖" });
+    const id = project.project.id, doc = project.documents[0];
+    first.saveDocument(doc.id, manuscript("玄离开了"), doc.revision);
+    first.saveCruiseTaskState({ projectId: id, taskId: memoryMaintenanceTask.id, taskVersion: 7,
+      lastStatus: "succeeded", baseline: cruiseBaseline(first.getProject(id)) });
+    first.close();
+    const store = new SqliteStore(path);
+    try {
+      const provider = new FakeProvider([toolCallEvents("done", "finish_memory_maintenance", {})]);
+      const runtime = new AgentRuntime({ provider, executionJournal: store, tools: [],
+        contextContributors: createProjectContextContributors(createStoreProjectReader(store)) });
+      const task = createMemoryMaintenanceCruiseTask(runtime, new MemoryService(store));
+      const clock = new TestClock();
+      const controller = new CruiseController(store, [task], { pauseMs: 1, cooldownMs: 1, longWorkMs: 1000, maxRunsPerSession: 1 }, clock);
+      await controller.activate(id);
+      await controller.updateSettings(id, "quiet", true);
+      store.saveDocument(doc.id, manuscript("玄回来了"), store.getProject(id).documents[0].revision);
+      controller.noteSuccessfulSave(id, doc.id);
+      clock.advance(2);
+      await vi.waitFor(() => expect(store.getCruiseTaskState(id, task.id)?.lastStatus).toBe("no-change"));
+      const input = JSON.stringify(provider.requests[0].messages);
+      expect(input).toMatch(/旧稿.*玄离开了.*新稿.*玄回来了/);
+    } finally { store.close(); }
+  });
+});
 
 describe("cruising foundation", () => {
   it.each(["memory", "sqlite"])("checks active-project recovery without loading content using %s", (kind) => {
@@ -308,7 +439,6 @@ describe("cruising foundation", () => {
       contextContributors: createProjectContextContributors(reader),
       executionJournal: new MemoryExecutionJournal()
     });
-    const { createMemoryMaintenanceCruiseTask } = await import("../src/app/cruise");
     const result = await createMemoryMaintenanceCruiseTask(runtime, memory).run(project, new AbortController().signal, () => undefined);
     expect(result).toBe("succeeded");
     const files = store.getMemoryDirectory(project.project.id).files;
@@ -336,7 +466,6 @@ describe("cruising foundation", () => {
       contextContributors: createProjectContextContributors(reader),
       executionJournal: new MemoryExecutionJournal()
     });
-    const { createMemoryMaintenanceCruiseTask } = await import("../src/app/cruise");
     await expect(createMemoryMaintenanceCruiseTask(runtime, memory).run(project, new AbortController().signal, () => undefined)).resolves.toBe("failed");
     expect(() => memory.hasAnyStaged("missing", project.project.id)).toThrow("没有可用的 Memory workspace");
     expect(store.getMemoryDirectory(project.project.id).files).toEqual(project.memory.files);

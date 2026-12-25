@@ -17,7 +17,8 @@ export const PROJECT_CONTEXT_CONTRIBUTOR_IDS = {
   nearby: "GenerousNearbyManuscriptContext",
   authorInput: "CurrentAuthorInputContext",
   annotations: "AuthorAnnotationsContext",
-  storyInfo: "StoryInfoContext"
+  storyInfo: "StoryInfoContext",
+  cruiseChanges: "CruiseChangesContext"
 } as const;
 
 export function createProjectContextContributors(reader: ProjectContextReader): ContextContributor[] {
@@ -83,7 +84,14 @@ export function createProjectContextContributors(reader: ProjectContextReader): 
         authority: "author-story-info",
         sourceVersions: [{ source: "story-info", id: project.projectId, revision: data.storyInfo.revision }]
       }];
-    })
+    }),
+    {
+      id: PROJECT_CONTEXT_CONTRIBUTOR_IDS.cruiseChanges, version: "1",
+      async contribute(input) {
+        const changes = stringField(input, "changes");
+        return changes ? [{ kind: "巡航改动", content: changes, authority: "ai-inference" }] : [];
+      }
+    }
   ];
 }
 

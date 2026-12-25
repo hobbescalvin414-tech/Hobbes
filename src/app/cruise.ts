@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { CruiseMode, CruiseState, CruiseStatus, CruiseStatusView, CruiseTaskState } from "../domain/cruise";
+import type { CruiseBaseline, CruiseMode, CruiseState, CruiseStatus, CruiseStatusView, CruiseTaskState } from "../domain/cruise";
+import { cruiseBaseline, cruiseDiff } from "./cruiseDiff";
 import type { ProjectData } from "../domain/project";
 import { maintenanceTask, memoryMaintenanceTask } from "../runtime/cruiseTasks";
 import type { GraphPlan, GraphService } from "./graphService";
@@ -27,7 +28,8 @@ export type CruiseTask = {
   version: number;
   activity: CruiseStatusView["activity"];
   shouldRun(project: ProjectData, lastRun?: CruiseTaskState): boolean;
-  run(project: ProjectData, signal: AbortSignal, onActivity: (event: RuntimeActivityEvent) => void): Promise<"succeeded" | "no-change" | "deferred" | "failed">;
+  trackChanges?: boolean;
+  run(project: ProjectData, signal: AbortSignal, onActivity: (event: RuntimeActivityEvent) => void, changes?: string): Promise<"succeeded" | "no-change" | "deferred" | "failed">;
 };
 
 type Timing = {
@@ -252,12 +254,18 @@ export class CruiseController {
       return;
     }
     const project = this.store.getProject(projectId);
-    const task = this.tasks.find((candidate) => candidate.shouldRun(project, this.store.getCruiseTaskState(projectId, candidate.id)));
+    let previous: CruiseTaskState | undefined;
+    const task = this.tasks.find(candidate => {
+      previous = this.store.getCruiseTaskState(projectId, candidate.id);
+      return candidate.shouldRun(project, previous);
+    });
     if (!task) {
       this.log(projectId, "scheduler.no-task", "没有需要执行的巡航任务");
       this.saveState(projectId, "idle");
       return;
     }
+    const baseline = task.trackChanges ? cruiseBaseline(project, previous?.baseline) : undefined;
+    const changes = baseline && cruiseDiff(previous?.baseline, baseline);
     const startedAt = new Date(this.clock.now()).toISOString();
     this.store.saveCruiseState({ ...state, lastStatus: "running", lastStartedAt: startedAt, sessionRunCount: state.sessionRunCount + 1 });
     this.store.saveCruiseTaskState({ projectId, taskId: task.id, taskVersion: task.version, lastStatus: "running", lastStartedAt: startedAt });
@@ -268,10 +276,11 @@ export class CruiseController {
     const promise = task.run(project, controller.signal, (event) => {
       if (event.type === "invocation/started") runtimeInvocationId = event.invocationId;
       this.projectRuntimeActivity(projectId, event);
-    });
-    const done = promise.then((status) => this.complete(project, task, status, runtimeInvocationId)).catch((cause) => {
+    }, changes);
+    const done = promise.then(status => this.complete(project, task, controller.signal.aborted ? "cancelled" : status,
+      startedAt, runtimeInvocationId, baseline)).catch((cause) => {
       const cancelled = controller.signal.aborted || (cause instanceof Error && cause.message.toLowerCase().includes("cancel"));
-      this.complete(project, task, cancelled ? "cancelled" : "failed", runtimeInvocationId);
+      this.complete(project, task, cancelled ? "cancelled" : "failed", startedAt, runtimeInvocationId);
     }).finally(() => {
       if (this.running?.done === done) this.running = null;
       this.clearLongTimer();
@@ -284,13 +293,14 @@ export class CruiseController {
     await done;
   }
 
-  private complete(project: ProjectData, task: CruiseTask, status: CruiseStatus, invocationId?: string): void {
+  private complete(project: ProjectData, task: CruiseTask, status: CruiseStatus, startedAt: string, invocationId?: string, baseline?: CruiseBaseline): void {
     const completedAt = new Date(this.clock.now()).toISOString();
-    const fingerprint = sourceFingerprint(project);
+    const success = status === "succeeded" || status === "no-change";
     this.store.saveCruiseTaskState({
       projectId: project.project.id, taskId: task.id, taskVersion: task.version,
-      lastSourceFingerprint: status === "succeeded" || status === "no-change" ? fingerprint : undefined,
-      lastStatus: status, lastStartedAt: this.store.getCruiseTaskState(project.project.id, task.id)?.lastStartedAt, lastCompletedAt: completedAt
+      lastSourceFingerprint: success ? sourceFingerprint(project) : undefined,
+      baseline: success ? baseline : undefined,
+      lastStatus: status, lastStartedAt: startedAt, lastCompletedAt: completedAt
     });
     const state = this.store.getCruiseState(project.project.id);
     const intervalMs = this.timing.cooldownMs ?? this.store.getCruiseSettings(project.project.id).intervalMinutes * 60_000;
@@ -375,6 +385,7 @@ export function createMemoryMaintenanceCruiseTask(runtime: Runtime, memory: Memo
   const version = Number(memoryMaintenanceTask.version);
   return {
     id: memoryMaintenanceTask.id,
+    trackChanges: true,
     version,
     activity: "reading",
     shouldRun(project, lastRun) {
@@ -384,13 +395,13 @@ export function createMemoryMaintenanceCruiseTask(runtime: Runtime, memory: Memo
       if (plan?.skipped && lastRun?.lastStatus === "failed") return false;
       return lastRun?.taskVersion !== version || lastRun.lastSourceFingerprint !== fingerprint;
     },
-    async run(project, signal, onActivity) {
+    async run(project, signal, onActivity, changes) {
       const projectId = project.project.id;
       const fingerprint = sourceFingerprint(project);
       const plan = graphs?.cruisePlan(projectId, fingerprint);
       for (const kind of plan?.missing ?? []) graphs?.recordAttempt(projectId, kind, fingerprint);
       try {
-        return await maintain(runtime, memory, graphs, project, signal, onActivity, plan);
+        return await maintain(runtime, memory, graphs, project, signal, onActivity, plan, undefined, changes);
       } finally {
         if (signal.aborted) {
           for (const kind of plan?.missing ?? []) graphs?.recordAttempt(projectId, kind);
@@ -410,14 +421,14 @@ export async function runMaintenance(
 
 async function maintain(
   runtime: Runtime, memory: MemoryService, graphs: GraphService | undefined, project: ProjectData,
-  signal: AbortSignal, onActivity?: Activity, plan?: GraphPlan, input?: MaintenanceInput
+  signal: AbortSignal, onActivity?: Activity, plan?: GraphPlan, input?: MaintenanceInput, changes?: string
 ): ReturnType<CruiseTask["run"]> {
   signal.throwIfAborted();
   const projectId = project.project.id;
   const current = project.documents[0];
   if (!current) return "no-change";
   const task = plan ? maintenanceTask(plan) : memoryMaintenanceTask;
-  const handle = runtime.start(task, input?.guidance ? { guidance: input.guidance } : {}, {
+  const handle = runtime.start(task, input?.guidance ? { guidance: input.guidance } : changes ? { changes } : {}, {
     projectId, currentDocumentId: current.id, currentDocumentRevision: current.revision,
     structureRevision: project.project.structureRevision, snapshot: project
   });
@@ -450,7 +461,7 @@ export function sourceFingerprint(project: ProjectData): string {
     structureRevision: project.project.structureRevision,
     storyInfo: [project.storyInfo.revision, project.storyInfo.title, project.storyInfo.description],
     documents: project.documents.map((document) => [document.id, document.revision, document.title, document.order]),
-    annotations: project.annotations.map((annotation) => [annotation.id, annotation.documentId, annotation.text, annotation.anchor]),
+    annotations: project.annotations.map((annotation) => [annotation.id, annotation.documentId, annotation.kind, annotation.text, annotation.anchor]),
   })).digest("hex");
 }
 

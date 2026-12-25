@@ -560,11 +560,13 @@ export class SqliteStore implements Store, RuntimePersistence {
     const row = this.database.prepare("SELECT * FROM project_cruise_task_state WHERE project_id = ? AND task_id = ?")
       .get(projectId, taskId) as {
         task_version: number; last_source_fingerprint: string | null; last_status: CruiseStatus;
+        baseline_json: string | null;
         last_started_at: string | null; last_completed_at: string | null;
       } | undefined;
     return row ? {
       projectId, taskId, taskVersion: row.task_version,
       lastSourceFingerprint: row.last_source_fingerprint ?? undefined,
+      baseline: row.baseline_json ? JSON.parse(row.baseline_json) : undefined,
       lastStatus: row.last_status,
       lastStartedAt: row.last_started_at ?? undefined,
       lastCompletedAt: row.last_completed_at ?? undefined
@@ -575,15 +577,17 @@ export class SqliteStore implements Store, RuntimePersistence {
     this.assertProject(state.projectId);
     this.database.prepare(
       `INSERT INTO project_cruise_task_state
-       (project_id, task_id, task_version, last_source_fingerprint, last_status, last_started_at, last_completed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+       (project_id, task_id, task_version, last_source_fingerprint, last_status, last_started_at, last_completed_at, baseline_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(project_id, task_id) DO UPDATE SET
          task_version = excluded.task_version,
          last_source_fingerprint = excluded.last_source_fingerprint,
+         baseline_json = COALESCE(excluded.baseline_json, project_cruise_task_state.baseline_json),
          last_status = excluded.last_status,
          last_started_at = excluded.last_started_at,
          last_completed_at = excluded.last_completed_at`
-    ).run(state.projectId, state.taskId, state.taskVersion, state.lastSourceFingerprint ?? null, state.lastStatus, state.lastStartedAt ?? null, state.lastCompletedAt ?? null);
+    ).run(state.projectId, state.taskId, state.taskVersion, state.lastSourceFingerprint ?? null, state.lastStatus,
+      state.lastStartedAt ?? null, state.lastCompletedAt ?? null, state.baseline ? JSON.stringify(state.baseline) : null);
   }
 
   listReviewReports(projectId: string): ReviewReport[] { return this.reviewReports.listReviewReports(projectId); }

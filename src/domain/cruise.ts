@@ -35,11 +35,18 @@ export type CruiseState = {
   sessionRunCount: number;
 };
 
+export type CruiseBaseline = {
+  chapters: { id: string; title: string; revision: number; paragraphs: string[] }[];
+  story: { title: string; description: string };
+  annotations: { id: string; documentId: string; text: string; quote: string; kind: string }[];
+};
+
 export type CruiseTaskState = {
   projectId: string;
   taskId: string;
   taskVersion: number;
   lastSourceFingerprint?: string;
+  baseline?: CruiseBaseline;
   lastStatus: CruiseStatus;
   lastStartedAt?: string;
   lastCompletedAt?: string;
