@@ -328,7 +328,7 @@
     animation: tiger-tuck var(--hop) infinite;
   }
   .is-live .tiger-tail {
-    animation: tiger-flick var(--hop) infinite;
+    animation: tiger-settle var(--hop) infinite;
   }
   .is-live .tiger-shadow {
     animation: tiger-shade var(--hop) infinite;
@@ -420,25 +420,15 @@
     transform: rotate(10deg);
   }
 }
-@keyframes tiger-flick {
+@keyframes tiger-settle {
   0%,
+  62%,
+  82%,
   100% {
     transform: none;
   }
-  16% {
-    transform: rotate(-9deg);
-  }
-  34% {
-    transform: rotate(11deg);
-  }
-  56% {
-    transform: rotate(-18deg);
-  }
   70% {
-    transform: rotate(-30deg);
-  }
-  86% {
-    transform: rotate(3deg);
+    transform: rotate(-3deg);
   }
 }
 @keyframes tiger-shade {
