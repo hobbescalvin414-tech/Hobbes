@@ -120,6 +120,8 @@ export class ContextWorkspace {
       const input = m.call.parsedInput;
       const query = m.result.toolName === "search_manuscript" && input && typeof input === "object"
         && "query" in input && typeof input.query === "string" ? input.query.trim() : "";
+      const terms = query && input && typeof input==="object" && "relatedTerms" in input && Array.isArray(input.relatedTerms)
+        ? input.relatedTerms.filter((s):s is string=>typeof s==="string" && s.length>=2) : [];
       const items = value.items.map(item => {
         if (!item || typeof item !== "object" || Array.isArray(item)) return item;
         if (typeof item.startParagraph !== "number" || typeof item.endParagraph !== "number" ||
@@ -161,6 +163,25 @@ export class ContextWorkspace {
         changed = true;
         return { ...item, text: display.join(""), relatedMaterials: Object.fromEntries(references) };
       });
+      // A failed verbatim search may still locate a relevant folder. Restrict it
+      // to the exact document revisions checked by this search, even with no hits.
+      if (direct && query && Array.isArray(value.sourceVersions)) {
+        const allowed = new Set(value.sourceVersions.flatMap(v=>v && typeof v==="object" && !Array.isArray(v) &&
+          v.source==="manuscript" ? [JSON.stringify([v.id,v.revision])] : []));
+        const words = [query,...terms,...query.split(/[\s，。！？、,;]+/u)].filter(w=>w.length>=2);
+        for (const range of ranges) {
+          if (hints.size>=3) break;
+          if (!allowed.has(JSON.stringify([range.documentId,range.revision]))) continue;
+          for (const path of paths(range.id)) {
+            if (hints.has(path)) continue;
+            const folder = view.folders.get(path.split("/").at(-1)!)!;
+            const label = [folder.title,folder.description,folder.summary].join(" ").toLowerCase();
+            const word = words.find(w=>label.includes(w.toLowerCase()));
+            if (word) hints.set(path,{path,title:folder.title,reason:"目录提及相关词“"+word.slice(0,40)+"”"});
+            if (hints.size>=3) break;
+          }
+        }
+      }
       if (direct) native.set(m.result.id, { ...m.result, content: [
         { type: "text", text: "[" + m.id + "]" },
         ...m.result.content.map(b => b.type === "json" && (changed || hints.size)

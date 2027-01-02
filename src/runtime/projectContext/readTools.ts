@@ -37,8 +37,9 @@ const rangeInput = defineSchema("2", z.object({
   startParagraph: z.number().int().positive(),
   endParagraph: z.number().int().positive()
 }).strict());
-const searchInput = defineSchema("1", z.object({
+const searchInput = defineSchema("2", z.object({
   query: z.string().min(1).max(5_000),
+  relatedTerms:z.array(z.string().trim().min(2).max(40)).max(4).optional(),
   documentIds: z.array(z.string().min(1)).max(1_000).optional(),
   cursor: z.string().min(1).optional(),
   limit: z.number().int().positive().max(1_000).optional(),
@@ -224,7 +225,7 @@ function rangeTool(reader: ProjectContextReader): ToolDefinition<unknown, unknow
 }
 
 function searchTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {
-  return readTool("search_manuscript", "搜索正文，并返回有界的前后文。", searchInput, async (raw, context) => {
+  return readTool("search_manuscript", "query 逐字搜索正文，返回有界的前后文。可用 relatedTerms 补充同义说法或主题词，仅查本任务已读目录，不扩大原文范围。", searchInput, async (raw, context) => {
     const input = searchInput.parse(raw);
     const data = readProject(reader, context.project);
     const selected = selectDocuments(data, input.documentIds);

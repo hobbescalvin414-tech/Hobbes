@@ -55,6 +55,16 @@ function session(responses: ProviderEvent[][], contextMode: "classic" | "folding
 }
 
 describe("reusing numbered paragraphs in actual working requests", () => {
+  it("uses related terms for a folder lead even when literal search has no hit",async()=>{
+    const search = (id:string,doc:string)=>toolCallEvents(id,"search_manuscript",{
+      query:"再也无法相见",relatedTerms:["离别"],documentIds:[doc]
+    });
+    const h=session([read("a"),folders(false),search("missing",a.id),search("other",b.id)]);
+    await h.run();
+    expect(h.result("missing")).toContain("目录提及相关词");
+    expect(h.result("missing")).not.toContain("时态");
+    expect(h.result("other")).not.toContain("relatedFolders");
+  });
   it("suggests only relevant folders without replacing the search result or making hits citable", async () => {
     const search = (id: string, doc: string) => toolCallEvents(id, "search_manuscript", {
       query: "再也见不到她", documentIds: [doc], contextBeforeChars: 0, contextAfterChars: 0
