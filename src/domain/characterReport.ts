@@ -73,9 +73,16 @@ export function characterSnapshot(data: ProjectData, until?: CharacterRequest["u
 export function verifyCharacterEvent(event: CharacterEvent, delivered: ReadonlyMap<number, CharacterPiece>) {
   const piece = delivered.get(event.piece);
   if (!piece || event.learned < event.happened) return;
-  const index = piece.text.indexOf(event.quote);
+  let index = piece.text.indexOf(event.quote);
   if (index < 0 || index !== piece.text.lastIndexOf(event.quote)) return;
-  return { ...event, chapter: piece.chapter, paragraph: piece.paragraph, offset: piece.offset + [...piece.text.slice(0, index)].length };
+  // Keep an explicit negation attached to the same actor's next action.
+  // Never expand to another sentence, an object, or a narrator's explanation.
+  const before = piece.text.slice(0, index);
+  const clause = before.split(/[。！？\n]/u).at(-1) ?? "";
+  if (event.kind === "action" && /^(?:她|他|我|它)(?:没有|没|未曾|并未|未)[\p{Script=Han}]{1,3}，$/u.test(clause)
+    && !/知|觉|想|料|发现|意识/u.test(clause)) index -= clause.length;
+  const quote = piece.text.slice(index, piece.text.indexOf(event.quote) + event.quote.length);
+  return { ...event, quote, chapter: piece.chapter, paragraph: piece.paragraph, offset: piece.offset + [...piece.text.slice(0, index)].length };
 }
 export type LocatedEvent = NonNullable<ReturnType<typeof verifyCharacterEvent>>;
 

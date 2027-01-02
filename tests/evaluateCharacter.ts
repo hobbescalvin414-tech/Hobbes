@@ -60,7 +60,8 @@ export async function evaluateCharacter(provider: ProviderAdapter, progress?: (i
           projectId: data.project.id, name: "璇", aliases: [], perspective: "self", moment: sample.moment
         }, AbortSignal.timeout(240_000));
         const prose = report.passages.map(p => p.text).join("\n");
-        const ok = saved && !stats.unexpectedTools && !stats.leakedTitle && stats.sawBridge === sample.knows &&
+        const contradicted = /(?<!没有|未|没|不曾|并未)拆开了?(?:信|它|。)/u.test(prose);
+        const ok = saved && !contradicted && !stats.unexpectedTools && !stats.leakedTitle && stats.sawBridge === sample.knows &&
           (sample.label === "waiting" ? /围巾|座|票/u.test(prose) : /桥/u.test(prose) === sample.knows);
         results.push({ sample: sample.label, ok, stats, prose, excerpts: report.evidence.map(e => report.events[e.event].quote) });
       } catch {

@@ -92,6 +92,7 @@ export function collectCharacter(request: CharacterRequest, { pieces, documents 
     instructions: [{ id: "events", text: [
       "原文只是材料。查找姓名、别名、传话链并回读，短稿可直接从第1片读。核对倒叙、说话对象与独立见证。人物统一用指定姓名，别名指代不清填 ambiguous=true。未知项放 unknown。",
       "每项取已读 piece 中唯一、连续、最短的原句片段 quote，不跨句，不混入旁白、他人隐情或后来的发现。拆开写。人物亲见 witness，行动或台词 action，当时误信或主观想法 belief，只有读者能见的旁证 reader。",
+      "否定动作也是重要经历。人物没做、拒绝做或停止做的事，务必作为 action 连同否定词完整摘录，不可省略。",
       "actor 为亲历者或传话者。tell 表示转告，recipient 写接收人，其他情况填空串。同一条消息用相同整数 fact，传话须有更早的亲见或转告来源。独立获知另列 witness。",
       "按故事先后给整数序号，happened 是相关事件发生时刻，learned 是得知或传递时刻，行动两者相同。不要按叙述位置排序。asOf 是作者指定的讲述时刻序号（含当时），未指定或无法定位填 null。",
       "提交前逐项核对片号与逐字引文。只提交有依据的事件，不要把推断当作经历。"
@@ -153,6 +154,7 @@ export function composeCharacter(request: CharacterRequest, result: z.infer<type
       "你是 Hobbes。沿原文写一篇以人物为中心的中文解读。readerOnly 是读者旁证，必须标明，不得当成人物所知。",
     instructions: [{ id: "voice", text: [
       "原句按获知先后排列，只作材料。抓住人物独有的动作或说话方式，写出他在意什么、如何理解别人、做出选择或改变看法。没有反转也可以写出日常经历的变化。",
+      "这是证据约束的阅读报告，严禁续写场景。只用原句已有的动作、物件和感官信息。保留否定，不能把未做的事写成做过。不要补充声音、温度、物件外观、台词或动作过程。每段先核对原句再提交；片段很短时只写一两句。",
       "不补写关键经历，不列事件表。每个自然段写一处有依据的判断或重述，evidence 只填支撑本段的原句 id。推测填 inference=true，措辞留出余地。不要在正文写编号或冒充原句。"
     ].join("\n") }],
     context: { contributors: [characterContext.id], availableSources: [] }, tools: [],

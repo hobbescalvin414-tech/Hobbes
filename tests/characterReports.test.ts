@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CharacterReports } from "../src/app/characterReports";
-import { characterSnapshot, traceCharacter, type CharacterEvent, type CharacterRequest, type LocatedEvent } from "../src/domain/characterReport";
+import { characterSnapshot, traceCharacter, verifyCharacterEvent, type CharacterEvent, type CharacterRequest, type LocatedEvent } from "../src/domain/characterReport";
 import { AgentRuntime, FakeProvider, MemoryExecutionJournal, toolCallEvents as call } from "../src/runtime";
 import { characterContext, collectCharacter, composeCharacter } from "../src/runtime/characterTasks";
 import { SqliteStore } from "../src/storage/SqliteStore";
@@ -54,6 +54,13 @@ function setup(responses: ProviderEvent[][]) {
 }
 
 describe("character reports", () => {
+  it("keeps a negated action without appending the narrator's hidden explanation", () => {
+    const quote = "拿茶杯把它压平";
+    const piece = { piece: 2, chapter: 1, paragraph: 1, offset: 0, text: letter + "她没有拆，" + quote + "。" + hidden };
+    const verified = verifyCharacterEvent({ ...events[1], quote }, new Map([[2, piece]]));
+    expect(verified?.quote).toBe("她没有拆，拿茶杯把它压平");
+    expect(verified?.offset).toBe(letter.length);
+  });
   it("sends only authorized text to extraction and only known excerpts to a fresh narrator, even with flashbacks", async () => {
     const { request, provider, service, store, data } = setup([read, extract(1), submit, read, extract(3), submit]);
     const first = await service.start(request, new AbortController().signal);
