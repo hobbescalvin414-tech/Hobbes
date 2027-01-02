@@ -25,6 +25,7 @@ export const librarySearch = z.strictObject({
 export const libraryRead = locator.extend({ paragraph: position, length: position.max(8).optional() });
 export const libraryAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("list") }),
+  z.strictObject({ action:z.literal("semantic"), enabled:z.boolean(), provider:id.optional() }),
   z.strictObject({ action: z.literal("preview"), replace: locator.optional() }),
   z.strictObject({ action: z.literal("confirm"), token: id, fields: bookFields }),
   z.strictObject({ action: z.literal("cancel") }),
@@ -46,8 +47,8 @@ export type SearchPage = {
   hits: { book: Book; paragraph: number; snippet: string; match: "text" | "semantic" }[];
   next?: number; degraded?: boolean
 };
-export type Catalogue = { books: Book[]; indexed: string[]; canIndex: boolean };
+export type Catalogue = { books: Book[]; indexed: string[]; canIndex: boolean; provider?:string; service?:string; enabled?:boolean };
 export type LibraryResponse = {
   list: Catalogue; preview: Preview | null; search: SearchPage; read: Passage[];
-  cancel: void; index: void; confirm: Book; remove: void
+  cancel: void; index: void; confirm: Book; remove: void; semantic: Catalogue
 };

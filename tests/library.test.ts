@@ -79,6 +79,9 @@ it("merges synthetic semantic candidates, degrades to text, cancels and invalida
   const embed = vi.fn(async (texts: string[]) => texts.map(t => /tinte|声音/.test(t) ? [1, 0] : [0, 1]));
   library = new Library(store.db, { model: "synthetic", embed });
   const a = await add();
+  expect(library.list(projectId).enabled).toBe(false);
+  await expect(library.index(projectId,a,signal,()=>{})).rejects.toThrow("未启用");
+  library.setSemantic(projectId,true,"synthetic");
   const query = "通过声音表现人物的缺席";
   expect((await library.search(projectId, { query }, signal, true)).hits).toEqual([]);
   expect(embed).not.toHaveBeenCalled();
@@ -93,6 +96,27 @@ it("merges synthetic semantic candidates, degrades to text, cancels and invalida
   expect(await library.search(projectId, { query: "tinte" }, signal, true)).toMatchObject({ degraded: true, hits: [{ paragraph: 2 }] });
   await expect(library.index(projectId, a, signal, () => library.remove(projectId, a))).rejects.toThrow("重新选择");
   expect(store.db.prepare("SELECT * FROM library_vectors").all()).toEqual([]);
+});
+
+it("persists opt-in per project and stops in-flight embedding without losing text lookup",async()=>{
+  const other = store.createProject({ template:"single",projectTitle:"另一本" }).project.id;
+  let request: AbortSignal | undefined;
+  const service = {model:"local",embed:async(texts:string[],signal:AbortSignal)=>{
+    request = signal;
+    return texts.map(()=>[1,0]);
+  }};
+  library = new Library(store.db,service);
+  const a = await add();
+  library.setSemantic(projectId,true,service.model);
+  expect(new Library(store.db,service).list(projectId).enabled).toBe(true);
+  expect(library.list(other).enabled).toBe(false);
+  const job = library.index(projectId,a,signal,()=>{});
+  library.setSemantic(projectId,false);
+  expect(request?.aborted).toBe(true);
+  await expect(job).rejects.toThrow();
+  expect((await library.search(projectId,{query:"tinte"},signal,true)).hits[0].match).toBe("text");
+  expect(library.list(projectId).indexed).toEqual([]);
+  expect(()=>library.setSemantic(projectId,true,"stale")).toThrow();
 });
 
 function setup(responses: ProviderEvent[][]) {
@@ -157,6 +181,7 @@ it.skipIf(process.env.HOBBES_EVALUATE_LIBRARY !== "1")("compares Chinese prompts
   const model = configuredEmbedding();
   if (!model) throw new Error("Configure embeddings to run this evaluation");
   library = new Library(store.db, model);
+  library.setSemantic(projectId,true,model.model);
   const a = await add([
     "Le jardinier rangea les graines de tomate dans une boîte.",
     "La cloche du vélo de son fils ne sonnait plus dans la cour. Elle tendait encore l'oreille, seule à la table.",

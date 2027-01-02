@@ -5,7 +5,8 @@ import { migrations } from "./migrations";
 
 export function runSqliteMigrations(database: DatabaseSync, path: string): void {
   const version = Number(database.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-  if (version > 18 && (version !== 24 || !database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='author_profiles'").get())) {
+  const hasTable = (name:string) => database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  if (version > 18 && (version < 24 || version > 25 || !hasTable("author_profiles") || (version===25 && !hasTable("semantic_settings")))) {
     throw new Error("无法打开试验版或更新版本的项目库，请使用对应版本或独立数据目录。");
   }
   database.exec("PRAGMA journal_mode = WAL;");

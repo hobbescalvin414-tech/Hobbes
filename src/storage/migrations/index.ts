@@ -721,5 +721,12 @@ export const migrations: Migration[] = [
         created_at TEXT NOT NULL, report_json TEXT NOT NULL);
       CREATE INDEX character_reports_history ON character_reports(project_id,created_at DESC);
     `
+  },
+  {
+    version: 25,
+    sql: `CREATE TABLE semantic_settings (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL, pending TEXT
+    );`
   }
 ];

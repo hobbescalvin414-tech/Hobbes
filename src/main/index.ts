@@ -1,7 +1,6 @@
 import { app, BrowserWindow, powerMonitor, dialog, shell } from "electron";
 import { join } from "node:path";
 import { Library } from "../app/library";
-import { configuredEmbedding } from "../app/embedding";
 import { CharacterReports } from "../app/characterReports";
 import { characterContext } from "../runtime/characterTasks";
 import { RuntimeReviewService } from "../app/runtimeReview";
@@ -89,7 +88,8 @@ app.whenReady().then(async () => {
   powerMonitor.on("resume", () => cruise.setSystemBlock("suspended", false));
   powerMonitor.on("unlock-screen", () => cruise.setSystemBlock("locked", false));
   let lastExport: string | undefined;
-  const library = new Library(store.db, configuredEmbedding());
+  const library = new Library(store.db, modelSettings.embedding());
+  modelSettings.subscribe(()=>library.setEmbedding(modelSettings.embedding()));
   const services = {
     library,
     writingHistory, profiles,

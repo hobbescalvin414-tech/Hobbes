@@ -58,13 +58,41 @@ const rows = `FROM library_books b JOIN projects p ON p.id=b.project_id
   WHERE p.deleted_at IS NULL AND p.id=?`;
 
 export class Library {
-  constructor(private readonly db: DatabaseSync, private readonly embedding?: Embedding) {}
+  private readonly jobs = new Map<string,AbortController>();
+  constructor(private readonly db: DatabaseSync, private embedding?: Embedding) {}
+
+  setEmbedding(service?:Embedding) {
+    for (const job of this.jobs.values()) job.abort();
+    this.jobs.clear();
+    this.embedding = service;
+  }
+
+  setSemantic(projectId:string, enabled:boolean, provider?:string):Catalogue {
+    if (!this.db.prepare("SELECT 1 FROM projects WHERE id=? AND deleted_at IS NULL").get(projectId)) throw new Error(stale);
+    if (enabled) {
+      if (!this.embedding || this.embedding.model!==provider) throw new Error("向量服务已变化，请重新确认。");
+      this.db.prepare("INSERT OR REPLACE INTO semantic_settings(project_id,provider) VALUES (?,?)").run(projectId,provider);
+    } else this.db.prepare("DELETE FROM semantic_settings WHERE project_id=?").run(projectId);
+    this.jobs.get(projectId)?.abort();
+    this.jobs.delete(projectId);
+    return this.list(projectId);
+  }
+
+  semanticService(projectId:string) {
+    const service = this.embedding;
+    if (!service || !this.db.prepare(`SELECT 1 FROM semantic_settings s JOIN projects p ON p.id=s.project_id
+      WHERE p.id=? AND p.deleted_at IS NULL AND s.provider=?`).get(projectId,service.model)) return;
+    let job = this.jobs.get(projectId);
+    if (!job) this.jobs.set(projectId,job=new AbortController());
+    return {service,signal:job.signal};
+  }
 
   list(projectId: string): Catalogue {
     const found = this.db.prepare("SELECT b.metadata, v.model " + rows + " ORDER BY b.rowid").all(projectId);
     const books = found.map(row => bookSchema.parse(JSON.parse(String(row.metadata))));
-    const indexed = books.filter((_, i) => this.embedding && found[i].model === this.embedding.model).map(b => b.id);
-    return { books, indexed, canIndex: Boolean(this.embedding) };
+    const enabled = !!this.semanticService(projectId);
+    const indexed = books.filter((_, i) => enabled && found[i].model === this.embedding?.model).map(b => b.id);
+    return { books, indexed, canIndex: enabled,enabled,provider:this.embedding?.model,service:this.embedding?.label ?? this.embedding?.model };
   }
 
   confirm(projectId: string, draft: Draft, fields: BookFields, replace?: Locator): Book {
@@ -127,7 +155,9 @@ export class Library {
   }
 
   async index(projectId: string, locator: Locator, signal: AbortSignal, progress: Progress): Promise<void> {
-    if (!this.embedding) throw new Error("语义索引未启用。");
+    const access = this.semanticService(projectId);
+    if (!access) throw new Error("语义索引未启用。");
+    signal = AbortSignal.any([signal,access.signal]);
     const book = this.ensure(projectId, locator);
     const paragraphs = this.paragraphs(projectId, book);
     const batches: Buffer[] = [];
@@ -136,7 +166,8 @@ export class Library {
       signal.throwIfAborted();
       this.ensure(projectId, book);
       const batch = paragraphs.slice(start, start + 16);
-      const vectors = await this.embedding.embed(batch, signal);
+      const vectors = await access.service.embed(batch, signal);
+      signal.throwIfAborted();
       size ||= vectors[0]?.length;
       if (!size || vectors.length !== batch.length || vectors.some(v => v.length !== size)) throw new Error("语义索引返回不完整。");
       batches.push(Buffer.from(Float32Array.from(vectors.flatMap(normalize)).buffer));
@@ -146,7 +177,7 @@ export class Library {
     signal.throwIfAborted();
     this.ensure(projectId, book);
     this.db.prepare("INSERT OR REPLACE INTO library_vectors(book_id,version,model,vectors) VALUES (?,?,?,?)")
-      .run(book.id, book.version, this.embedding.model, Buffer.concat(batches));
+      .run(book.id, book.version, access.service.model, Buffer.concat(batches));
   }
 
   async search(projectId: string, input: z.infer<typeof librarySearch>, signal: AbortSignal, semantic: boolean, allowed?: Book[]): Promise<SearchPage> {
@@ -159,9 +190,12 @@ export class Library {
     let vector: number[] | undefined;
     let degraded = false;
     signal.throwIfAborted();
-    if (query && semantic && this.embedding && selected.some(b => indexed.includes(b.id))) {
-      try { vector = normalize((await this.embedding.embed([input.query], signal))[0]); }
-      catch { degraded = true; }
+    const access = semantic && this.semanticService(projectId);
+    if (query && access && selected.some(b => indexed.includes(b.id))) {
+      try {
+        vector = normalize((await access.service.embed([input.query], AbortSignal.any([signal,access.signal])))[0]);
+        access.signal.throwIfAborted();
+      } catch { vector = undefined; degraded = true; }
     }
     const offset = input.offset ?? 0;
     for (const book of selected) {
@@ -194,7 +228,7 @@ export class Library {
     }
     const current = this.list(projectId).books;
     if (selected.some(b => !current.some(c => same(b, c)))) throw new Error(stale);
-    for (const item of ranked.sort((a, b) => b.score - a.score).slice(0, 25)) hits.push(item.hit);
+    if (access && !access.signal.aborted) for (const item of ranked.sort((a, b) => b.score - a.score).slice(0, 25)) hits.push(item.hit);
     return { hits: hits.slice(offset, offset + 5), ...(offset + 5 < hits.length ? { next: offset + 5 } : {}), ...(degraded ? { degraded } : {}) };
   }
 }

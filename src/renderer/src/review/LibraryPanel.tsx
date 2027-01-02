@@ -96,6 +96,19 @@ export function LibraryPanel({ projectId, busy, selected, onReview }: Props) {
   const first = reading[0], last = reading.at(-1);
   const stale = basket.some(p => !catalogue.books.some(b => b.version === p.book.version));
   return <section className="library-panel quiet-panel" ref={panel}>
+    <div className="library-semantic">
+      <label><input type="checkbox" role="switch" checked={!!catalogue.enabled}
+        disabled={!catalogue.provider || !!activity && !catalogue.enabled}
+        onChange={event=>{
+          const enabled = event.target.checked;
+          if (enabled && !window.confirm("为本项目开启语义索引？检索词、手动建索引的资料及巡航中用于复核的正文与项目记忆将发送至 " + catalogue.service + "，可能产生费用。")) return;
+          void run("切换语义索引",async alive=>{
+            const next = await api.library(projectId,{action:"semantic",enabled,provider:catalogue.provider});
+            if (alive()) { setCatalogue(next); setPage(undefined); }
+          });
+        }}/>本项目语义索引</label>
+      <small>{catalogue.service ?? "在“模型与隐私”中配置并验证通义千问，或配置专用向量服务。"}</small>
+    </div>
     {activity && <div role="status">{activity}… {progress > 0 && progress + "%"}
       <button className="secondary" onClick={cancel}>取消</button></div>}
     {error && <p role="alert" className="error">{error}</p>}

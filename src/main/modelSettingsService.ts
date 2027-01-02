@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { configuredEmbedding, embeddingEndpoint } from "../app/embedding";
 import type { CruiseDisclosure } from "../domain/cruise";
 import { createModelProvider, providerOptions, resolveModelProfile } from "../runtime/providers";
 import { RuntimeError } from "../runtime/runtimeError";
@@ -50,6 +51,14 @@ export class ModelSettingsService {
   }
 
   get contextMode() { return this.current?.contextMode ?? "classic"; }
+
+  embedding() {
+    if (process.env.HOBBES_EMBEDDING_URL || process.env.HOBBES_EMBEDDING_MODEL) return configuredEmbedding();
+    const config = this.current;
+    if (!config || !this.isReady() || config.provider!=="qwen" || !config.apiKey ||
+      !isOfficialModelEndpoint("qwen",config.baseURL)) return;
+    return embeddingEndpoint(config.baseURL.replace(/\/+$/,"")+"/embeddings","text-embedding-v4",config.apiKey);
+  }
 
   view(): ModelSettingsView {
     const current = this.current;

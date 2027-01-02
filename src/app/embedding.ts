@@ -3,17 +3,22 @@ import { createHash } from "node:crypto";
 
 export interface Embedding {
   model: string;
+  label?: string;
   embed(texts: string[], signal: AbortSignal): Promise<number[][]>;
 }
 
-// Opt in only with a dedicated embeddings endpoint. Never inherit chat credentials.
 export function configuredEmbedding(): Embedding | undefined {
   const { HOBBES_EMBEDDING_URL: endpoint, HOBBES_EMBEDDING_KEY: key, HOBBES_EMBEDDING_MODEL: model } = process.env;
+  return embeddingEndpoint(endpoint,model,key);
+}
+
+export function embeddingEndpoint(endpoint?:string,model?:string,key?:string): Embedding | undefined {
   if (!endpoint || !model || !URL.canParse(endpoint)) return;
   const url = new URL(endpoint);
   if (url.username || url.password || (url.protocol !== "https:" &&
       !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) return;
   return {
+    label: model + " · " + url.host,
     model: model + "/" + createHash("sha256").update(endpoint).digest("hex").slice(0, 16),
     async embed(texts, signal) {
       const vectors: number[][] = [];
