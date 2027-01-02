@@ -67,14 +67,19 @@ export class Library {
     this.embedding = service;
   }
 
+  cancelProject(projectId:string,clearQueue=false) {
+    this.jobs.get(projectId)?.abort();
+    this.jobs.delete(projectId);
+    if (clearQueue) this.db.prepare("UPDATE semantic_settings SET pending=NULL WHERE project_id=?").run(projectId);
+  }
+
   setSemantic(projectId:string, enabled:boolean, provider?:string):Catalogue {
     if (!this.db.prepare("SELECT 1 FROM projects WHERE id=? AND deleted_at IS NULL").get(projectId)) throw new Error(stale);
     if (enabled) {
       if (!this.embedding || this.embedding.model!==provider) throw new Error("向量服务已变化，请重新确认。");
       this.db.prepare("INSERT OR REPLACE INTO semantic_settings(project_id,provider) VALUES (?,?)").run(projectId,provider);
     } else this.db.prepare("DELETE FROM semantic_settings WHERE project_id=?").run(projectId);
-    this.jobs.get(projectId)?.abort();
-    this.jobs.delete(projectId);
+    this.cancelProject(projectId);
     return this.list(projectId);
   }
 

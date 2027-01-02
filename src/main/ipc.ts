@@ -191,6 +191,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     services.review.flushReports();
     stopLibrary?.();
     if (projectId === services.project.lastOpened()) await cancelCharacter();
+    services.library?.cancelProject(projectId);
     services.project.trash(projectId);
   });
   handle(channels.restoreProject, (value) => services.project.restore(openProjectSchema.parse(value).projectId));
@@ -423,7 +424,9 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   handle(channels.clearMemory, (value) => {
     const input = clearMemorySchema.parse(value);
-    return services.memory.clear(input.projectId, input.expectedGeneration, input.expectedFiles);
+    const cleared = services.memory.clear(input.projectId, input.expectedGeneration, input.expectedFiles);
+    services.library?.cancelProject(input.projectId,true);
+    return cleared;
   });
   handle(channels.getCruiseSettings, (value) => {
     const { projectId } = getCruiseSchema.parse(value);

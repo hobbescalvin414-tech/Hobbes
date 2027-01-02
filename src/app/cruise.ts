@@ -224,7 +224,7 @@ export class CruiseController {
     try {
       if (this.store.getCruiseSettings(projectId).mode === "quiet") {
         this.emit(this.view(projectId, "resuming"));
-        if (this.savedProjects.has(projectId)) this.schedule(projectId);
+        if (this.savedProjects.has(projectId) || this.reviewWaiting(projectId)) this.schedule(projectId);
       }
     } catch {
       // Interactive work is already released; retry scheduling on the next save.
