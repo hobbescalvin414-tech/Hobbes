@@ -28,9 +28,11 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
       <button onClick={() => onSelect("hobbes")}>卡住了？</button>
       <button onClick={() => onSelect("reader")}>模拟读者</button>
       <button onClick={() => onSelect("review")}>评稿</button>
+      <button onClick={() => onSelect("character")}>人物报告</button>
     </section>
     <section aria-label="作品工具">
       <button onClick={onStory}>故事信息</button>
+      <button onClick={() => onSelect("library")}>文学资料</button>
       <button onClick={() => onSelect("annotations")}>作者批注</button>
       {graphKinds.map((kind) => <button key={kind} onClick={() => onSelect(kind)}>{titles[kind]}</button>)}
       <button onClick={() => onSelect("memory")}>Memory</button>

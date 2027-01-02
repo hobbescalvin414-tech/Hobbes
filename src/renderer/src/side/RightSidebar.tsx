@@ -1,7 +1,7 @@
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import type { GraphKind } from "../../../shared/story";
 
-export type SidebarTab = "tools" | "annotations" | "hobbes" | "review" | "memory" | "reader" | GraphKind;
+export type SidebarTab = "tools" | "annotations" | "hobbes" | "character" | "library" | "review" | "memory" | "reader" | GraphKind;
 
 export const DEFAULT_SIDEBAR_WIDTH = 340;
 export const MIN_SIDEBAR_WIDTH = 280;
@@ -20,7 +20,7 @@ type Props = {
 };
 
 export const titles: Record<Exclude<SidebarTab, "tools">, string> = {
-  annotations: "批注", hobbes: "卡住了？", review: "评稿", memory: "Memory",
+  annotations: "批注", hobbes: "卡住了？", review: "评稿", library: "文学资料", character: "人物报告", memory: "Memory",
   characters: "人物关系图", plot: "情节图", reader: "模拟读者"
 };
 

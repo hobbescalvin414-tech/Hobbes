@@ -113,6 +113,18 @@ const api: HobbesApi = {
   cancelModelTest: (input) => ipcRenderer.invoke(channels.cancelModelTest, input),
   exportManuscript: (input) => ipcRenderer.invoke(channels.exportManuscript, input),
   revealExport: () => ipcRenderer.invoke(channels.revealExport),
+  library: (projectId, input) => ipcRenderer.invoke(channels.library, { projectId, input }),
+  onLibraryProgress: (callback) => {
+    const listener = (_event: unknown, projectId: unknown, percent: unknown) => {
+      if (typeof projectId === "string" && typeof percent === "number" && percent >= 0 && percent <= 100) callback(projectId, percent);
+    };
+    ipcRenderer.on(channels.libraryProgress, listener);
+    return () => ipcRenderer.removeListener(channels.libraryProgress, listener);
+  },
+  startCharacter: (input) => ipcRenderer.invoke(channels.startCharacter, input),
+  cancelCharacter: (input) => ipcRenderer.invoke(channels.cancelCharacter, input),
+  characterHistory: (input) => ipcRenderer.invoke(channels.characterHistory, input),
+  saveCharacter: (input) => ipcRenderer.invoke(channels.saveCharacter, input),
   listReviewReports: (input) => ipcRenderer.invoke(channels.listReviewReports, input),
   saveReviewReport: (input) => ipcRenderer.invoke(channels.saveReviewReport, input),
   deleteReviewReport: (input) => ipcRenderer.invoke(channels.deleteReviewReport, input),
@@ -143,6 +155,7 @@ const api: HobbesApi = {
   cancelImport: () => ipcRenderer.invoke(channels.cancelImport),
   createProject: (input) => ipcRenderer.invoke(channels.createProject, input),
   saveDocument: (input) => ipcRenderer.invoke(channels.saveDocument, input),
+  recordWriting: (input) => ipcRenderer.invoke(channels.recordWriting, input),
   resolveDocumentRecovery: (input) => ipcRenderer.invoke(channels.resolveDocumentRecovery, input),
   createDocument: (input) => ipcRenderer.invoke(channels.createDocument, input),
   renameDocument: (input) => ipcRenderer.invoke(channels.renameDocument, input),
@@ -176,6 +189,7 @@ const api: HobbesApi = {
     return () => ipcRenderer.removeListener(channels.stuckActivity, listener);
   },
   getMemory: (input) => ipcRenderer.invoke(channels.getMemory, input),
+  authorProfile: input => ipcRenderer.invoke(channels.authorProfile,input),
   clearMemory: (input) => ipcRenderer.invoke(channels.clearMemory, input),
   getCruiseSettings: (input) => ipcRenderer.invoke(channels.getCruiseSettings, input),
   updateCruiseSettings: (input) => ipcRenderer.invoke(channels.updateCruiseSettings, input),

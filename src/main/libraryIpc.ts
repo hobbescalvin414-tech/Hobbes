@@ -8,7 +8,7 @@ import { windowIpc } from "./windowIpc";
 
 const request = z.strictObject({ projectId: z.string().min(1).max(500), input: libraryAction });
 
-export function registerLibraryIpc(window: BrowserWindow, library: Library, currentProject: () => string | null) {
+export function registerLibraryIpc(window: BrowserWindow, library: Library, currentProject: () => string | null, changed?: (id: string) => void) {
   let active: AbortController | undefined;
   let pending: undefined | { projectId: string; draft: Awaited<ReturnType<typeof prepareBook>>; replace?: Pick<Book, "id" | "version"> };
   const cancel = () => {
@@ -23,11 +23,16 @@ export function registerLibraryIpc(window: BrowserWindow, library: Library, curr
       case "cancel": return cancel();
       case "list": return library.list(projectId);
       case "read": return library.read(projectId, input);
-      case "remove": return library.remove(projectId, input);
+      case "remove": {
+        const removed = library.remove(projectId, input);
+        changed?.(projectId);
+        return removed;
+      }
       case "confirm": {
         if (!pending || pending.projectId !== projectId || input.token !== pending.draft.preview.token) throw new Error("请重新选择文件。");
         const saved = library.confirm(projectId, pending.draft, input.fields, pending.replace);
         pending = undefined;
+        changed?.(projectId);
         return saved;
       }
     }

@@ -1,3 +1,5 @@
+import type { LibraryAction, LibraryResponse } from "./library";
+import type { WritingBatch } from "./writing";
 import { z } from "zod";
 import type { ModelSettingsApi } from "./modelSettings";
 import type { Annotation, AuthorTag, TrashedAnnotation } from "../domain/annotation";
@@ -10,6 +12,7 @@ import type { StuckActivityMessage, StuckDraft, StuckQuestion, StuckSaveResult }
 import type { JsonValue } from "./json";
 import type { CruiseDisclosure, CruiseSettings, CruiseStatusView } from "../domain/cruise";
 import type { DeveloperLogEvent, DeveloperLogSnapshot } from "../domain/developerLog";
+import type { CharacterRequest, CharacterResult } from "../domain/characterReport";
 import type { ReviewReport } from "../domain/reviewReport";
 import type { ReviewStartInput, ReviewResult, ReviewActivityMessage } from "./review";
 import type { ExportManuscriptInput, ExportResult } from "./export";
@@ -155,6 +158,10 @@ export const saveStuckSchema = sessionSchema.extend({
   draftId: z.string().min(1)
 });
 
+export const profileSchema = z.discriminatedUnion("action", [
+  z.strictObject({ projectId: idSchema, action: z.literal("correct"), text: z.string().trim().min(1).max(400) }),
+  z.strictObject({ projectId: idSchema, action: z.enum(["clear","inspect"]) })
+]);
 export const clearMemorySchema = z.object({
   projectId: z.string().min(1),
   expectedGeneration: z.number().int().positive(),
@@ -213,12 +220,18 @@ export const developerLogSnapshotSchema: z.ZodType<DeveloperLogSnapshot> = z.obj
 export type WritingHeat = { day: string; level: number };
 
 export interface HobbesApi extends ModelSettingsApi {
+  library<T extends LibraryAction>(projectId: string, input: T): Promise<LibraryResponse[T["action"]]>;
+  onLibraryProgress(callback: (projectId: string, percent: number) => void): () => void;
   getStoryData(projectId: string, section: StoryData["section"]): Promise<StoryData>;
   setGraphMaintenance(projectId: string, kind: GraphKind, enabled: boolean): Promise<void>;
   runStoryTask(projectId: string, requestId: string, input: StoryTaskInput): Promise<void>;
   cancelStoryTask(requestId: string): Promise<void>;
   exportManuscript(input: ExportManuscriptInput): Promise<ExportResult>;
   revealExport(): Promise<void>;
+  startCharacter(input: CharacterRequest & { requestId: string }): Promise<CharacterResult>;
+  cancelCharacter(input: { requestId: string }): Promise<void>;
+  characterHistory(input: { projectId: string }): Promise<CharacterResult[]>;
+  saveCharacter(input: { projectId: string; id: string }): Promise<CharacterResult>;
   listReviewReports(input: { projectId: string }): Promise<ReviewReport[]>;
   saveReviewReport(input: { projectId: string; sessionId: string }): Promise<ReviewResult>;
   deleteReviewReport(input: { projectId: string; id: string }): Promise<boolean>;
@@ -238,6 +251,7 @@ export interface HobbesApi extends ModelSettingsApi {
   cancelImport(): Promise<void>;
   createProject(input: z.input<typeof createProjectSchema>): Promise<ProjectData>;
   saveDocument(input: z.input<typeof saveDocumentSchema>): Promise<SaveDocumentResult>;
+  recordWriting(input: WritingBatch): Promise<boolean>;
   resolveDocumentRecovery(input: z.input<typeof resolveDocumentRecoverySchema>): Promise<Document>;
   createDocument(input: z.input<typeof createDocumentSchema>): Promise<ProjectStructureResult>;
   renameDocument(input: z.input<typeof renameDocumentSchema>): Promise<ProjectStructureResult>;
@@ -263,6 +277,7 @@ export interface HobbesApi extends ModelSettingsApi {
   discardStuck(input: z.input<typeof sessionSchema>): Promise<void>;
   onStuckActivity(callback: (message: StuckActivityMessage) => void): () => void;
   getMemory(input: z.input<typeof getMemorySchema>): Promise<MemoryDirectorySnapshot>;
+  authorProfile?(input: z.input<typeof profileSchema>): Promise<unknown>;
   clearMemory(input: z.input<typeof clearMemorySchema>): Promise<MemoryDirectorySnapshot>;
   getCruiseSettings(input: z.input<typeof getCruiseSchema>): Promise<{ settings: CruiseSettings; disclosure: CruiseDisclosure }>;
   updateCruiseSettings(input: z.input<typeof updateCruiseSettingsSchema>): Promise<CruiseSettings>;

@@ -1,5 +1,9 @@
 import { app, BrowserWindow, powerMonitor, dialog, shell } from "electron";
 import { join } from "node:path";
+import { Library } from "../app/library";
+import { configuredEmbedding } from "../app/embedding";
+import { CharacterReports } from "../app/characterReports";
+import { characterContext } from "../runtime/characterTasks";
 import { RuntimeReviewService } from "../app/runtimeReview";
 import { reviewContextContributor } from "../runtime/reviewTask";
 import { exportManuscript } from "./exportManuscript";
@@ -12,6 +16,8 @@ import { ProjectMemoryService } from "../app/projectMemory";
 import { PreferenceService } from "../app/preferenceService";
 import { StoryInfoService } from "../app/storyInfoService";
 import { channels } from "../shared/channels";
+import { AuthorProfiles } from "../app/authorProfiles";
+import { WritingHistory } from "../storage/writingHistory";
 import { SqliteStore } from "../storage/SqliteStore";
 import { ModelRuntime } from "./modelRuntime";
 import { ModelSettingsService } from "./modelSettingsService";
@@ -57,22 +63,25 @@ app.whenReady().then(async () => {
   const agentMemory = new MemoryService(store);
   const graphs = new GraphService(store.story, store);
   const reader = new ReaderService(store.story);
+  const writingHistory = new WritingHistory(store.db);
+  const profiles = new AuthorProfiles(store, writingHistory);
   const runtime = new ModelRuntime(() => modelSettings.provider(), {
     get contextMode() { return modelSettings.contextMode; },
     tools: [...createProjectReadTools(projectReader), ...createMemoryTools(agentMemory), ...createGraphTools(graphs), ...reader.tools],
-    contextContributors: [...createProjectContextContributors(projectReader), stuckSessionContextContributor, reviewContextContributor, reader.context],
+    contextContributors: [...createProjectContextContributors(projectReader), stuckSessionContextContributor, reviewContextContributor, reader.context, characterContext],
     executionJournal: store,
     contentReferenceStore: store,
     auditLog: store,
     traceSink: developerLog
-  });
+  }, profiles);
   const cruise = new CruiseController(
     store,
     [createMemoryMaintenanceCruiseTask(runtime, agentMemory, graphs)],
     undefined,
     undefined,
     (event) => developerLog?.recordCruise(event),
-    (confirmedAt) => modelSettings.allowsCruise(confirmedAt)
+    (confirmedAt) => modelSettings.allowsCruise(confirmedAt),
+    (data,signal) => profiles.observe(runtime,data,signal)
   );
   modelSettings.subscribe(() => cruise.modelChanged());
   powerMonitor.on("suspend", () => cruise.setSystemBlock("suspended", true));
@@ -80,7 +89,10 @@ app.whenReady().then(async () => {
   powerMonitor.on("resume", () => cruise.setSystemBlock("suspended", false));
   powerMonitor.on("unlock-screen", () => cruise.setSystemBlock("locked", false));
   let lastExport: string | undefined;
+  const library = new Library(store.db, configuredEmbedding());
   const services = {
+    library,
+    writingHistory, profiles,
     story: {
       get(projectId: string, section: StoryData["section"]): StoryData {
         if (section === "tools") return { section, settings: store.story.getGraphSettings(projectId) };
@@ -99,7 +111,8 @@ app.whenReady().then(async () => {
         }
       }
     },
-    review: new RuntimeReviewService(store, runtime, agentMemory),
+    characters: new CharacterReports(store, () => runtime.capture()),
+    review: new RuntimeReviewService(store, runtime, agentMemory, library),
     revealExport() {
       if (lastExport) shell.showItemInFolder(lastExport);
     },

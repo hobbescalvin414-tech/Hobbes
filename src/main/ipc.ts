@@ -1,4 +1,7 @@
+import type { AuthorProfiles } from "../app/authorProfiles";
 import { windowIpc } from "./windowIpc";
+import { writingBatchSchema } from "../shared/writing";
+import type { WritingHistory } from "../storage/writingHistory";
 import { ipcMain, Menu, type BrowserWindow } from "electron";
 import { chooseManuscript } from "./importManuscript";
 import type { DocumentService } from "../app/documentService";
@@ -12,6 +15,10 @@ import type { CruiseController } from "../app/cruise";
 import type { CruiseDisclosure } from "../domain/cruise";
 import type { DeveloperLog } from "./developerLog";
 import type { RuntimeReviewService } from "../app/runtimeReview";
+import { registerLibraryIpc } from "./libraryIpc";
+import type { Library } from "../app/library";
+import { registerCharacterIpc } from "./characterIpc";
+import type { CharacterReports } from "../app/characterReports";
 import { registerReviewIpc } from "./reviewIpc";
 import { registerModelSettingsIpc } from "./modelSettingsIpc";
 import type { ModelSettingsService } from "./modelSettingsService";
@@ -24,7 +31,7 @@ import {
   addTagSchema,
   updateTagSchema,
   cancelStuckSchema,
-  clearMemorySchema,
+  clearMemorySchema, profileSchema,
   closeReadySchema,
   createDocumentSchema,
   createProjectSchema,
@@ -60,6 +67,8 @@ import {
 } from "../shared/ipc";
 
 type Services = {
+  profiles?: AuthorProfiles;
+  writingHistory?: WritingHistory;
   story: {
     get(projectId: string, section: StoryData["section"]): StoryData;
     setGraphMaintenance(projectId: string, kind: GraphKind, enabled: boolean): void;
@@ -83,6 +92,8 @@ type Services = {
   modelSettings?: ModelSettingsService;
   developerLog?: DeveloperLog;
   review: RuntimeReviewService;
+  characters: CharacterReports;
+  library?: Library;
   exportManuscript: (input: ExportManuscriptInput) => Promise<ExportResult>;
   revealExport(): void;
 };
@@ -90,7 +101,10 @@ type Services = {
 export function registerIpc(window: BrowserWindow, services: Services, closeWindow: (quit: boolean) => void): void {
   const handle = windowIpc(window);
   if (services.modelSettings) registerModelSettingsIpc(window, services.modelSettings);
-  const cancelReviews = registerReviewIpc(window, services.review, services.cruise);
+  const stopLibrary = services.library && registerLibraryIpc(window, services.library, () => services.project.lastOpened(), id => services.cruise.noteProfileInput(id));
+  const stopReviews = registerReviewIpc(window, services.review, services.cruise);
+  const cancelCharacter = registerCharacterIpc(window, services.characters, services.cruise, () => services.project.lastOpened());
+  const cancelReviews = () => { stopLibrary?.(); return Promise.all([stopReviews(), cancelCharacter()]); };
   let storyTask: { requestId: string; controller: AbortController; done: Promise<void> } | undefined;
   const cancelStory = async () => {
     const task = storyTask;
@@ -171,9 +185,12 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     services.project.rename(projectId, title);
   });
   handle(channels.listTrashedProjects, () => services.project.trashed());
-  handle(channels.trashProject, (value) => {
+  handle(channels.trashProject, async (value) => {
     const { projectId } = openProjectSchema.parse(value);
+    services.characters?.flush();
     services.review.flushReports();
+    stopLibrary?.();
+    if (projectId === services.project.lastOpened()) await cancelCharacter();
     services.project.trash(projectId);
   });
   handle(channels.restoreProject, (value) => services.project.restore(openProjectSchema.parse(value).projectId));
@@ -205,9 +222,17 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
       : source ? [{ title: "", content: source.single }] : undefined;
     if (documents?.length === 0) throw new Error("没有识别到章节。");
     const result = services.project.create(input.template, input.projectTitle, documents);
+    if (documents) services.writingHistory?.baseline(result.documents, "import");
     pendingImport = null;
     await services.cruise.activate(result.project.id);
     return result;
+  });
+  handle(channels.recordWriting, (value) => {
+    const parsed = writingBatchSchema.safeParse(value);
+    if (!parsed.success) throw new Error("创作记录格式有误。");
+    const captured = services.writingHistory?.append(parsed.data) ?? false;
+    if (captured && parsed.data.end) services.cruise.noteProfileInput?.(parsed.data.projectId);
+    return captured;
   });
   handle(channels.saveDocument, (value) => {
     const input = saveDocumentSchema.parse(value);
@@ -225,6 +250,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   handle(channels.resolveDocumentRecovery, (value) => {
     const input = resolveDocumentRecoverySchema.parse(value);
     const result = services.document.resolveRecovery(input.projectId, input.documentId, input.action, input.expectedRevision);
+    if (input.action === "use-recovery") services.writingHistory?.baseline([result], "recovery");
     services.cruise.noteSuccessfulSave(input.projectId, input.documentId);
     return result;
   });
@@ -251,7 +277,9 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   handle(channels.updateStoryInfo, (value) => {
     const input = updateStoryInfoSchema.parse(value);
-    return services.storyInfo.update(input.projectId, input.title, input.description, input.expectedRevision);
+    const saved = services.storyInfo.update(input.projectId, input.title, input.description, input.expectedRevision);
+    services.cruise.noteProfileInput?.(saved.projectId);
+    return saved;
   });
   handle(channels.getEditorPreferences, () => {
     return services.preferences.getEditor();
@@ -262,6 +290,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   handle(channels.closeReady, async (value) => {
     const input = closeReadySchema.parse(value);
     await Promise.all([cancelReviews(), cancelStory(), cancelStucks()]);
+    services.characters?.flush();
     services.review.flushReports();
     const projectId = services.project.lastOpened();
     if (projectId) await services.cruise.deactivate(projectId);
@@ -286,15 +315,20 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     });
   });
   handle(channels.addTag, (value) => {
-    return services.tag.add(addTagSchema.parse(value));
+    const saved = services.tag.add(addTagSchema.parse(value));
+    services.cruise.noteProfileInput?.(saved.projectId);
+    return saved;
   });
   handle(channels.updateTag, (value) => {
     const { projectId, id, text } = updateTagSchema.parse(value);
-    return services.tag.update(projectId, id, text);
+    const saved = services.tag.update(projectId, id, text);
+    services.cruise.noteProfileInput?.(saved.projectId);
+    return saved;
   });
   handle(channels.deleteTag, async (value) => {
     const input = deleteTagSchema.parse(value);
     services.tag.delete(input.projectId, input.id);
+    services.cruise.noteProfileInput?.(input.projectId);
     await cancelStucks();
   });
   handle(channels.listTrashedTags, (value) => {
@@ -302,7 +336,9 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   handle(channels.restoreTag, (value) => {
     const input = restoreTagSchema.parse(value);
-    return services.tag.restore(input.projectId, input.id);
+    const saved = services.tag.restore(input.projectId, input.id);
+    services.cruise.noteProfileInput?.(saved.projectId);
+    return saved;
   });
   handle(channels.startStuck, async (value) => {
     const input = startStuckSchema.parse(value);
@@ -360,6 +396,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   handle(channels.saveStuck, (value) => {
     const input = saveStuckSchema.parse(value);
     const result = services.stuck.save(input.sessionId, input.draftId);
+    services.cruise.noteProfileInput?.(result.annotation.projectId);
     releaseStuck(input.sessionId);
     return result;
   });
@@ -373,6 +410,16 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   handle(channels.getMemory, (value) => {
     return services.memory.get(getMemorySchema.parse(value).projectId);
+  });
+  handle(channels.authorProfile, value => {
+    const input = profileSchema.parse(value);
+    if (!services.profiles || services.project.lastOpened() !== input.projectId) throw new Error("项目已切换");
+    if (input.action === "inspect") {
+      if (!services.developerLog) throw new Error("开发者模式未开启");
+      return services.profiles.inspect(input.projectId);
+    }
+    services.profiles.correct(input.projectId,input.action === "correct" ? input.text : "");
+    if (input.action === "correct") services.cruise.noteProfileInput?.(input.projectId);
   });
   handle(channels.clearMemory, (value) => {
     const input = clearMemorySchema.parse(value);

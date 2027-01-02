@@ -22,7 +22,7 @@ import { FindText, findRanges, textRange } from "./FindText";
 import { FormatMenu } from "./FormatMenu";
 import { WritingHeader } from "./WritingHeader";
 
-export function WritingScreen({ data, active, annotations, counts, onSave, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, story, reviewActivity, reviewPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onEditAnnotation, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
+export function WritingScreen({ data, active, annotations, counts, onSave, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, story, reviewActivity, characterPanel, reviewPanel, libraryPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onEditAnnotation, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
   data: ProjectData;
   active: Document;
   annotations: Annotation[];
@@ -41,7 +41,9 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
   annotationPositions: Record<string, Record<string, number>>;
   stuck: StuckSessionController;
   story: StorySession;
+  characterPanel?: ReactNode;
   reviewPanel: ReactNode;
+  libraryPanel?: ReactNode;
   reviewActivity: Pick<ReviewSessionController, "busy" | "activity" | "pose">;
   recoveryKey(document: Document): string;
   onBack(): void;
@@ -201,7 +203,9 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
       onResize={onResizeSidebar}
     >{{
       tools: <WorkspaceTools story={story} onModelSettings={onOpenModelSettings} onQuit={onQuit} closing={closing} onSelect={onSelectSidebar} onStory={onOpenStory} onExport={onOpenExport} onTrash={onOpenTrash} onDeveloper={onOpenDeveloper} developerAvailable={developerAvailable} preferences={preferences} onPreferenceChange={onPreferenceChange} cruiseMode={cruiseMode} onCruiseMode={onCruiseMode} onCruiseInterval={onCruiseInterval} />,
+      character: characterPanel,
       review: reviewPanel,
+      library: libraryPanel,
       reader: <ReaderPanel story={story} />,
       characters: <GraphPanel kind="characters" story={story} documents={data.documents} />,
       plot: <GraphPanel kind="plot" story={story} documents={data.documents} />,
@@ -232,7 +236,7 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
         onDelete={onDeleteAnnotation}
       />,
       hobbes: <StuckPanel session={stuck} />,
-      memory: <ProjectMemoryPanel memory={data.memory} story={story} onClear={onClearMemory} />
+      memory: <ProjectMemoryPanel key={data.project.id} projectId={data.project.id} memory={data.memory} story={story} onClear={onClearMemory} />
     }}</RightSidebar>
     {children}
   </div>;

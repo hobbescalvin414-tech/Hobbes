@@ -6,6 +6,7 @@ import type { EditorPreferences } from "../../domain/preferences";
 import { defaultEditorPreferences } from "../../domain/preferences";
 import { countManuscriptWords } from "../../domain/wordCount";
 import type { Selection } from "./editor/Editor";
+import { flushWritingHistory } from "./editor/writing";
 import { ProjectList } from "./project/ProjectList";
 import { RecoveryDialog } from "./recovery/RecoveryDialog";
 import {
@@ -24,6 +25,8 @@ import { WritingScreen } from "./writing/WritingScreen";
 import { CruiseConsentDialog } from "./cruise/CruiseConsentDialog";
 import { CruiseIntervalDialog } from "./cruise/CruiseIntervalDialog";
 import { ExportDialog } from "./export/ExportDialog";
+import { CharacterPanel, useCharacterReports } from "./side/CharacterPanel";
+import { LibraryPanel } from "./review/LibraryPanel";
 import { ReviewPanel } from "./review/ReviewPanel";
 import { useReviewSession } from "./review/useReviewSession";
 import { DeveloperPanel } from "./developer/DeveloperPanel";
@@ -253,6 +256,8 @@ export function App(): React.JSX.Element {
     }
   });
 
+  const character = useCharacterReports(screen === "writing" ? data?.project.id ?? null : null,
+    sidebarOpen && sidebarTab === "character", flushForReading);
   const review = useReviewSession({
     projectId: screen === "writing" ? data?.project.id ?? null : null,
     manuscriptMode: data?.project.manuscriptMode ?? "single",
@@ -386,7 +391,10 @@ export function App(): React.JSX.Element {
     annotationPositions={annotationPositions}
     stuck={stuck}
     story={story}
-    reviewActivity={review}
+    characterPanel={<CharacterPanel session={character} selection={selection} documentId={active.id} />}
+    reviewActivity={character.busy ? { busy: true, activity: "正在读人物经历", pose: "thinking" } : review}
+    libraryPanel={<LibraryPanel projectId={data.project.id} busy={review.busy} selected={review.passages}
+      onReview={(passages) => { review.setPassages(passages); setSidebarTab("review"); }} />}
     reviewPanel={<ReviewPanel session={review} documents={data.documents} manuscriptMode={data.project.manuscriptMode} />}
     recoveryKey={(document) => `${document.id}:${recovery?.id === document.id ? "conflict" : "current"}`}
     onBack={returnToProjects}
@@ -577,6 +585,7 @@ export function App(): React.JSX.Element {
     void (async () => {
       try {
         await manuscript.flush();
+        await flushWritingHistory();
         await window.hobbes.closeReady({ quit: quitAfterSave.current });
       } catch (cause) {
         setError(message(cause, "保存失败，请重试。"));
