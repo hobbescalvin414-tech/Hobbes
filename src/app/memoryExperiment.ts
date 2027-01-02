@@ -79,9 +79,13 @@ export class MemoryExperiment {
     if (before.projectId !== after.projectId) throw new Error("项目不一致");
     const generation = ++this.generation;
     const namespace = JSON.stringify([after.projectId,strategy,this.embedding.model]);
-    const vectors = new Map(namespace === this.namespace ? this.cache : []);
     const old = split(before), current = split(after);
     const texts = [...new Set([...old,...current,...after.notes].map(p => p.text.normalize("NFC")))];
+    const vectors = new Map<string,number[]>();
+    for (const text of texts) {
+      const prior = namespace === this.namespace && this.cache.get(hash(text));
+      if (prior) vectors.set(hash(text),prior);
+    }
     const missing = texts.filter(t => !vectors.has(hash(t)));
     const response = missing.length ? await this.embedding.embed(missing,signal) : [];
     signal.throwIfAborted();
@@ -117,23 +121,37 @@ export class MemoryExperiment {
       const rank = (items: Block[]) => items.map(p => ({ ...p, score:score(p) })).sort((a,b) => b.score-a.score);
       const prior = distribution(old,score), next = distribution(current,score);
       const sources = old.filter(p => note.sources.some(s => s.documentId === p.documentId && s.paragraph === p.paragraph));
-      const direct = sources.some(p => lost.includes(p));
-      const support = sources.filter(p => !lost.includes(p)).length;
+      const sourceKey = (p:Block)=>JSON.stringify([p.documentId,p.paragraph]);
+      const broken = new Set(sources.filter(p=>lost.includes(p)).map(sourceKey));
+      const direct = broken.size>0;
+      const support = new Set(sources.map(sourceKey)).size - broken.size;
       const oldHit = rank(lost)[0], newHit = rank(added)[0];
       const local = rank(changed)[0]?.score ?? 0;
       const delta = Math.abs((oldHit?.score ?? 0)-(newHit?.score ?? 0));
       const negate = (text: string) => /不|没|未|并非|从未/u.test(text);
       const polarity = !!oldHit && !!newHit && negate(oldHit.text) !== negate(newHit.text);
       const time = !!newHit && /才|第一次|此前|直到|后来|原来|终于/u.test(newHit.text);
-      const spread = next.filter(n => n.density > (prior.find(p => p.documentId === n.documentId)?.density ?? 0)).length;
+      const spread = next.filter(n => {
+        const previous = prior.find(p => p.documentId === n.documentId);
+        return n.weak > (previous?.weak ?? 0) && n.density > (previous?.density ?? 0);
+      }).length;
       const anchor = rank(old)[0];
+      // A previously associated scene elsewhere in the book can connect a new,
+      // indirect disclosure to the claim. Do not give unrelated old hits a free boost.
+      const distant = newHit && prior.filter(p=>p.documentId!==newHit.documentId)
+        .sort((a,b)=>b.peak-a.peak)[0];
+      const bridge = distant && newHit ? Math.max(0,distant.peak) * Math.max(0,newHit.score) : 0;
+      const subject = oldHit && newHit && oldHit.text.match(/^[\p{L}]{1,4}(?=把|说|拿|在|从|向|去)/u)?.[0];
+      const changedActor = !!subject && !newHit!.text.startsWith(subject);
       const relevant = local > 0.35 || !!anchor && anchor.score > 0.65;
       const reason = direct ? support ? "partial-loss" : "source-changed" :
         relevant && polarity ? "polarity" : relevant && time ? "time" : spread >= 3 ? "distributed" :
+        relevant && changedActor ? "subject" : bridge>0 ? "cross-chapter" :
         changed.length ? "related-change" : reordered.length ? "order" : moved.length ? "relocated" : "none";
       const priority = Number(direct)*2 + local + (relevant && polarity ? 0.45 : 0) +
-        (time ? 0.35*(anchor?.score ?? 0) : 0) + Math.min(spread,5)*0.04;
-      return { id:note.id, revision:note.revision, direct, support, local, delta, priority, reason, spread,
+        (time ? 0.35*(anchor?.score ?? 0) : 0) + Math.min(spread,5)*0.04 +
+        bridge + (changedActor && relevant ? 0.15 : 0);
+      return { id:note.id, revision:note.revision, direct, support, local, delta, priority, reason, spread,bridge,
         oldHit,newHit,anchor,prior,next, currentTop:rank(current).slice(0,5), oldTop:rank(old).slice(0,5) };
     });
     this.cache = vectors;

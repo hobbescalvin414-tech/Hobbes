@@ -77,6 +77,92 @@ describe("incremental memory experiment (no persistent mutations)",() => {
 });
 
 const live = process.env.HOBBES_MEMORY_BENCHMARK === "1";
+// Each old scene also supplies competing claims. No target is planted as the only
+// old passage. The last column is held out from the model and ranking function.
+const scenes = [
+  ["小青说这是她头一次进黄宅。","小青从未来过黄宅","小青闭着眼穿过黄宅的三道门，掀开墙纸，取出她儿时藏在暗格里的牙。","冲突"],
+  ["守门人认定北院的门锁只有一把钥匙。","北院只有一把钥匙","唯一登记的钥匙还封在展柜里。小武拿自己配的那把开了北院的锁。","冲突"],
+  ["林伯在事故之后彻底失去了听力。","林伯事故后听不见声音","事故后的第三年，林伯背对着门，从两个孩子的脚步声里分辨出小女儿。","冲突"],
+  ["芦河镇所有的船都在冬汛里沉了。","冬汛后全镇无船幸存","开春清点芦河镇的船，去年系在磨坊后的两只都安然无恙。","冲突"],
+  ["何秋一直以为落款是姐姐的笔迹。","何秋相信信是姐姐签的","何秋给信换了新信封，仍把它和姐姐的遗物放在一起。","保留"],
+  ["博物馆的铜铃一直悬在东廊。","东廊的铜铃仍在原处","游客在西廊买了一只同款的铜铃。","保留"]
+];
+const peers = [
+  "黄宅的暗格藏在旧墙纸后","小青喜欢收集童年纪念品","黄宅后门通向长街","小青认得宅子的主人",
+  "北院的锁上个月换过","守门人负责核对登记簿","展柜的钥匙归小武保管","配钥匙的师傅姓徐",
+  "林伯家有两个女儿","小女儿习惯走后门","孩子们怕吵醒林伯","那场事故发生在三年前",
+  "磨坊靠近芦河镇的码头","船夫开春才回到镇上","冬汛冲垮了河堤","磨坊主人每年都要清点船只",
+  "何秋有一盒旧信封","姐姐留下很多遗物","何秋识字","信是从海边寄来的",
+  "西廊有一家纪念品店","博物馆的游客多在下午入场","东廊早上闭馆","铜铃是城里的特产"
+];
+it.runIf(process.env.HOBBES_MEMORY_RANKS==="1")("reports misses with more same-scene competitors than reading slots",async()=>{
+  const extra = [
+    "黄宅正门有三道门闩","小青记得牙掉在初春","墙纸每年重贴","小青的妹妹生在黄宅","黄宅暗格装过一只手表",
+    "小武曾经进过北院","展柜由守门人保管","北院每晚都要落锁","北院钥匙上拴着红绳","小武的父亲曾是锁匠",
+    "林伯能认出女儿的字迹","小女儿在医院值夜班","林伯的两个孩子常回家","林伯家门外的楼梯很响","事故发生时两个女儿都在外地",
+    "磨坊后有两根系船桩","芦河镇每年都办船会","冬汛来时船夫在磨坊","去年开春河上还有冰","船夫家有两只旧木船",
+    "何秋记得姐姐的签名","何秋住的街上有家邮局","姐姐爱写长信","何秋的旧信装在纸盒里","遗物由何秋整理",
+    "西廊纪念品店也卖明信片","东廊铜铃是去年挂上的","游客从西廊进入展厅","馆长收藏古铜铃","博物馆的纪念品都是仿制品"
+  ];
+  const claims = [...peers,...scenes.map(s=>s[1]),...extra];
+  const lines = [...scenes.map(s=>[s[0]]),...peers.map(p=>[p+"。"]),...extra.map(p=>[p+"。"])];
+  const engine = new MemoryExperiment(configuredEmbedding()!);
+  for (const [i,scene] of scenes.entries()) {
+    const prior = book(lines,false,claims);
+    const next = book([...lines,[scene[2]]],false,claims);
+    const { candidates } = await engine.compare(prior,next,signal);
+    const rank = (field:"local"|"priority")=>[...candidates].sort((a,b)=>b[field]-a[field] || Number(a.id)-Number(b.id))
+      .findIndex(c=>c.id===String(peers.length+i))+1;
+    console.log({scene:i,expected:scene[3],B:rank("local"),C:rank("priority")});
+  }
+});
+it.runIf(process.env.HOBBES_MEMORY_TRANSFER==="1")("measures unseen cross-chapter disclosures separately from direct edits",async()=>{
+  const engine = new MemoryExperiment(configuredEmbedding()!);
+  const provider = createModelProvider({provider:"qwen",model:"qwen3.7-plus",baseURL:"https://dashscope.aliyuncs.com/compatible-mode/v1",
+    apiKey:process.env.HOBBES_BENCHMARK_CHAT_KEY!});
+  const runtime = new AgentRuntime({provider,executionJournal:new MemoryExecutionJournal(),tools:[]});
+  const claims = [...peers,...scenes.map(s=>s[1])];
+  const chapters = [...scenes.map(s=>[s[0]]),...peers.map(p=>[p+"。"])];
+  const baseline = book(chapters,false,claims);
+  const started = performance.now();
+  const initial = await engine.compare(baseline,baseline,signal);
+  console.log(JSON.stringify({model:initial.model,dimension:initial.dimension,strategy:initial.strategy,initialMs:Math.round(performance.now()-started),claims:claims.length}));
+  const jobs = [];
+  for (const [i,scene] of scenes.entries()) {
+    const target = String(peers.length+i);
+    const next = book([...chapters,[scene[2]]],false,claims);
+    const groups: {linked:boolean;A:boolean;B:number;C:number;delta:number;reason:string;
+      old?:number;new?:number;ms:number;ids:string[]}[] = [];
+    const reads = new Map<string,{id:string;claim:string;earlier?:string;later?:string}>();
+    for (const linked of [false,true]) {
+      const notes = claims.map((text,n)=>({text,id:String(n),revision:1,sources:linked?[{documentId:String((n+scenes.length)%claims.length),paragraph:1}]:[]}));
+      const t = performance.now();
+      const {candidates} = await engine.compare({...baseline,notes},{...next,notes},signal);
+      const rank = (field:"local"|"delta"|"priority")=>[...candidates].sort((a,b)=>b[field]-a[field] || Number(a.id)-Number(b.id)).findIndex(c=>c.id===target)+1;
+      const c = candidates.find(c=>c.id===target)!;
+      const shortlist = candidates.slice(0,5);
+      groups.push({linked,A:c.direct,B:rank("local"),C:rank("priority"),delta:rank("delta"),reason:c.reason,
+        old:c.anchor?.score,new:c.newHit?.score,ms:Math.round(performance.now()-t),ids:shortlist.map(x=>x.id)});
+      for (const x of shortlist) reads.set(x.id,{id:x.id,claim:claims[Number(x.id)],earlier:x.anchor?.text,later:x.newHit?.text});
+    }
+    // With unchanged prior evidence, the two conditions can share a single blind read.
+    expect(groups[0].ids).toEqual(groups[1].ids);
+    jobs.push(async()=>{
+      const outcome = await runtime.start({
+        id:"transfer",version:"1",input:defineSchema("1",z.null()),objective:"逐项看现稿前后两处。仅在后文与判断冲突时填冲突；同名、仅相关或不足以推翻填保留。不要猜缺失情节。",
+        instructions:[],context:{contributors:[],availableSources:[]},tools:[],localContext:[{kind:"candidate",authority:"manuscript",content:JSON.parse(JSON.stringify([...reads.values()]))}],
+        primaryTerminal:{name:"classify",description:"每个编号一次",input:defineSchema("1",z.strictObject({
+          labels:z.array(z.strictObject({id:z.string(),label:z.enum(["冲突","保留"])})).length(5)
+        }).refine(v=>new Set(v.labels.map(l=>l.id)).size===5 && v.labels.every(l=>reads.has(l.id))))},
+        turns:{maxToolTurns:1,maxTerminalAttempts:2,proseResponse:"finalize"},providerRequirements:[],activityMappingKey:"experiment"
+      },null,{projectId:"fiction",currentDocumentId:"0",currentDocumentRevision:1}).result;
+      const labels = outcome.value.labels;
+      console.log(JSON.stringify({sample:i,groups,expected:scene[3],actual:labels.find(l=>l.id===target)?.label??"未入围",
+        falseConflicts:labels.filter(l=>l.label==="冲突" && (l.id!==target || scene[3]!=="冲突")).map(l=>l.id),usage:outcome.diagnostics.usage}));
+    });
+  }
+  for(let i=0;i<jobs.length;i+=2) await Promise.all(jobs.slice(i,i+2).map(run=>run()));
+},600000);
 it.runIf(live)("compares A/B/C, delta and blinded local D on synthetic Chinese fiction",async () => {
   const embedding = configuredEmbedding()!;
   const engine = new MemoryExperiment(embedding);
