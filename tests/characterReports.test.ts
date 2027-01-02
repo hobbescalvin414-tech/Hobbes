@@ -100,6 +100,9 @@ describe("character reports", () => {
     expect(() => composeCharacter(request, { ...value, events: [{ ...events[1], quote: "捏造" }] }, delivered)).toThrow("可靠原句");
     const mixed = { ...events[1], quote: lines[1] };
     expect(() => composeCharacter(request, { ...value, events: [mixed, events[2]] }, delivered)).toThrow("可靠原句");
+    const aside = { ...events[1], quote: "璇把信放在桌上，却不知道青桥已经拆了。" };
+    delivered.set(2, { ...snapshot.pieces[1], text: aside.quote });
+    expect(() => composeCharacter(request, { ...value, events: [aside] }, delivered)).toThrow("可靠原句");
   });
 
   it("preserves reader-only context for author reading and retries failed saves without regenerating", async () => {

@@ -136,7 +136,9 @@ export function composeCharacter(request: CharacterRequest, result: z.infer<type
     const path = paths.get(event);
     if (event.learned > asOf) continue;
     if (self) {
-      if (!path || /[。！？!?\n][^”’」』\s]/u.test(event.quote)) continue;
+      // A single action may share its sentence with an omniscient aside.
+      // Withhold ambiguous spans even when the extractor labels them as known.
+      if (!path || /[。！？!?\n][”’」』\s]*[^”’」』\s]|不(?:知道|知情|曾察觉)|没(?:有)?(?:意识到|发现|察觉)|殊不知|浑然不觉|unbeknownst|did(?:n't| not) know/iu.test(event.quote)) continue;
       // Fail closed if extraction also classified any part of this span as hidden.
       if (events.some(hidden => !paths.has(hidden) && hidden.piece === event.piece &&
           hidden.offset < event.offset + [...event.quote].length && event.offset < hidden.offset + [...hidden.quote].length)) continue;
