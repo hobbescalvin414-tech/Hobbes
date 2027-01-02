@@ -16,7 +16,7 @@ const waiting = [
 ];
 
 // Called by an isolated desktop test host with an already authorized adapter.
-export async function evaluateCharacter(provider: ProviderAdapter) {
+export async function evaluateCharacter(provider: ProviderAdapter, progress?: (item: unknown) => void) {
   const store = new SqliteStore(":memory:");
   const results = [];
   try {
@@ -66,6 +66,7 @@ export async function evaluateCharacter(provider: ProviderAdapter) {
       } catch {
         results.push({ sample: sample.label, ok: false, stage: stats.writing ? "writing" : "extraction", stats });
       }
+      progress?.(results.at(-1));
     }
     return results;
   } finally { store.close(); }
