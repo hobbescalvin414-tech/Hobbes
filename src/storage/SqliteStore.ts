@@ -1,3 +1,4 @@
+import { recordEdit } from "./chatEdits";
 import { importLegacyReviews } from "./importLegacyReviews";
 import type { ReviewReport } from "../domain/reviewReport";
 import { SqliteReviewReportStore } from "./SqliteReviewReportStore";
@@ -375,6 +376,8 @@ export class SqliteStore implements Store, RuntimePersistence {
         SELECT ?, id, content_json FROM documents
         WHERE id = ? AND NOT EXISTS (SELECT 1 FROM writing_activity WHERE day = ? AND document_id = ?)
       `).run(day, id, day, id);
+      const previous = this.database.prepare("SELECT 1 FROM chat_turns t JOIN documents d ON d.project_id=t.project_id WHERE d.id=? LIMIT 1").get(id)
+        ? this.getDocument(id) : undefined;
       const row = this.database.prepare(
         `UPDATE documents SET content_json = ?, revision = revision + 1, updated_at = ?
          WHERE id = ? AND revision = ? AND status = 'active'
@@ -386,7 +389,11 @@ export class SqliteStore implements Store, RuntimePersistence {
         throw new DocumentRevisionConflict(expectedRevision, current);
       }
       this.database.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(now, row.project_id);
-      return documentFromRow(row);
+      const saved = documentFromRow(row);
+      if (previous) {
+        try { recordEdit(this.database,previous,saved); } catch { /* Missing revisions are reported as unknown. */ }
+      }
+      return saved;
     });
   }
 

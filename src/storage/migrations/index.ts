@@ -728,5 +728,29 @@ export const migrations: Migration[] = [
       project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
       provider TEXT NOT NULL, pending TEXT
     );`
+  },
+  {
+    version: 26,
+    sql: `
+      ALTER TABLE library_books ADD COLUMN modified_at TEXT;
+      CREATE TRIGGER library_insert_time AFTER INSERT ON library_books BEGIN
+        UPDATE library_books SET modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=new.id;
+      END;
+      CREATE TRIGGER library_update_time AFTER UPDATE OF version ON library_books BEGIN
+        UPDATE library_books SET modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=new.id;
+      END;
+      CREATE TABLE chat_views(project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL, state TEXT NOT NULL);
+      CREATE TABLE chat_turns(seq INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        id TEXT UNIQUE NOT NULL, state TEXT NOT NULL);
+      CREATE INDEX chat_order ON chat_turns(project_id,seq);
+      CREATE TABLE chat_index(turn_id TEXT NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
+        id TEXT PRIMARY KEY, role TEXT NOT NULL, body TEXT NOT NULL);
+      CREATE INDEX chat_lookup ON chat_index(turn_id,role);
+      CREATE TABLE chat_documents(project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        document_id TEXT NOT NULL, revision INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY(project_id,document_id,revision));
+      CREATE TABLE chat_edits(document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL, at TEXT NOT NULL, delta TEXT NOT NULL, PRIMARY KEY(document_id,revision));
+    `
   }
 ];

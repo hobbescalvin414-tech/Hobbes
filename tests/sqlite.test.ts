@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe("SqliteStore", () => {
-  it.each([19,20,21,22,23,24,25])("refuses incompatible V%i without writing a migration", version => {
+  it.each([19,20,21,22,23,24,25,26])("refuses incompatible V%i without writing a migration", version => {
     const folder = mkdtempSync(join(tmpdir(),"hobbes-incompatible-"));
     paths.push(folder);
     const path = join(folder,"project.sqlite");
@@ -40,7 +40,7 @@ describe("SqliteStore", () => {
     database.exec("PRAGMA user_version = 18");
     database.close();
     const store = new SqliteStore(path);
-    expect(store.db.prepare("PRAGMA user_version").get()?.user_version).toBe(25);
+    expect(store.db.prepare("PRAGMA user_version").get()?.user_version).toBe(26);
     store.close();
     const backup = new DatabaseSync(path+".pre-v24.sqlite",{readOnly:true});
     expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(18);
@@ -58,7 +58,7 @@ describe("SqliteStore", () => {
     store.close();
 
     const database = new DatabaseSync(path);
-    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 25 });
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
     expect(database.prepare("SELECT COUNT(*) AS count FROM device_preferences").get()).toEqual({ count: 1 });
     database.close();
   });
@@ -480,7 +480,7 @@ describe("SqliteStore", () => {
     store.close();
 
     const migrated = new DatabaseSync(path);
-    expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: 25 });
+    expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
     expect(migrated.prepare("SELECT content_json, status, deleted_at FROM documents WHERE id = 'document'").get())
       .toEqual({ content_json: contentJson, status: "active", deleted_at: null });
     expect(migrated.prepare("SELECT anchor_json, status, deleted_at FROM annotations WHERE id = 'annotation'").get())
