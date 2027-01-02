@@ -49,6 +49,12 @@ export class AgentRuntime {
   }
 
   start<Input, Result>(task: TaskProfile<Input, Result>, input: Input, project: ProjectContext): RuntimeHandle<Result> {
+    if (task.localTools?.length) {
+      const { localTools, ...profile } = task;
+      const tools = [...this.components.tools, ...localTools];
+      if (new Set(tools.map(tool => tool.name)).size !== tools.length) throw new Error("Duplicate task tool");
+      return new AgentRuntime({ ...this.components, tools }).start(profile, input, project);
+    }
     const invocationId = this.ids.next();
     const controller = new AbortController();
     const listeners = new Set<(event: RuntimeActivityEvent) => void>();
@@ -249,6 +255,17 @@ export class AgentRuntime {
           });
         }
       }
+      for (const item of task.localContext ?? []) {
+        const message = { id: this.ids.next(), role: "user" as const, content: [{
+          type: "text" as const, text: JSON.stringify({ ...item, contextKind: item.kind })
+        }] };
+        if (item.authority === "author-profile") {
+          const candidate = taskRequest(task, this.components, { invocationId, requestId: message.id, messages: [...messages, message] }, false);
+          if ((await this.components.provider.countTokens(candidate)).inputTokens > capacity) continue;
+        }
+        messages.push(message);
+        addVersions(sourceVersions, item.sourceVersions ?? []);
+      }
       if (this.components.contextMode === "folding" && task.tools.length) {
         workspace = new ContextWorkspace(() => this.ids.next(), messages.length);
       }
@@ -260,6 +277,7 @@ export class AgentRuntime {
         }
         if (requireTerminal) terminalPreparationAttempts += 1;
         const requestId = this.ids.next();
+        if (workspace) messages.splice(0, messages.length, ...workspace.reuse(messages));
         let request = taskRequest(task, this.components, { invocationId, requestId, messages }, requireTerminal);
         if (modelTurns === 0) {
           request = await fitInitialManuscriptRequest(
@@ -285,7 +303,13 @@ export class AgentRuntime {
           return safe;
         });
         request = prepared.request;
-        if (prepared.compacted) workspace?.afterCompaction(request.messages);
+        if (prepared.compacted && workspace) {
+          workspace.afterCompaction(request.messages);
+          request = { ...request, messages: workspace.reuse(request.messages) };
+          if ((await this.components.provider.countTokens(request)).inputTokens > capacity) {
+            throw new RuntimeError("context-exhausted", "恢复已读原文后空间不足，请缩小范围。");
+          }
+        }
         messages.splice(0, messages.length, ...request.messages);
         for (const event of prepared.events) {
           if (event.type === "context/reduced" || event.type === "context/externalized") {
@@ -308,6 +332,8 @@ export class AgentRuntime {
         emit({ type: "provider/requested", invocationId, requestId });
         const response = await readResponse(request, requireTerminal ? "finalize" : "task", recovery.ledger.context.currentTokens);
         memoryEvidence?.observe(request.messages);
+        task.onDelivered?.(request.messages);
+        workspace?.delivered(request.messages);
         modelTurns += 1;
         const calls = response.content
           .filter((block): block is ToolCallBlock => block.type === "tool_call")

@@ -141,6 +141,9 @@ function chapterStatsTool(reader: ProjectContextReader): ToolDefinition<unknown,
   }, chapterValidator(reader));
 }
 
+// Exact original boundaries survive schema validation without emitting offsets to the model.
+export const numberedParts = new WeakMap<object, string[]>();
+
 function manuscriptItem(data: ProjectData, document: Document, startParagraph?: number, endParagraph?: number) {
   const all = projectManuscriptParagraphs(document.content);
   const paragraphs = startParagraph === undefined ? all : all.slice(startParagraph - 1, endParagraph);
@@ -154,7 +157,7 @@ function manuscriptItem(data: ProjectData, document: Document, startParagraph?: 
     offset = paragraph.endChar;
   }
   parts.push(manuscript.slice(offset, endChar));
-  return {
+  const item = {
     ...chapterItem(document, parts.join(""), startChar),
     endChar,
     textFormat: "paragraph-numbered",
@@ -164,6 +167,8 @@ function manuscriptItem(data: ProjectData, document: Document, startParagraph?: 
     endParagraph: paragraphs[paragraphs.length - 1]?.number ?? null,
     completeDocument: startParagraph === undefined
   };
+  numberedParts.set(item, parts);
+  return item;
 }
 
 function fullManuscriptTool(reader: ProjectContextReader): ToolDefinition<unknown, unknown> {

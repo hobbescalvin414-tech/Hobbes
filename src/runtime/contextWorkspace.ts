@@ -1,3 +1,4 @@
+import { numberedParts } from "./projectContext/readTools";
 import type { JsonObject, JsonValue } from "../shared/json";
 import { collectSourceVersions, completeToolRounds, type ContextCompactionManifest } from "./contextCompaction";
 import type { ContextOperation } from "./contextTool";
@@ -82,6 +83,59 @@ export class ContextWorkspace {
     this.view.materials.set(id, { id, bodyId, call, result, tokens, authority });
     this.view.visible.set(id, result.id);
     return { ...result, content: [{ type: "text", text: "[" + id + "]" }, ...result.content] };
+  }
+
+  private readonly received = new Set<string>();
+
+  delivered(messages: readonly CanonicalMessage[]) {
+    const present = new Set(messages.map(m => m.id));
+    for (const [id, location] of this.view.visible) if (present.has(location)) this.received.add(id);
+  }
+
+  // Render from originals each time so evictions, reparenting and discards cannot leave stale links.
+  reuse(messages: readonly CanonicalMessage[]): CanonicalMessage[] {
+    const present = new Set(messages.map(m => m.id));
+    const native = new Map<string, ToolResultMessage>();
+    const seen = new Map<string, { id: string; visible: boolean }>();
+    const parent = parents(this.view);
+    const paths = (id: string) => [...this.view.folders.values()].filter(f => f.children.includes(id)).map(f => {
+      const path = [f.id];
+      while (parent.has(path[0])) path.unshift(parent.get(path[0])!);
+      return path.join("/");
+    });
+    for (const m of this.view.materials.values()) {
+      const location = this.view.visible.get(m.id);
+      const visible = !!location && present.has(location);
+      const direct = visible && location === m.result.id;
+      if (m.authority !== "manuscript" || m.result.status !== "ok") continue;
+      const value = m.result.content.find(b => b.type === "json")?.value;
+      if (!value || typeof value !== "object" || Array.isArray(value) || !Array.isArray(value.items)) continue;
+      let changed = false;
+      const items = value.items.map(item => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+        const parts = numberedParts.get(item);
+        if (!parts || typeof item.startParagraph !== "number") return item;
+        const display = [...parts];
+        const references = new Map<string, string[]>();
+        for (let i = 2; i < parts.length; i += 3) {
+          const key = JSON.stringify([item.documentId, item.revision, item.textFormat, parts[i-1], parts[i]]);
+          const prior = seen.get(key);
+          if (direct && prior) {
+            if (prior.visible) display[i] = "↪" + prior.id;
+            references.set(prior.id, paths(prior.id));
+          }
+          if (this.received.has(m.id) && !prior?.visible) seen.set(key, { id: m.id, visible });
+        }
+        if (!references.size) return item;
+        changed = true;
+        return { ...item, text: display.join(""), relatedMaterials: Object.fromEntries(references) };
+      });
+      if (direct) native.set(m.result.id, { ...m.result, content: [
+        { type: "text", text: "[" + m.id + "]" },
+        ...m.result.content.map(b => b.type === "json" && changed ? { ...b, value: { ...value, items } } : b)
+      ] });
+    }
+    return messages.map(m => native.get(m.id) ?? m);
   }
 
   isRetainedBody(message: CanonicalMessage) {

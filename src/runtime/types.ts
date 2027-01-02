@@ -181,7 +181,7 @@ export type EvidenceRecord = {
   contentHash: string;
 };
 
-export type AuthorityClass = "current-author" | "author-story-info" | "manuscript" | "author-annotation" | "project-memory" | "ai-inference";
+export type AuthorityClass = "library" | "author-profile" | "writing-history" | "current-author" | "author-story-info" | "manuscript" | "author-annotation" | "project-memory" | "ai-inference";
 
 export type ContextContribution = {
   kind: string;
@@ -212,6 +212,9 @@ export type ContextPage<T extends JsonValue = JsonValue> = {
 };
 
 export type AccessScope =
+  | "library:read"
+  | "profile:read"
+  | "history:read"
   | "manuscript:read"
   | "author-annotations:read"
   | "project-memory:read"
@@ -246,7 +249,7 @@ export interface ToolDefinition<Input, Output> {
   readonly idempotency: "idempotent" | "idempotent-with-key" | "non-idempotent";
   readonly repeatability: "repeatable" | "cursor-repeatable" | "single-use-by-domain";
   readonly activity?: { key: string; resourceType?: string };
-  readonly evidenceAuthority?: (output: Output) => AuthorityClass;
+  evidenceAuthority?(output: Output): AuthorityClass;
   validate?(input: Input, context: ToolContext): Promise<{ ok: true } | { ok: false; code: string; message: string; retryableByModel: boolean }>;
   run(input: Input, context: ToolContext): Promise<Output>;
 }
@@ -260,6 +263,9 @@ export type ToolGrant = {
 
 export type PromptSection = { id: string; text: string };
 export type TaskProfile<Input, Result> = {
+  localContext?: readonly ContextContribution[];
+  localTools?: readonly ToolDefinition<unknown, unknown>[];
+  onDelivered?: (messages: readonly CanonicalMessage[]) => void;
   id: string;
   version: string;
   input: Schema<Input>;
