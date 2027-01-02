@@ -1,4 +1,6 @@
 import type { Editors } from "./useWritingPlace";
+import { useEffect, useMemo } from "react";
+import { WritingSession } from "../editor/writing";
 import type { Annotation } from "../../../domain/annotation";
 import type { Document, DocumentContent } from "../../../domain/document";
 import { Editor, type Selection } from "../editor/Editor";
@@ -19,6 +21,9 @@ export function ManuscriptFlow({ editors, documents, annotations, activeId, manu
   onOpenAnnotation(documentId: string, annotationId: string): void;
   onAnnotationPositions(documentId: string, positions: Record<string, number>): void;
 }): React.JSX.Element {
+  const projectId = documents[0]?.projectId;
+  const writing = useMemo(() => new WritingSession(projectId), [projectId]);
+  useEffect(() => () => { void writing.finish(); }, [writing]);
   return <div className="manuscript-flow">
     {documents.map((document) => {
       const documentAnnotations = annotations.filter((item) => item.documentId === document.id);
@@ -38,6 +43,7 @@ export function ManuscriptFlow({ editors, documents, annotations, activeId, manu
           onBlur={(event) => onTitleBlur(document.id, event.target.value)}
         />}
         <Editor
+          writing={writing}
           editors={editors}
           documentId={document.id}
           key={recoveryKey(document)}

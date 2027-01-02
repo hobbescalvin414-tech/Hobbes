@@ -1,4 +1,5 @@
 import { NoteDialog } from "./NoteDialog";
+import { WritingCapture, type WritingSession } from "./writing";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { paragraphAlignment } from "../../../shared/formatting";
@@ -21,6 +22,7 @@ export function selectionPayload(selection: Selection): Selection {
 }
 
 type Props = {
+  writing: WritingSession;
   editors: Editors;
   documentId: string;
   content: DocumentContent;
@@ -48,7 +50,9 @@ export function handleManuscriptTab(view: EditorView, event: KeyboardEvent): boo
   return true;
 }
 
-export function Editor({ editors, documentId, content, annotations, onChange, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions }: Props): React.JSX.Element {
+export function Editor({ writing, editors, documentId, content, annotations, onChange, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions }: Props): React.JSX.Element {
+  const [capture] = useState(() => new WritingCapture(writing, documentId));
+  useLayoutEffect(() => writing.register(capture.commit), [writing, capture]);
   const selection = useRef<Selection | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [composer, setComposer] = useState<Selection | null>(null);
@@ -65,13 +69,21 @@ export function Editor({ editors, documentId, content, annotations, onChange, on
       },
       scrollThreshold: { top: 85, right: 0, bottom: 72, left: 0 },
       scrollMargin: { top: 110, right: 0, bottom: 155, left: 0 },
+      handleDOMEvents: {
+        compositionstart() { capture.start(); return false; },
+        compositionend() { capture.end(); return false; }
+      },
       handleKeyDown(view, event) {
+        capture.key(event.key);
         if (event.ctrlKey && event.code === "KeyE" && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
           return editor?.commands.toggleTextAlign("center") ?? false;
         }
         return handleManuscriptTab(view, event);
       }
+    },
+    onTransaction: ({ transaction, editor: nextEditor }) => {
+      capture.update(transaction, nextEditor.state.doc, nextEditor.view.composing);
     },
     onUpdate: ({ editor: nextEditor }) => {
       onChange(fromEditorContent(nextEditor.getJSON()));
