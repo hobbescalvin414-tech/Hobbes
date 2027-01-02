@@ -1,5 +1,6 @@
 import { app, BrowserWindow, powerMonitor, dialog, shell } from "electron";
 import { join } from "node:path";
+import { Chat } from "../app/chat";
 import { Library } from "../app/library";
 import { CharacterReports } from "../app/characterReports";
 import { characterContext } from "../runtime/characterTasks";
@@ -108,6 +109,7 @@ app.whenReady().then(async () => {
   powerMonitor.on("unlock-screen", () => cruise.setSystemBlock("locked", false));
   let lastExport: string | undefined;
   const services = {
+    chat:new Chat(store,writingHistory,profiles,library,()=>modelSettings.provider(),cruise,developerLog),
     library,
     writingHistory, profiles,
     story: {

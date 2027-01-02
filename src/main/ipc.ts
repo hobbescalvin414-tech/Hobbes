@@ -67,7 +67,11 @@ import {
   developerLogSnapshotSchema
 } from "../shared/ipc";
 
+import { chatCommand } from "../shared/chat";
+import type { Chat } from "../app/chat";
+
 type Services = {
+  chat?:Chat;
   profiles?: AuthorProfiles;
   writingHistory?: WritingHistory;
   story: {
@@ -102,11 +106,21 @@ type Services = {
 export function registerIpc(window: BrowserWindow, services: Services, closeWindow: (quit: boolean) => void): void {
   if (services.developerLog) observeWindow(window, services.developerLog, () => services.project.lastOpened());
   const handle = windowIpc(window);
+  if(services.chat)handle(channels.chat,async value=>{
+    const {projectId,input}=chatCommand.parse(value);
+    if(services.project.lastOpened()!==projectId)throw Error("项目已切换");
+    const result=await services.chat!.command(projectId,input,event=>{
+      if(!window.webContents.isDestroyed()&&services.project.lastOpened()===projectId)window.webContents.send(channels.chatProgress,event);
+    });
+    if(services.project.lastOpened()!==projectId)throw Error("项目已切换");
+    if(result.annotation)services.cruise.noteProfileInput(projectId);
+    return result;
+  });
   if (services.modelSettings) registerModelSettingsIpc(window, services.modelSettings);
-  const stopLibrary = services.library && registerLibraryIpc(window, services.library, () => services.project.lastOpened(), id => services.cruise.noteProfileInput(id));
+  const stopLibrary = services.library && registerLibraryIpc(window, services.library, () => services.project.lastOpened(), id => {services.chat?.stop(id); services.cruise.noteProfileInput(id);});
   const stopReviews = registerReviewIpc(window, services.review, services.cruise);
   const cancelCharacter = registerCharacterIpc(window, services.characters, services.cruise, () => services.project.lastOpened());
-  const cancelReviews = () => { stopLibrary?.(); return Promise.all([stopReviews(), cancelCharacter()]); };
+  const cancelReviews = () => { services.chat?.stop(); stopLibrary?.(); return Promise.all([stopReviews(), cancelCharacter()]); };
   let storyTask: { requestId: string; controller: AbortController; done: Promise<void> } | undefined;
   const cancelStory = async () => {
     const task = storyTask;
@@ -194,6 +208,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     stopLibrary?.();
     if (projectId === services.project.lastOpened()) await cancelCharacter();
     services.library?.cancelProject(projectId);
+    services.chat?.stop(projectId);
     services.project.trash(projectId);
   });
   handle(channels.restoreProject, (value) => services.project.restore(openProjectSchema.parse(value).projectId));
@@ -274,6 +289,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   handle(channels.moveDocumentToTrash, async (value) => {
     const input = moveDocumentToTrashSchema.parse(value);
+    services.chat?.stop(input.projectId);
     const result = services.document.moveToTrash(input.projectId, input.documentId, input.expectedStructureRevision);
     await cancelStucks();
     return result;
@@ -334,6 +350,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
   });
   handle(channels.deleteTag, async (value) => {
     const input = deleteTagSchema.parse(value);
+    services.chat?.stop(input.projectId);
     services.tag.delete(input.projectId, input.id);
     services.cruise.noteProfileInput?.(input.projectId);
     await cancelStucks();
@@ -425,11 +442,13 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
       if (!services.developerLog?.development) throw new Error("开发者模式未开启");
       return services.profiles.inspect(input.projectId);
     }
+    services.chat?.stop(input.projectId);
     services.profiles.correct(input.projectId,input.action === "correct" ? input.text : "");
     if (input.action === "correct") services.cruise.noteProfileInput?.(input.projectId);
   });
   handle(channels.clearMemory, (value) => {
     const input = clearMemorySchema.parse(value);
+    services.chat?.stop(input.projectId);
     const cleared = services.memory.clear(input.projectId, input.expectedGeneration, input.expectedFiles);
     services.library?.cancelProject(input.projectId,true);
     return cleared;

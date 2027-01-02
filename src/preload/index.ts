@@ -1,3 +1,4 @@
+import type { ChatProgress } from "../shared/chat";
 import { contextBridge, ipcRenderer } from "electron";
 import { channels } from "../shared/channels";
 import type { ReviewActivityMessage } from "../shared/review";
@@ -101,6 +102,12 @@ function parseCruiseStatus(value: unknown): CruiseStatusView {
 }
 
 const api: HobbesApi = {
+  chat:(projectId,input)=>ipcRenderer.invoke(channels.chat,{projectId,input}),
+  onChat(listener){
+    const receive=(_:unknown,event:ChatProgress)=>listener(event);
+    ipcRenderer.on(channels.chatProgress,receive);
+    return ()=>{ipcRenderer.removeListener(channels.chatProgress,receive);};
+  },
   getStoryData: (projectId, section) => ipcRenderer.invoke(channels.getStoryData, { projectId, section }),
   setGraphMaintenance: (projectId, kind, enabled) => ipcRenderer.invoke(channels.setGraphMaintenance, { projectId, kind, enabled }),
   runStoryTask: (projectId, requestId, input) => ipcRenderer.invoke(channels.runStoryTask, { projectId, requestId, input }),

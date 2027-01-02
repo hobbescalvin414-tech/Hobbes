@@ -1,0 +1,256 @@
+import {randomUUID} from "node:crypto";
+import {projectManuscript,projectManuscriptParagraphs} from "../domain/manuscript";
+import {chatInstructions,deepInstructions,organizeInstructions} from "../runtime/chatInstructions";
+import {readProviderResponse} from "../runtime/providerResponse";
+import {createCostAccumulator,createUsageAccumulator} from "../runtime/usage";
+import type {CanonicalMessage,CanonicalRequest,ProviderAdapter,ToolCallBlock} from "../runtime/types";
+import {Workbench,type View,type Entry} from "../runtime/workbench";
+import {messageId,type Turn,type ChatStore} from "../storage/chat";
+import type {WritingHistory} from "../storage/writingHistory";
+import type {DeveloperLog} from "../main/developerLog";
+import {ChatTools} from "./chatTools";
+import {hints} from "./chatSearch";
+import {ChatSources} from "./chatSources";
+
+function message(text:string,role:"system"|"user"="user"):CanonicalMessage{
+  return {role,id:randomUUID(),content:[{type:"text",text}]};
+}
+const calls=(m:Extract<CanonicalMessage,{role:"assistant"}>)=>m.content.filter((b):b is ToolCallBlock=>b.type==="tool_call");
+const overflow="本轮输入和必要材料超过模型窗口，请缩小附件或读取范围后重试。原问题已保留。";
+
+export class ChatRun{
+  readonly limit:number;
+  readonly deepLimit:number;
+  readonly bench:Workbench;
+  readonly tools:ChatTools;
+  readonly profile;
+  readonly recent:string[];
+  readonly changes:string[];
+  readonly invocation=randomUUID();
+  readonly original:View;
+  readonly author:Entry;
+  private readonly tail:CanonicalMessage[]=[];
+  private readonly omit=new Set<string>();
+  private readonly attachments:unknown[]=[];
+  private compact=false;
+  private recovered=false;
+  private readonly ids=new Set<string>();
+  before=0;
+  constructor(readonly storage:ChatStore,readonly source:ChatSources,readonly history:WritingHistory,
+    readonly provider:ProviderAdapter,readonly turn:Turn,readonly prior:Turn[],view:View,readonly version:number,
+    readonly signal:AbortSignal,readonly emit:(phase:string,text:string)=>void,readonly log?:DeveloperLog){
+    const caps=provider.capabilities(provider.model);
+    const capacity=Math.floor((caps.contextWindow-caps.maxOutputTokens)*.96);
+    this.limit=Math.min(258000,capacity);
+    this.deepLimit=Math.min(500000,capacity);
+    this.original=structuredClone(view);
+    this.profile=storage.profiles.chat(source.project);
+    this.changes=source.changes(prior.at(-1)?.base);
+    this.recent=prior.slice(-2).flatMap(t=>[messageId("user",t.id),messageId("assistant",t.id)]);
+    this.bench=new Workbench(view,prior.flatMap(t=>t.entries),source.check);
+    this.tools=this.makeTools(this.bench,false);
+    const id=messageId("user",turn.id);
+    this.author={id,turn:turn.id,at:turn.at,text:turn.text,role:"user",refs:[],depends:[]};
+    this.bench.entries.set(id,this.author);
+    this.bench.current.add(id);
+    turn.entries.push(this.author);
+    const sel=turn.selection;
+    if(sel){
+      const d=source.data.documents.find(d=>d.id===sel.documentId)!;
+      const projection=projectManuscript(d.content);
+      const start=[...projection.text.slice(0,projection.proseMirrorToUtf16.get(sel.from))].length;
+      const end=[...projection.text.slice(0,projection.proseMirrorToUtf16.get(sel.to))].length;
+      const range=projectManuscriptParagraphs(d.content).filter(p=>p.endChar>start&&p.startChar<end);
+      if(range.length)this.author.refs.push(source.ref("正文",d.id,range[0].number,range.at(-1)!.number));
+      this.attachments.push({...sel,quote:sel.quote.length>this.tools.size?this.tools.page(id,sel.quote):sel.quote,sources:this.author.refs});
+    }
+    if(turn.reference){
+      const item=this.bench.describe(turn.reference,"full",true);
+      if(!item)throw Error("引用已失效");
+      this.omit.add(turn.reference);
+      const body=JSON.stringify(item);
+      this.attachments.push(body.length>this.tools.size?this.tools.page(turn.reference,body):item);
+      this.tools.opened.add(turn.reference);
+    }
+  }
+  private makeTools(bench:Workbench,organizing:boolean){
+    return new ChatTools(this.source,bench,this.turn,this.history,this.profile,this.signal,organizing,Math.max(120,Math.min(12000,Math.floor(this.limit/20))),this.changes);
+  }
+  private request(tools:ChatTools,messages:CanonicalMessage[],invocationId:string):CanonicalRequest{
+    const [primaryTerminal,...rest]=tools.definitions;
+    return {invocationId,requestId:randomUUID(),model:this.provider.model,messages,tools:rest,primaryTerminal,
+      toolChoice:"auto",maxOutputTokens:this.provider.capabilities(this.provider.model).maxOutputTokens};
+  }
+  private async count(request:CanonicalRequest){
+    const count=await this.provider.countTokens(request);
+    this.signal.throwIfAborted();
+    return count.inputTokens;
+  }
+  private async send(request:CanonicalRequest,tools:ChatTools,limit:number){
+    const tokens=await this.count(request);
+    if(tokens>limit)throw Error(overflow);
+    this.guard();
+    const usage=createUsageAccumulator();
+    let stream="";
+    const response=await readProviderResponse(this.provider,{next:randomUUID},request,this.signal,usage,createCostAccumulator(),()=>{},delta=>{
+      if(!tools.organizing&&!this.signal.aborted)this.emit("正在回复",stream+=delta);
+    });
+    this.guard();
+    this.log?.activity(this.source.project,tools.organizing?"chat.organize":"chat.request",tools.organizing?"整理对话":"侧栏对话",
+      {tokens,limit,model:request.model,usage:{...usage.snapshot()},tools:calls(response).map(c=>c.toolName!)}, "info","activity",request.requestId);
+    if(response.stop==="length")throw Error("回复超过模型输出限制");
+    return response;
+  }
+  guard(){
+    this.signal.throwIfAborted();
+    const {project,base,db}=this.source;
+    if(this.storage.view(project).version!==this.version)throw Error("工作台已失效");
+    const books=this.source.library.list(project).books;
+    if(Object.entries(base.books).some(([id,version])=>!books.some(b=>b.id===id&&b.version===version))||
+      Number(db.prepare("SELECT generation FROM project_memory_state WHERE project_id=?").get(project)?.generation??0)!==base.epoch||
+      this.storage.profiles.read(project).revision!==base.profile)throw Error("可读资料已变化，请重试。");
+  }
+  private render(bench=this.bench,compact=this.compact){
+    const visible=bench.visible(this.recent,this.omit,compact);
+    const matches=this.prior.length?hints(bench,this.turn.text,new Set([...visible.shown,this.author.id,...this.omit]),this.author.refs[0]?.hash):[];
+    const messages=[message(chatInstructions,"system")];
+    if(this.profile.summary)messages.push(message(JSON.stringify({"USER.md":this.profile.summary,authority:"参考"})));
+    if(visible.out.length)messages.push(message(JSON.stringify({历史材料:visible.out})));
+    messages.push(message(this.changes.slice(0,12).join("\n")+(this.changes.length>12?"\n更多位置见 read_changes":"")));
+    if(matches.length)messages.push(message(JSON.stringify({历史线索:matches})));
+    if(this.attachments.length)messages.push(message(JSON.stringify({明确附件:this.attachments})));
+    messages.push(message("["+this.author.id+"]\n"+this.turn.text),...this.tail);
+    return {request:this.request(this.tools,messages,this.invocation),shown:visible.shown};
+  }
+  async answer(){
+    for(let step=0;step<32;step++){
+      let current=this.render();
+      let tokens=await this.count(current.request);
+      if(tokens>=this.limit*.9&&this.prior.length&&!this.recovered){
+        const minimum=await this.count(this.render(this.bench,true).request);
+        if(minimum<tokens){
+          this.recovered=true;
+          this.emit("正在整理上下文","");
+          await this.organize(true,tokens);
+          current=this.render();
+          tokens=await this.count(current.request);
+        }
+      }
+      if(tokens>this.limit){
+        this.compact=true;
+        current=this.render();
+        tokens=await this.count(current.request);
+      }
+      this.before=tokens;
+      const response=await this.send(current.request,this.tools,this.limit);
+      for(const id of [...current.shown,this.author.id,...this.omit,...this.tools.pending]){
+        this.bench.delivered.add(id);
+        const e=this.bench.entries.get(id);
+        if(e?.role==="tool"&&!this.bench.state(id).stale)for(const ref of e.refs)if(!ref.partial)this.tools.locations.set(JSON.stringify(ref),id);
+      }
+      const batch=calls(response);
+      if(!batch.length){
+        const text=response.content.filter(b=>b.type==="text").map(b=>b.text).join("");
+        if(!text.trim()||response.stop!=="stop")throw Error("未收到完整回复");
+        if([...text.matchAll(/\[资料(\d+)\]/gu)].some(m=>!this.turn.citations[Number(m[1])-1]))throw Error("回复缺少核验过的引文");
+        const id=messageId("assistant",this.turn.id);
+        const entry:Entry={id,turn:this.turn.id,role:"assistant",at:new Date().toISOString(),text,refs:[],
+          depends:[...new Set([this.author.id,...this.tools.used,...this.tools.opened])]};
+        this.turn.entries.push(entry);
+        this.bench.entries.set(id,entry);
+        this.turn.answer=text;
+        this.turn.status="done";
+        this.guard();
+        const latest=this.live();
+        const verified=new Workbench(this.bench.view,[...this.bench.entries.values()],latest.check);
+        if(verified.view.folders.some(f=>f.revision!==this.original.folders.find(o=>o.id===f.id)?.revision&&verified.state(f.id).stale))
+          verified.view=this.original;
+        this.storage.complete(this.source.project,this.turn,this.version,verified);
+        return;
+      }
+      this.tail.push(response);
+      for(const call of batch){
+        if(this.ids.has(call.callId!))throw Error("重复工具编号");
+        this.ids.add(call.callId!);
+        this.emit("正在查阅","");
+        this.tail.push(await this.tools.call(call,batch.length===1));
+        this.guard();
+        this.storage.update(this.source.project,this.turn);
+      }
+    }
+    throw Error("本轮查阅次数过多，请重试。");
+  }
+  private live(){
+    return new ChatSources(this.source.db,this.storage.store.getProject(this.source.project),this.source.library,this.source.base.through,this.profile.revision,this.source.base.at);
+  }
+  async organize(deep:boolean,before=this.before){
+    const last=this.bench.view.maintenance;
+    const through=this.prior.length;
+    if(last&&last.deep===deep&&last.after>this.limit*.60&&before-last.after<this.limit*.08)return;
+    const working=new Workbench(structuredClone(this.bench.view),this.prior.flatMap(t=>t.entries),this.source.check);
+    const tools=this.makeTools(working,true),limit=deep?this.deepLimit:this.limit;
+    const invocation=randomUUID();
+    const stats=this.history.list(this.source.project,this.prior.at(-2)?.base.through??0,this.source.base.through,40).items;
+    const entries=working.visible(this.recent).out;
+    const shown=new Set(working.visible(this.recent).shown);
+    for(const t of this.prior.slice(-2))for(const e of t.entries)if(e.role==="tool"&&!shown.has(e.id)&&working.view.levels[e.id]!=="archive"){
+      const item=working.describe(e.id,"title");
+      if(item)entries.push(item);
+    }
+    let after=before;
+    try{
+      const queue=[entries];
+      let passes=0;
+      while(queue.length){
+        if(++passes>24)throw Error(overflow);
+        const items=queue.shift()!;
+        const prompt=[message(organizeInstructions+(deep?"\n"+deepInstructions:""),"system"),
+          message(JSON.stringify({目标:Math.floor(this.limit*.57),用量:before,变化:this.changes.slice(0,12),
+            修改组:stats.map(g=>[g.id,g.documentId,g.from,g.to,g.variants]),工作台:items,
+            使用:items.map(item=>{const id=(item as {id:string}).id;return [id,working.view.access[id],JSON.stringify(item).length];})}))];
+        if(await this.count(this.request(tools,prompt,invocation))>limit){
+          if(items.length<2)throw Error(overflow);
+          const mid=Math.ceil(items.length/2);
+          queue.unshift(items.slice(0,mid),items.slice(mid));continue;
+        }
+        for(let i=0;i<6;i++){
+          const response=await this.send(this.request(tools,prompt,invocation),tools,limit);
+          for(const x of items)working.delivered.add((x as {id:string}).id);
+          for(const id of tools.pending)working.delivered.add(id);
+          const batch=calls(response);
+          if(!batch.length)throw Error("没有整理结果");
+          prompt.push(response);
+          let done=false;
+          for(const c of batch){
+            const result=await tools.call(c,batch.length===1);
+            prompt.push(result);
+            if(result.status!=="ok")throw Error("整理操作不可用");
+            if(c.toolName==="manage_context"&&!JSON.parse((result.content[0] as {text:string}).text).value?.expanded?.length)done=true;
+          }
+          if(done)break;
+          if(i===5)throw Error("整理未结束");
+        }
+      }
+      this.guard();
+      const live=this.live();
+      const checked=new Workbench(working.view,[...working.entries.values()],live.check);
+      for(const f of working.view.folders){
+        if(f.revision===this.bench.folder(f.id)?.revision)continue;
+        if(checked.state(f.id).stale)throw Error("整理依据已改");
+        for(const id of f.basis)if(!this.bench.entries.has(id)&&working.entries.has(id)){
+          const e=working.entries.get(id)!;
+          const stub={...e,text:"按来源回读"};
+          this.bench.entries.set(id,stub);
+          this.turn.entries.push(stub);
+        }
+      }
+      const cost=async(b:Workbench)=>this.count(this.request(tools,[message(JSON.stringify(b.visible(this.recent).out))],invocation));
+      const saved=await cost(this.bench)-await cost(working);
+      this.guard();
+      if(saved>0){this.bench.view=working.view;after=before-saved;}
+    }catch{this.signal.throwIfAborted();}
+    finally{this.provider.invalidateTokenCount?.(invocation);}
+    this.guard();
+    this.bench.view.maintenance={through,before,after,deep};
+  }
+}

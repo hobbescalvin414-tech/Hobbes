@@ -1,4 +1,5 @@
 export const channels = {
+  chat: "chat:command", chatProgress:"chat:progress",
   getModelSettings: "model-settings:get",
   saveModelSettings: "model-settings:save",
   deleteModelKey: "model-settings:delete-key",

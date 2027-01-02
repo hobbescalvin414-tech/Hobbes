@@ -1,3 +1,4 @@
+import type { ChatProgress, ChatCommand, ChatPage } from "./chat";
 import type { LibraryAction, LibraryResponse } from "./library";
 import type { WritingBatch } from "./writing";
 import { z } from "zod";
@@ -225,6 +226,8 @@ export const developerLogSnapshotSchema: z.ZodType<DeveloperLogSnapshot> = z.obj
 export type WritingHeat = { day: string; level: number };
 
 export interface HobbesApi extends ModelSettingsApi {
+  chat(projectId:string,input:ChatCommand):Promise<ChatPage>;
+  onChat(listener:(event:ChatProgress)=>void):()=>void;
   library<T extends LibraryAction>(projectId: string, input: T): Promise<LibraryResponse[T["action"]]>;
   onLibraryProgress(callback: (projectId: string, percent: number) => void): () => void;
   getStoryData(projectId: string, section: StoryData["section"]): Promise<StoryData>;

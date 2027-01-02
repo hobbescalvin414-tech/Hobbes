@@ -63,7 +63,7 @@ export class ChatSources {
       const list=this.text.get(key)!;
       const trace=traceRange(this.db,key,Number(s.version),d.revision,s.start!,s.end!);
       if(!trace)return {status:"unknown"};
-      let {start,end}=trace;
+      const {start,end}=trace;
       if(fingerprint(list.slice(start-1,end))===s.hash)return {status:"current",start,end};
       const length=s.end!-s.start!+1;
       if(length<=8){
