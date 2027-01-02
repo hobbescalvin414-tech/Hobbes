@@ -97,7 +97,8 @@ app.whenReady().then(async () => {
         throw error;
       }
       return !first && profiles.observe(runtime,data,signal);
-    }
+    },
+    id=>semantic.hasPending(id)
   );
   modelSettings.subscribe(() => cruise.modelChanged());
   powerMonitor.on("suspend", () => cruise.setSystemBlock("suspended", true));

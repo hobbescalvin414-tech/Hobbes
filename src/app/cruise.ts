@@ -73,7 +73,8 @@ export class CruiseController {
     private readonly clock: Clock = { now: Date.now, setTimeout, clearTimeout },
     private readonly debug?: CruiseDebugSink,
     private readonly modelAdmission: (confirmedAt?: string) => boolean = () => true,
-    private readonly observe?: (data: ProjectData, signal: AbortSignal) => Promise<boolean>
+    private readonly observe?: (data: ProjectData, signal: AbortSignal) => Promise<boolean>,
+    private readonly pendingReview?: (id:string)=>boolean
   ) {}
 
   async activate(projectId: string | null): Promise<void> {
@@ -89,6 +90,7 @@ export class CruiseController {
           this.initializedProjects.add(projectId);
         }
         this.emit(this.view(projectId));
+        if (this.reviewWaiting(projectId)) this.scheduleProfile(projectId);
       } catch {
         this.schedulingFailed(projectId);
       }
@@ -163,17 +165,17 @@ export class CruiseController {
   }
 
   private scheduleProfile(projectId: string): void {
-    if (!this.canObserve(projectId) || !this.savedProjects.has(projectId)) return;
+    if (!this.canObserve(projectId,true) || (!this.savedProjects.has(projectId) && !this.reviewWaiting(projectId))) return;
     if (this.profileTimer) this.clock.clearTimeout(this.profileTimer);
     const sequence = this.pendingProfiles.get(projectId);
     this.profileTimer = this.clock.setTimeout(() => {
       this.profileTimer = null;
       const start = () => {
-        if (!this.timer && sequence === this.pendingProfiles.get(projectId)) this.observeOnce(projectId);
+        if ((!this.timer || this.reviewWaiting(projectId)) && sequence === this.pendingProfiles.get(projectId)) this.observeOnce(projectId);
       };
       if (this.supplement) void this.supplement.done.then(start);
       else start();
-    }, this.timing.pauseMs);
+    }, Math.max(this.timing.pauseMs,(this.attempts.get(projectId)?.next ?? 0)-this.clock.now()));
   }
 
   noteSaveFailure(projectId: string, documentId: string): void {
@@ -286,11 +288,15 @@ export class CruiseController {
     this.log(projectId, "scheduler.unavailable", "巡航暂不可用，正文仍可编辑和保存", undefined, "warning");
   }
 
-  private canObserve(projectId: string): boolean {
+  private reviewWaiting(projectId:string) {
+    try { return this.pendingReview?.(projectId) ?? false; } catch { return false; }
+  }
+
+  private canObserve(projectId: string, scheduling=false): boolean {
     const budget = this.attempts.get(projectId);
-    return !!this.observe && this.pendingProfiles.has(projectId)
+    return !!this.observe && (this.pendingProfiles.has(projectId) || this.reviewWaiting(projectId))
       && (budget?.count ?? 0) < (this.timing.maxProfileRunsPerSession ?? DEFAULT_TIMING.maxRunsPerSession)
-      && (budget?.next ?? 0) <= this.clock.now();
+      && (scheduling || (budget?.next ?? 0) <= this.clock.now());
   }
 
   private observeOnce(projectId: string): void {
@@ -302,8 +308,9 @@ export class CruiseController {
       if (controller.signal.aborted || !this.eligibleState(projectId, true)
         || sequence !== this.pendingProfiles.get(projectId)) return;
       this.pendingProfiles.delete(projectId);
+      const reviewing = this.reviewWaiting(projectId);
       const changed = await this.observe!(this.store.getProject(projectId), controller.signal);
-      if (changed && !controller.signal.aborted) budget.count++;
+      if ((changed || reviewing) && !controller.signal.aborted) budget.count++;
     }).catch(() => {
       if (!controller.signal.aborted) {
         budget.count++;
@@ -312,6 +319,7 @@ export class CruiseController {
     }).finally(() => {
       this.attempts.set(projectId, budget);
       if (this.supplement?.controller === controller) this.supplement = undefined;
+      if (!controller.signal.aborted && this.reviewWaiting(projectId) && this.activeProjectId===projectId) this.scheduleProfile(projectId);
     });
     this.supplement = { projectId, controller, done };
   }
@@ -398,7 +406,7 @@ export class CruiseController {
   private eligibleState(projectId: string, includeProfile = false): CruiseState | null {
     // This runs on every manuscript save. Reject cheap gates before touching
     // storage, and never deserialize the manuscript just to schedule a timer.
-    if (projectId !== this.activeProjectId || !this.savedProjects.has(projectId)
+    if (projectId !== this.activeProjectId || (!this.savedProjects.has(projectId) && !(includeProfile && this.reviewWaiting(projectId)))
       || this.failedDocuments.has(projectId) || this.interactiveProjectId
       || this.systemBlocks.size || this.running) return null;
     const settings = this.store.getCruiseSettings(projectId);
