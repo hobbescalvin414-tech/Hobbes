@@ -1,15 +1,17 @@
 import { z } from "zod";
 import type { Library } from "../app/library";
-import { bookSchema, libraryRead, librarySearch, passageSchema, type Passage, type Citation } from "../shared/library";
+import { bookSchema, libraryRead, librarySearch, libraryVersions, passageSchema, type Passage, type Citation } from "../shared/library";
 import { defineSchema } from "./schema";
 import type { reviewTask } from "./reviewTask";
 import type { CanonicalMessage, ToolDefinition } from "./types";
 
+const sourceVersions = z.array(z.object({ source: z.string(), id: z.string(), revision: z.number().int() }));
 const searchOutput = z.object({
+  sourceVersions,
   hits: z.array(z.object({ book: bookSchema, paragraph: z.number(), snippet: z.string(), match: z.enum(["text", "semantic"]) })),
   next: z.number().optional(), degraded: z.boolean().optional()
 });
-const readOutput = z.object({ items: z.array(passageSchema), next: z.number().optional() });
+const readOutput = z.object({ sourceVersions, items: z.array(passageSchema), next: z.number().optional() });
 const terminal = z.strictObject({
   title: z.string().trim().min(1).max(200), content: z.string().trim().min(1),
   citations: z.array(z.strictObject({
@@ -81,9 +83,10 @@ export function reviewLibrary(library: Library, projectId: string, targets: stri
       if (ctx.project.projectId !== projectId) throw new Error("项目不匹配。");
       const key = JSON.stringify([input.query.toLowerCase(), input.offset ?? 0, input.ids?.slice().sort()]);
       const attempts = queries.get(key) ?? 0;
-      if (attempts >= 2) return { hits: [] };
+      if (attempts >= 2) return { hits: [], sourceVersions: [] };
       queries.set(key, attempts + 1);
-      return library.search(projectId, input, ctx.signal, true, books);
+      const page = await library.search(projectId, input, ctx.signal, true, books);
+      return { ...page, sourceVersions: libraryVersions(page.hits) };
     }
   };
   const read: ToolDefinition<z.infer<typeof libraryRead>, z.infer<typeof readOutput>> = {
@@ -94,7 +97,7 @@ export function reviewLibrary(library: Library, projectId: string, targets: stri
         || !(known.has(input.id) || delivered.some(p => p.book.id === input.id))) throw new Error("请先检索资料并核对版本。");
       const items = library.read(projectId, input);
       const last = items.at(-1)!;
-      return { items, ...(last.paragraph < last.book.count ? { next: last.paragraph + 1 } : {}) };
+      return { items, sourceVersions: libraryVersions(items), ...(last.paragraph < last.book.count ? { next: last.paragraph + 1 } : {}) };
     }
   };
   return { passages, observe, citations, tools: books.length ? [search, read] : [] };

@@ -1,4 +1,4 @@
-import { passageSchema } from "../shared/library";
+import { libraryVersions, passageSchema } from "../shared/library";
 import { z } from "zod";
 import { reviewReportSchema } from "../domain/reviewReport";
 import { PROJECT_CONTEXT_CONTRIBUTOR_IDS } from "./projectContext";
@@ -37,7 +37,7 @@ export const reviewContextContributor: ContextContributor = {
     const { revision, passages, ...request } = reviewInputSchema.parse(input);
     return [
       { kind: "review-request", authority: "current-author", content: { ...request, ...(revision ? { feedback: revision.feedback } : {}) } },
-      ...(passages?.length ? [{ kind: "selected-literature", authority: "library" as const, content: passages }] : []),
+      ...(passages?.length ? [{ kind: "selected-literature", authority: "library" as const, content: passages, sourceVersions: libraryVersions(passages) }] : []),
       ...(revision ? [{ kind: "previous-review", authority: "ai-inference" as const, content: revision.report }] : [])
     ];
   }

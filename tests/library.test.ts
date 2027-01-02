@@ -69,6 +69,7 @@ it("paginates a long text, handles version changes and rejects tampered passages
   const b = library.confirm(projectId, change, change.preview.fields, a);
   expect(() => library.verify(projectId, old)).toThrow("重新选择");
   expect(b.version).not.toBe(a.version);
+  expect(b.revision).toBe(a.revision + 1);
   expect((await library.search(projectId, { query: "Nora" }, signal, false, [a])).hits).toEqual([]);
   library.remove(projectId, b);
   expect((await library.search(projectId, { query: "Nora" }, signal, false)).hits).toEqual([]);

@@ -10,7 +10,7 @@ export const bookFields = z.strictObject({
 });
 const locator = z.strictObject({ id, version: id });
 export const bookSchema = bookFields.extend({
-  ...locator.shape, count: position, words: z.number().int().nonnegative(), fingerprint: id
+  ...locator.shape, revision: position, count: position, words: z.number().int().nonnegative(), fingerprint: id
 });
 export const passageSchema = z.strictObject({
   book: bookSchema, paragraph: position, text: z.string().min(1).max(2000), fingerprint: id
@@ -35,6 +35,9 @@ export const libraryAction = z.discriminatedUnion("action", [
 ]);
 export type LibraryAction = z.infer<typeof libraryAction>;
 export type Book = z.infer<typeof bookSchema>;
+export function libraryVersions(items: { book: Book }[]) {
+  return [...new Map(items.map(({ book }) => [book.id, { source: "library", id: book.id, revision: book.revision }])).values()];
+}
 export type BookFields = z.infer<typeof bookFields>;
 export type Passage = z.infer<typeof passageSchema>;
 export type Citation = z.infer<typeof citationSchema>;

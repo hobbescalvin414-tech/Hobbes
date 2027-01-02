@@ -68,12 +68,14 @@ export class Library {
   }
 
   confirm(projectId: string, draft: Draft, fields: BookFields, replace?: Locator): Book {
+    const active = this.list(projectId).books;
+    const previous = replace && active.find(b => same(b, replace));
+    if (replace && !previous) throw new Error(stale);
     const book = bookSchema.parse({
       ...fields, id: replace?.id ?? randomUUID(), version: randomUUID(),
+      revision: (previous?.revision ?? 0) + 1,
       words: draft.preview.words, fingerprint: draft.fingerprint, count: draft.paragraphs.length
     });
-    const active = this.list(projectId).books;
-    if (replace && !active.some(b => same(b, replace))) throw new Error(stale);
     if (active.some(b => b.fingerprint === book.fingerprint)) throw new Error("这本资料已经导入。");
     const values = [book.version, book.fingerprint, JSON.stringify(book), JSON.stringify(draft.paragraphs)];
     this.db.exec("SAVEPOINT import_library_book");
