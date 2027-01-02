@@ -64,7 +64,7 @@ describe("project author observations",()=>{
 
   it("keeps raw edits out of initial inputs and reviews, promotes only after independent batches",async()=>{
     group(1);
-    const p = new FakeProvider([expand("H1"),finish(["H1","H1"])]);
+    const p = new FakeProvider([expand("H1"),finish(["H1","H1.1"])]);
     await profiles.observe(runtime(p),store.getProject(id),signal);
     expect(JSON.stringify(p.requests[0])).not.toContain("已删私稿");
     expect(JSON.stringify(p.requests[1])).toContain("已删私稿");
