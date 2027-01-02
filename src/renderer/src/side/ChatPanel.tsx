@@ -281,6 +281,7 @@ const gestures: Record<string, string[]> = {
 };
 function Activity({ items, phase, previous = 0 }: { items: string[]; phase?: string; previous?: number }) {
   const live = !!phase;
+  const [dance] = useState(() => live && Math.random() < 0.5);
   if (!live && !items.length) return null;
   const choices = phase && gestures[phase];
   const caption = phase
@@ -288,7 +289,11 @@ function Activity({ items, phase, previous = 0 }: { items: string[]; phase?: str
     : "查阅过程";
   const line = (
     <>
-      <HobbesMotion />
+      {dance && live ? (
+        <span className="chat-tiger tiger-dance" aria-hidden="true">
+          <HobbesMotion />
+        </span>
+      ) : <HobbesMotion />}
       <span className="chat-caption">{caption}</span>
       {items.length > 0 && (
         <>

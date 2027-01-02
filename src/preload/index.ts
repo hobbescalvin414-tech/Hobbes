@@ -1,4 +1,5 @@
 import type { ChatProgress } from "../shared/chat";
+import "./zoom";
 import { contextBridge, ipcRenderer } from "electron";
 import { channels } from "../shared/channels";
 import type { ReviewActivityMessage } from "../shared/review";

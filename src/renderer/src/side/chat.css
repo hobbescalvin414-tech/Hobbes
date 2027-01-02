@@ -290,6 +290,9 @@
   overflow: visible;
   margin: -7px 0 -2px;
 }
+.tiger-dance > svg {
+  margin: 0;
+}
 .tiger-jump {
   transform-origin: 119px 362px;
 }
@@ -297,6 +300,14 @@
   transform-origin: 120px 366px;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .is-live .tiger-dance {
+    width: 36px;
+    background: url("./hobbes-dance.gif") center / contain no-repeat;
+    filter: grayscale(1);
+  }
+  .tiger-dance > svg {
+    display: none;
+  }
   .is-live .chat-tiger {
     --hop: 1.24s;
   }

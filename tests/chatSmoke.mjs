@@ -1,4 +1,4 @@
-/* global setTimeout, document, HTMLTextAreaElement, Event, KeyboardEvent */
+/* global WheelEvent, window, localStorage, setTimeout, document, HTMLTextAreaElement, Event, KeyboardEvent */
 // Run with node tests/chatSmoke.mjs after building. Only the model adapter is replaced.
 import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -68,17 +68,40 @@ async function exercise(restart) {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, text);
     box.dispatchEvent(new Event("input", { bubbles: true }));
     await click("发送");
-    await until(() => get(".chat-activity.is-live .chat-tiger .tiger-jump"), "live tiger");
+    const tiger = () => get(".chat-activity.is-live .chat-tiger");
+    await until(tiger, "live tiger");
+    const motion = tiger();
+    if (!motion.matches(".tiger-dance, svg")) throw Error("missing motion");
+    if (motion.matches(".tiger-dance") && window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+      const url = window.getComputedStyle(motion).backgroundImage.split('"')[1];
+      const image = new window.Image();
+      image.src = url;
+      await image.decode();
+    }
     if (!get(".is-live .chat-caption").textContent.startsWith("Hobbes 正在")) throw Error("missing Hobbes activity");
     const caption = get(".is-live .chat-caption").textContent;
     if (caption === lastCaption) throw Error("activity caption did not vary across turns");
     lastCaption = caption;
     await wait(60);
+    if (tiger() !== motion) throw Error("motion restarted");
     if (get(".is-live .chat-caption")?.textContent !== caption) throw Error("unstable caption");
     if (get(".chat-panel").innerText.includes("正在阅读")) throw Error("duplicate status");
     await until(() => get(".chat-markdown strong") && !button("停止"), "markdown");
   }
-  if (!restart) await click("新建全文");
+  const key = (key) => document.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true }));
+  if (!restart) localStorage.setItem("testRatio", String(window.devicePixelRatio));
+  const atZoom = (factor) => Math.abs(window.devicePixelRatio / Number(localStorage.getItem("testRatio")) - factor) < 0.005;
+  if (restart) {
+    await until(() => atZoom(1.1), "restore zoom");
+    key("0");
+    await until(() => atZoom(1), "reset zoom");
+  } else {
+    key("+");
+    await until(() => atZoom(1.1), "zoom in");
+    key("-");
+    await until(() => atZoom(1), "zoom out");
+    await click("新建全文");
+  }
   await until(() => get(".manuscript"), "editor");
   if (!restart) {
     get(".manuscript").focus();
@@ -120,6 +143,10 @@ async function exercise(restart) {
     await click("确认删除");
     await until(() => !get(".chat-turns article"), "cleared");
     if (!get(".manuscript").innerText.includes("她把信收进口袋")) throw Error("editor changed");
+  }
+  if (!restart) {
+    get(".chat-panel textarea").dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, deltaY: -100, bubbles: true, cancelable: true }));
+    await until(() => atZoom(1.1), "wheel zoom");
   }
   return restart ? "restart delete clear passed" : "send selection annotation reference passed";
 }
