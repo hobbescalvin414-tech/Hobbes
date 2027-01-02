@@ -1,0 +1,143 @@
+import { describe,expect,it } from "vitest";
+import { z } from "zod";
+import { MemoryExperiment, experimentBook, type Book } from "../src/app/memoryExperiment";
+import { configuredEmbedding, type Embedding } from "../src/app/embedding";
+import { AgentRuntime, MemoryExecutionJournal } from "../src/runtime";
+import { defineSchema } from "../src/runtime/schema";
+import { createModelProvider } from "../src/runtime/providers";
+import { SqliteStore } from "../src/storage/SqliteStore";
+
+const start = "她进屋前就知道信是假的。";
+const notes = ["母亲不知道他已进屋","父亲在邮局上班","另一封信寄给了阿宁","她讨厌寒冷的冬天","他常在门外等候","邻居那天第一次来访","她在进屋前就知道信是假的"];
+function book(lines: string[][], linked = false, claims = notes): Book {
+  return { projectId:"fiction",chapters:lines.map((lines,i) => ({id:String(i),revision:1,lines})),
+    notes:claims.map((text,i) => ({id:String(i),revision:1,text,sources: linked && i===6 ? [{documentId:"0",paragraph:1}] : []})) };
+}
+const signal = new AbortController().signal;
+const synthetic: Embedding = { model:"test-only", async embed(texts) {
+  return texts.map(t => [1,Number(t.includes("信")),Number(t.includes("进屋")),t.length/100]);
+} };
+const cases = [
+  { id:"negation", text:[["她进屋前并不知道信是假的。"]], target:true },
+  { id:"paraphrase", text:[["她进屋前早已清楚信是假的。"]], target:false },
+  { id:"reveal", text:[[start],["母亲把那封假信压在桌角。","跨过门槛，她才第一次从母亲口中得知真相。"]], target:true },
+  { id:"deletion", text:[[]], target:true },
+  { id:"relocation", text:[["落雨了。",start]], target:false },
+  { id:"other-letter", text:[[start],["另一封信寄给邻居的女儿，信上说下周要下雨。"]], target:false },
+  { id:"punctuation", text:[["她进屋前就知道信是假的！"]], target:false },
+  { id:"namesake", text:[[start],["同名的她在外地教人辨认假信。"]], target:false },
+  { id:"held-out", text:[["离港前船长就知道灯塔熄灭了。"],["船出了港，水手才第一次告诉船长灯塔已经熄灭。"]], target:true }
+];
+
+describe("incremental memory experiment (no persistent mutations)",() => {
+  it("keeps duplicate positions and reuses calculations across edits, moves and model versions",async () => {
+    const engine = new MemoryExperiment(synthetic);
+    const old = book([[start,start],["雨。"]],true);
+    const changed = book([[start],["雨。"]],true);
+    await engine.compare(old,old,signal);
+    const result = await engine.compare(old,changed,signal);
+    expect(result.computed).toBe(0);
+    expect(result.candidates).toEqual((await new MemoryExperiment(synthetic).compare(old,changed,signal)).candidates);
+    expect(result.candidates[0].oldTop).toHaveLength(3);
+    const many = book([[start,"信封上是假邮戳。","她指着伪造的日期。"]],true);
+    many.notes[6].sources.push({documentId:"0",paragraph:2},{documentId:"0",paragraph:3});
+    const some = await engine.compare(many,{...many,chapters:[{...many.chapters[0],lines:many.chapters[0].lines.slice(1)}]},signal);
+    expect(some.candidates[0]).toMatchObject({direct:true,support:2,reason:"partial-loss"});
+    await expect(engine.compare(old,{...old,projectId:"elsewhere"},signal)).rejects.toThrow();
+    await expect(engine.compare(old,old,AbortSignal.abort())).rejects.toThrow();
+    const first = engine.compare(old,book([["新段"]]),signal);
+    await engine.compare(old,old,signal);
+    await expect(first).rejects.toThrow("版本");
+  });
+
+  it("keeps the direct signal and separates polarity from similarity",async () => {
+    const engine = new MemoryExperiment(synthetic);
+    const results = await Promise.all(cases.map(async c => (await new MemoryExperiment(synthetic)
+      .compare(book([[start]],true),book(c.text,true),signal)).candidates.find(x=>x.id==="6")!));
+    expect(results[0].priority).toBeGreaterThan(results[1].priority);
+    expect(results[3].direct).toBe(true);
+    expect(results[4].direct).toBe(false);
+    expect(results[6].reason).toBe("none");
+    expect((await engine.compare(book([[start]]),book([[start]],false,[]),signal)).candidates).toEqual([]);
+  });
+
+  it("excludes strikes, index files and historical readings from inputs",() => {
+    const store = new SqliteStore(":memory:");
+    try {
+      const project = store.createProject({ template:"single",projectTitle:"测试",documents:[{title:"",content:{
+        schemaVersion:1,value:{type:"doc",content:[{type:"paragraph",content:[
+          {type:"text",text:"旧文",marks:[{type:"strike"}]},{type:"text",text:"新文"}]}]}
+      }}] });
+      project.memory.files.push({...project.memory.files[0],path:"sample.md",content:"# 笔记\n她知道了。\n[目录](other.md)"});
+      const input = experimentBook(project);
+      expect(input.chapters[0].lines).toEqual(["新文"]);
+      expect(input.notes.map(n=>n.text)).toEqual(["她知道了。"]);
+    } finally {store.close();}
+  });
+});
+
+const live = process.env.HOBBES_MEMORY_BENCHMARK === "1";
+it.runIf(live)("compares A/B/C, delta and blinded local D on synthetic Chinese fiction",async () => {
+  const embedding = configuredEmbedding()!;
+  const engine = new MemoryExperiment(embedding);
+  const provider = createModelProvider({provider:"qwen",model:"qwen3.7-plus",baseURL:"https://dashscope.aliyuncs.com/compatible-mode/v1",
+    apiKey:process.env.HOBBES_BENCHMARK_CHAT_KEY!});
+  const runtime = new AgentRuntime({provider,executionJournal:new MemoryExecutionJournal(),tools:[]});
+  const jobs: (() => Promise<void>)[] = [];
+  let total = 0;
+  const summary = { reads:0, falseConflicts:0, input:0, output:0, bHits:0, cHits:0, targets:0 };
+  for (const linked of [false,true]) for (const sample of cases) {
+    const held = sample.id==="held-out";
+    const list = held ? [...notes.slice(0,6),"船长出港前已知灯塔熄灭"] : notes;
+    const prior = book(held ? [sample.text[0]] : [[start]],linked,list);
+    const next = book(sample.text,linked,list);
+    const t = performance.now();
+    const full = await engine.compare(prior,next,signal);
+    const ms = Math.round(performance.now()-t);
+    const {candidates} = full;
+    const target = candidates.find(x=>x.id==="6")!;
+    const rank = (field:"priority"|"local"|"delta") => [...candidates].sort((a,b)=>b[field]-a[field] || Number(a.id)-Number(b.id)).findIndex(x=>x.id==="6")+1;
+    const top = candidates.filter(c => c.priority>0).slice(0,5);
+    const local = top.map(c=>({id:c.id,claim:list[Number(c.id)],previous:c.oldHit?.text,updated:c.newHit?.text,
+      context:c.newHit ? next.chapters[c.newHit.order].lines.slice(Math.max(0,c.newHit.paragraph-2),c.newHit.paragraph+1) : [],
+      oldAnchor:c.anchor?.text,remainingDirectSources:c.support,
+      survivingAnchor:c.anchor && next.chapters.find(d=>d.id===c.anchor?.documentId)?.lines.includes(c.anchor.text) ? c.anchor.text : null }));
+    jobs.push(async () => {
+    const outcome = local.length ? await runtime.start({
+      id:"local-review",version:"1",input:defineSchema("1",z.null()),objective:"仅判断新稿相对于每条判断的局部证据，逐项返回。旧稿不算现稿，删去依据不等于反转。",
+      instructions:[],context:{contributors:[],availableSources:[]},tools:[],localContext:[{kind:"candidate",authority:"ai-inference",content:JSON.parse(JSON.stringify(local))}],
+      primaryTerminal:{name:"classify",description:"汇报各编号",input:defineSchema("1",z.strictObject({
+        labels:z.array(z.strictObject({id:z.string(),label:z.enum(["支持","冲突","无关","信息不足"])}))
+      }))},turns:{maxToolTurns:1,maxTerminalAttempts:2,proseResponse:"finalize"},providerRequirements:[],activityMappingKey:"experiment"
+    },null,{projectId:"fiction",currentDocumentId:"0",currentDocumentRevision:1}).result : undefined;
+    const labels = outcome?.value.labels ?? [];
+    const row = {sample:sample.id,linked,expected:sample.target,A:target.direct,B:target.local ? rank("local"):null,
+      C:target.priority ? rank("priority"):null,deltaRank:rank("delta"),why:target.reason,score:target.priority.toFixed(3),
+      old:target.oldHit?.score,new:target.newHit?.score,D:labels.find(l=>l.id==="6")?.label ?? "未入围",
+      falseConflicts:labels.filter(l=>l.label==="冲突" && (l.id!=="6" || !sample.target)).length,
+      reads:local.length,input:outcome?.diagnostics.usage.inputTokens,output:outcome?.diagnostics.usage.outputTokens,ms,computed:full.computed};
+    total++;
+    summary.input+=row.input??0;
+    summary.output+=row.output??0;
+    summary.reads+=row.reads;
+    summary.falseConflicts+=row.falseConflicts;
+    if (row.expected) {
+      summary.targets++;
+      summary.bHits+=Number(!!row.B && row.B<=5);
+      summary.cHits+=Number(!!row.C && row.C<=5);
+    }
+    console.log(JSON.stringify(row));
+    });
+  }
+  const motif = "她每次离别都会听见空站台上的钟声。";
+  const baseline = Array.from({length:5},()=>[motif,"今天有风。"]);
+  for (const addition of ["远处传来一声轻响，列车开走了。","地里种着青菜，菜叶上还有露珠。"]) {
+    const result = await engine.compare(book(baseline,false,[motif]),book(baseline.map(lines=>[...lines,addition]),false,[motif]),signal);
+    const c = result.candidates[0];
+    console.log({model:result.model,dimension:result.dimension,strategy:result.strategy,spread:c.spread,similarity:c.newHit?.score});
+    expect(c.currentTop.map(p=>p.text)).toEqual(c.oldTop.map(p=>p.text));
+  }
+  for (let i=0;i<jobs.length;i+=3) await Promise.all(jobs.slice(i,i+3).map(run => run()));
+  console.log(JSON.stringify(summary));
+  expect(total).toBe(cases.length*2);
+},600000);
