@@ -52,7 +52,7 @@ function setup(paragraphs: string[], path = ":memory:") {
 }
 
 describe("writing history", () => {
-  it("publishes confirmed edits before session end and tracks returns across replacement boundaries", async () => {
+  it.each([false,true])("publishes edits before session end, including partial first replacement %s", async partial => {
     const f = setup([sentence, "窗外"]);
     vi.stubGlobal("window", { hobbes: { recordWriting: async (batch: WritingBatch) => f.log.append(batch) } });
     const session = new WritingSession(f.projectId);
@@ -62,15 +62,18 @@ describe("writing history", () => {
       state = state.apply(tr);
       capture.update(tr, state.doc, false);
     };
-    for (const value of versions) dispatch(state.tr.insertText(value, 1, state.doc.firstChild!.nodeSize - 1));
+    for (const value of versions) dispatch(partial && value === versions[0] ? state.tr.insertText("很", 2, 4)
+      : state.tr.insertText(value, 1, state.doc.firstChild!.nodeSize - 1));
     const groups = () => f.log.list(f.projectId, 0, 100).items;
-    await vi.waitFor(() => expect(groups()).toHaveLength(4));
-    expect(groups().at(-1)).toMatchObject({ previous: "H3", returns: 1, variants: 4 });
+    await vi.waitFor(() => expect(groups()).toMatchObject([{ id: "H4", previous: "H3", returns: 1, variants: 4, changed: false }]));
+    expect(f.log.expand(f.projectId, 4, "H4").items.map(i=>i.after)).toEqual(versions);
+    expect(f.log.list(f.projectId, 0, 2).items.map(i=>i.id)).toEqual(["H2"]);
+    expect(JSON.parse(String(f.store.db.prepare("SELECT summary FROM writing_sessions").get()!.summary))).toMatchObject({changed:false,rewrites:3});
     dispatch(state.tr.insertText("。", state.doc.content.size - 1));
     dispatch(state.tr.setSelection(TextSelection.create(state.doc, 1)));
-    await vi.waitFor(() => expect(groups()).toHaveLength(5));
+    await vi.waitFor(() => expect(groups()).toHaveLength(2));
     await session.finish();
-    expect(groups()).toHaveLength(5);
+    expect(groups()).toHaveLength(2);
   });
 
   it.each([sentence, ""])("remembers the return to a discarded phrasing starting from %j", initial => {

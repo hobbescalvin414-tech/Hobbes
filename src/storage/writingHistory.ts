@@ -31,6 +31,7 @@ const active = `FROM documents d JOIN projects p ON p.id=d.project_id
 
 export class WritingHistory {
   private readonly tails = new Map<string, Tail>();
+  private readonly frozen = new Map<string, number>();
 
   constructor(private readonly db: DatabaseSync) {
     // A clean close has an explicit end marker. An interrupted renderer may have
@@ -64,11 +65,11 @@ export class WritingHistory {
       const tail = this.tails.get(documentId);
       if (edits.length || batch.end || !tail || tail.sessionId !== sessionId || tail.batchId !== batch.previous ||
           !this.db.prepare("SELECT 1 " + active).get(projectId, documentId)) return false;
-      this.seal(projectId);
+      this.publish(projectId);
       return true;
     }
     if (batch.end) {
-      this.seal(projectId);
+      this.publish(projectId);
       this.db.prepare("UPDATE writing_sessions SET ended=? WHERE project_id=? AND session_id=? AND ended IS NULL")
         .run(Date.now(), projectId, sessionId);
       for (const [id, tail] of this.tails) if (tail.sessionId === sessionId) this.tails.delete(id);
@@ -87,7 +88,7 @@ export class WritingHistory {
     const checkpoint = !follows || tail.steps >= 512 || whole;
     const gap = !!batch.gap || (!follows && (!!batch.previous || !!tail));
     // Keep a bounded replay window even during a long uninterrupted burst.
-    if (checkpoint && first > 1) this.seal(projectId);
+    if (checkpoint && first > 1) this.publish(projectId);
     this.db.exec("SAVEPOINT writing_input");
     try {
       this.db.prepare(`INSERT INTO writing_batches
@@ -149,9 +150,30 @@ export class WritingHistory {
       const insert = this.db.prepare("INSERT INTO writing_groups(project_id,document_id,seq,summary,strokes) VALUES (?,?,?,?,?)");
       for (const group of groups) {
         const item = group.summary;
-        insert.run(projectId, documentId, item.seq, JSON.stringify(item), JSON.stringify(group.strokes));
-        summary.groups++;
-        summary.rewrites += item.children - 1;
+        const previousSeq = Number(item.previous?.slice(1));
+        let combined;
+        if (previousSeq > (this.frozen.get(projectId) ?? 0) && item.source !== "format") {
+          const priorGroup = this.db.prepare("SELECT summary, strokes FROM writing_groups WHERE project_id=? AND document_id=? AND seq=?")
+            .get(projectId, documentId, previousSeq);
+          if (priorGroup && JSON.parse(String(priorGroup.summary)).sessionId === sessionId) {
+            const start = (JSON.parse(String(priorGroup.strokes)) as Stroke[])[0].first;
+            // Re-align partial replacements against the original span. Never fold a
+            // different location into the chain, or reprocess a long typing checkpoint.
+            if (last - start < 512) {
+              const history = this.replay(projectId, documentId, start, last);
+              combined = groupChanges(history, documentId, sessionId, []).find(candidate =>
+                candidate.summary.seq === start && candidate.strokes.at(-1)?.last === group.strokes.at(-1)?.last);
+            }
+          }
+        }
+        if (combined) {
+          this.db.prepare("UPDATE writing_groups SET summary=json_set(summary,'$.superseded',?) WHERE project_id=? AND seq=?")
+            .run(item.seq, projectId, previousSeq);
+        }
+        const visible = combined ? { ...combined.summary, id: item.id, seq: item.seq, previous: item.previous } : item;
+        insert.run(projectId, documentId, item.seq, JSON.stringify(visible), JSON.stringify(combined?.strokes ?? group.strokes));
+        if (!combined) summary.groups++;
+        summary.rewrites += item.children - (combined ? 0 : 1);
         summary.added += item.added;
         summary.removed += item.removed;
       }
@@ -162,6 +184,12 @@ export class WritingHistory {
   }
 
   seal(projectId: string): number {
+    const upper = this.publish(projectId);
+    this.frozen.set(projectId, upper);
+    return upper;
+  }
+
+  private publish(projectId: string): number {
     const rows = this.db.prepare(`SELECT document_id, session_id, first_seq, last_seq, gap, source FROM writing_batches
       WHERE project_id=? AND sealed=0 ORDER BY first_seq`).all(projectId) as Row[];
     if (rows.length) {
@@ -190,9 +218,11 @@ export class WritingHistory {
 
   list(projectId: string, after: number, through: number, limit = 20): { items: HistoryGroup[]; next?: number } {
     const size = Math.min(50, Math.max(1, Math.floor(limit)));
-    const rows = this.db.prepare(`SELECT g.summary FROM writing_groups g JOIN documents d ON d.id=g.document_id
+    const rows = this.db.prepare(`SELECT json_remove(g.summary,'$.superseded') AS summary FROM writing_groups g JOIN documents d ON d.id=g.document_id
       JOIN projects p ON p.id=g.project_id WHERE g.project_id=? AND d.project_id=p.id AND d.deleted_at IS NULL
-      AND p.deleted_at IS NULL AND g.seq>? AND g.seq<=? ORDER BY g.seq LIMIT ?`).all(projectId, after, through, size + 1);
+      AND p.deleted_at IS NULL AND g.seq>? AND g.seq<=?
+      AND COALESCE(json_extract(g.summary,'$.superseded'), ?+1)>?
+      ORDER BY g.seq LIMIT ?`).all(projectId, after, through, through, through, size + 1);
     const items: HistoryGroup[] = rows.slice(0, size).map(row => JSON.parse(String(row.summary)));
     return { items, next: rows.length > size ? items.at(-1)!.seq : undefined };
   }
