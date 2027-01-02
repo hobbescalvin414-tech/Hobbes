@@ -10,9 +10,8 @@ import { ProjectMemoryPanel } from "../memory/ProjectMemoryPanel";
 import type { SaveStatus } from "../saveQueue";
 import { AnnotationPanel } from "../side/AnnotationPanel";
 import { RightSidebar, type SidebarTab } from "../side/RightSidebar";
-import { StuckPanel } from "../stuck/StuckPanel";
+import { ChatPanel, useChat, type ChatProps } from "../side/ChatPanel";
 import type { ReviewSessionController } from "../review/useReviewSession";
-import type { StuckSessionController } from "../stuck/useStuckSession";
 import { ChapterNav } from "./ChapterNav";
 import { ManuscriptFlow } from "./ManuscriptFlow";
 import { WorkspaceTools } from "../side/WorkspaceTools";
@@ -22,7 +21,7 @@ import { FindText, findRanges, textRange } from "./FindText";
 import { FormatMenu } from "./FormatMenu";
 import { WritingHeader } from "./WritingHeader";
 
-export function WritingScreen({ data, active, annotations, counts, onSave, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, stuck, story, reviewActivity, characterPanel, reviewPanel, libraryPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onEditAnnotation, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
+export function WritingScreen({ data, active, annotations, counts, onSave, saveStatus, saveLabel, preferences, cruiseMode, cruiseStatus, developerAvailable, sidebarOpen, sidebarTab, sidebarWidth, focusedAnnotationId, annotationPositions, chatProps, story, reviewActivity, characterPanel, reviewPanel, libraryPanel, recoveryKey, onBack, onCruiseMode, onCruiseInterval, onOpenDeveloper, onOpenModelSettings, onSelectDocument, onCreateDocument, onTrashDocument, onOpenTrash, onOpenStory, onOpenExport, onOpenSidebar, onSelectSidebar, onCloseSidebar, onResizeSidebar, onPreferenceChange, onActivate, onContentChange, onTitleChange, onTitleBlur, onSelection, onSaveTag, onOpenAnnotation, onAnnotationPositions, onEditAnnotation, onDeleteAnnotation, onClearMemory, onQuit, closing, children }: {
   data: ProjectData;
   active: Document;
   annotations: Annotation[];
@@ -39,7 +38,7 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
   sidebarWidth: number;
   focusedAnnotationId: string | null;
   annotationPositions: Record<string, Record<string, number>>;
-  stuck: StuckSessionController;
+  chatProps: ChatProps;
   story: StorySession;
   characterPanel?: ReactNode;
   reviewPanel: ReactNode;
@@ -77,6 +76,7 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
   closing: boolean;
   children?: ReactNode;
 }): React.JSX.Element {
+  const chat=useChat(data.project.id,sidebarOpen&&sidebarTab==="hobbes",chatProps);
   const editors = useWritingPlace(data.project.id, active.id);
   const [hideStrike, setHideStrike] = useState(() => localStorage.getItem("hobbes.hideStrike") === "true");
   const toggleStrikeView = () => {
@@ -144,7 +144,7 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
       mode={data.project.manuscriptMode}
       documents={data.documents}
       activeId={active.id}
-      hobbesActivity={{ cruise: cruiseStatus, stuck, review: reviewActivity, story: story.active }}
+      hobbesActivity={{ cruise: cruiseStatus, stuck:{busy:chat.busy,activity:null}, review: reviewActivity, story: story.active }}
       onBack={onBack}
       onSelect={onSelectDocument}
       onCreate={onCreateDocument}
@@ -235,7 +235,19 @@ export function WritingScreen({ data, active, annotations, counts, onSave, saveS
         }}
         onDelete={onDeleteAnnotation}
       />,
-      hobbes: <StuckPanel session={stuck} />,
+      hobbes: <ChatPanel chat={chat} locate={anchor=>{
+        const editor=editors.get(anchor.documentId);
+        if(!editor)return false;
+        const doc=editor.state.doc;
+        const ranges=anchor.to<=doc.content.size&&doc.textBetween(anchor.from,anchor.to,"\n")===anchor.quote?[anchor]:findRanges(doc,anchor.quote);
+        if(ranges.length!==1)return false;
+        const range=textRange(editor,ranges[0].from,ranges[0].to);
+        window.scrollBy(0,range.getBoundingClientRect().top-window.innerHeight*.45);
+        const highlight=new Highlight(range);
+        CSS.highlights.set("annotation-quote",highlight);
+        setTimeout(()=>{if(CSS.highlights.get("annotation-quote")===highlight)CSS.highlights.delete("annotation-quote");},1800);
+        return true;
+      }} />,
       memory: <ProjectMemoryPanel key={data.project.id} projectId={data.project.id} memory={data.memory} story={story} onClear={onClearMemory} />
     }}</RightSidebar>
     {children}

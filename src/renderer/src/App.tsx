@@ -14,7 +14,6 @@ import {
   MIN_SIDEBAR_WIDTH,
   type SidebarTab
 } from "./side/RightSidebar";
-import { useStuckSession } from "./stuck/useStuckSession";
 import { useManuscript } from "./writing/useManuscript";
 import { StoryInfoDialog } from "./story/StoryInfoDialog";
 import { useStorySession } from "./story/useStorySession";
@@ -200,31 +199,6 @@ export function App(): React.JSX.Element {
     setError
   );
 
-  const stuck = useStuckSession({
-    projectId: data?.project.id ?? null,
-    documentId: active?.id ?? null,
-    selection,
-    onStart: async (documentId, currentSelection, difficulty, requestId, sessionId, signal) => {
-      const projectId = dataRef.current?.project.id;
-      if (!projectId) throw new Error("Project not found");
-      await flushForReading(projectId);
-      if (signal.aborted) throw new Error("Stuck cancelled");
-      return window.hobbes.startStuck({ documentId, requestId, sessionId, difficulty, ...currentSelection });
-    },
-    onMemoryChanged: async () => {
-      await openedMemory?.refresh();
-    },
-    onSaved: (result) => {
-      if (dataRef.current?.project.id !== data?.project.id || projectTransition.current) return;
-      setData((current) => current ? {
-        ...current,
-        annotations: [...current.annotations, result.annotation]
-      } : current);
-      setActiveId(result.annotation.documentId);
-      openSidebar("annotations", result.annotation.id);
-    }
-  });
-
   const session = openingToken.current;
   const trash = useTrash({
     currentProject: () => !projectTransition.current && session === openingToken.current ? dataRef.current : null,
@@ -232,7 +206,6 @@ export function App(): React.JSX.Element {
     setData,
     onError: setError,
     onRemoved(target, nextId) {
-      stuck.discard();
       if (target.kind === "annotation") {
         if (focusedAnnotationId === target.id) setFocusedAnnotationId(null);
         return;
@@ -346,7 +319,6 @@ export function App(): React.JSX.Element {
       await manuscript.flush();
       await window.hobbes.cancelCruise({ projectId: data.project.id });
       setProjects(await window.hobbes.listProjects());
-      stuck.discard();
       closeSidebar();
       memoryRefresh.current?.dispose();
       manuscript.close();
@@ -392,7 +364,10 @@ export function App(): React.JSX.Element {
     sidebarWidth={sidebarWidth}
     focusedAnnotationId={focusedAnnotationId}
     annotationPositions={annotationPositions}
-    stuck={stuck}
+    chatProps={{selection:selection?{...selection,documentId:active.id}:undefined,
+      flush:async()=>{await flushForReading(data.project.id);await flushWritingHistory();},
+      refresh:refreshMemory,onTag:tag=>{if(isCurrentProject(data.project.id,session))addAnnotation(tag);}
+    }}
     story={story}
     characterPanel={<CharacterPanel session={character} selection={selection} documentId={active.id} />}
     reviewActivity={character.busy ? { busy: true, activity: "正在读人物经历", pose: "thinking" } : review}

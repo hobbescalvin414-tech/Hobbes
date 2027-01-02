@@ -20,7 +20,7 @@ type Props = {
 };
 
 export const titles: Record<Exclude<SidebarTab, "tools">, string> = {
-  annotations: "批注", hobbes: "卡住了？", review: "评稿", library: "文学资料", character: "人物报告", memory: "Memory",
+  annotations: "批注", hobbes: "和 Hobbes 聊聊", review: "评稿", library: "文学资料", character: "人物报告", memory: "Memory",
   characters: "人物关系图", plot: "情节图", reader: "模拟读者"
 };
 

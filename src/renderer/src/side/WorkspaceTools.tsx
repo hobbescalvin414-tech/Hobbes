@@ -25,7 +25,7 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
   const tools = story.data?.section === "tools" ? story.data : null;
   return <div className="workspace-tools">
     <section aria-label="和 Hobbes 互动">
-      <button onClick={() => onSelect("hobbes")}>卡住了？</button>
+      <button onClick={() => onSelect("hobbes")}>和 Hobbes 聊聊</button>
       <button onClick={() => onSelect("reader")}>模拟读者</button>
       <button onClick={() => onSelect("review")}>评稿</button>
       <button onClick={() => onSelect("character")}>人物报告</button>

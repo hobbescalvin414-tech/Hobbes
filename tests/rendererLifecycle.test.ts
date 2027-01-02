@@ -1,3 +1,4 @@
+import {useChat} from "../src/renderer/src/side/ChatPanel";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as React from "react";
 import type { ReactElement, ReactNode } from "react";
@@ -409,19 +410,20 @@ describe("App project lifetimes", () => {
     expect(writing().data.documents).toEqual(store.getProject(result.project.id).documents);
   });
 
-  it("does not launch Stuck after cancellation while the App is flushing manuscript", async () => {
-    const { api, project } = fixture(); await settle();
-    const saved = deferred<SaveDocumentResult>(); api.saveDocument.mockReturnValue(saved.promise);
-    writing().onContentChange(project.documents[0].id, content("Synthetic selected text"));
-    render(App);
-    writing().onSelection(project.documents[0].id, { from: 1, to: 10, quote: "Synthetic" });
-    render(App); writing().stuck.setDifficulty("Synthetic difficulty");
-    const running = writing().stuck.start();
-    render(App); writing().stuck.discard();
-    saved.resolve({ status: "saved", document: { ...project.documents[0], content: content("Synthetic selected text"), revision: project.documents[0].revision + 1 } });
-    await running; await settle();
-    expect(api.startStuck).not.toHaveBeenCalled();
-    expect(writing().stuck.question).toBeNull();
+  it("does not send a chat after cancellation while flushing manuscript", async () => {
+    const { project } = fixture(); await settle();
+    const saved=deferred<void>();
+    const chat=vi.fn(async()=>({turns:[]}));
+    Object.assign(window.hobbes,{chat});
+    const props={...writing().chatProps,flush:()=>saved.promise};
+    const hook=()=>render(()=>useChat(project.project.id,false,props));
+    hooks.slots=[];hooks.effects.clear();
+    const running=hook().run({action:"send",text:"Synthetic difficulty"});
+    await hook().run({action:"stop"});
+    saved.resolve();
+    await running;
+    expect(chat.mock.calls).toEqual([[project.project.id,{action:"stop"}]]);
+    expect(hook().busy).toBe(false);
   });
 
   it("restores a chapter without replacing current manuscript and title drafts", async () => {
