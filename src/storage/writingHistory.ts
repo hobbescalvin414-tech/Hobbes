@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Node } from "@tiptap/pm/model";
+import { isNumberedManuscriptParagraph } from "../domain/manuscript";
 import type { Document } from "../domain/document";
 import type { WritingBatch } from "../shared/writing";
 import {
@@ -216,6 +217,31 @@ export class WritingHistory {
       }
     }
     return Number(this.db.prepare("SELECT MAX(seq) AS seq FROM writing_groups WHERE project_id=?").get(projectId)?.seq ?? 0);
+  }
+
+  // Group coordinates describe the original edit. Only the tracked, verified anchor
+  // can be compared with a paragraph in today's manuscript.
+  paragraphAnchors(projectId: string, document: Document) {
+    const result = new Map<string, number[]>();
+    const row = this.db.prepare(`SELECT summary,interrupted FROM writing_sessions
+      WHERE project_id=? AND document_id=? ORDER BY rowid DESC LIMIT 1`).get(projectId, document.id);
+    if (!row?.summary || row.interrupted) return result;
+    const summary: SessionSummary = JSON.parse(String(row.summary));
+    const doc = parseDoc(JSON.stringify(document.content.value));
+    if (summary.final !== fingerprint(doc.toJSON())) return result;
+    const anchors = summary.anchors.filter(a => a.from < a.to && a.to <= doc.content.size &&
+      fingerprint(doc.slice(a.from,a.to).toJSON()) === a.hash);
+    let number = 0;
+    doc.descendants((node, pos) => {
+      if (!isNumberedManuscriptParagraph(node.type.name, node.textContent)) return;
+      number++;
+      for (const a of anchors) if (a.from < pos + node.nodeSize - 1 && a.to > pos + 1) {
+        const hits = result.get(a.id) ?? [];
+        hits.push(number);
+        result.set(a.id, hits);
+      }
+    });
+    return result;
   }
 
   list(projectId: string, after: number, through: number, limit = 20): { items: HistoryGroup[]; next?: number } {

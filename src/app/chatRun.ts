@@ -351,6 +351,27 @@ export class ChatRun {
       this.source.base.through,
       40
     ).items;
+    const overlaps = new Map<string, Set<string>>();
+    for (const documentId of new Set(stats.map((g) => g.documentId))) {
+      const doc = this.source.data.documents.find((d) => d.id === documentId);
+      if (!doc) continue;
+      const anchors = this.history.paragraphAnchors(this.source.project, doc);
+      if (!anchors.size) continue;
+      for (const e of working.entries.values()) {
+        if (working.archived(e.id)) continue;
+        for (const ref of e.refs) {
+          if (ref.kind !== "正文" || ref.key !== documentId || ref.partial) continue;
+          const { start, end } = this.source.check(ref);
+          if (!start || !end) continue;
+          for (const [group, paragraphs] of anchors) {
+            if (!paragraphs.some((p) => start <= p && p <= end)) continue;
+            const ids = overlaps.get(group) ?? new Set<string>();
+            ids.add(e.id);
+            overlaps.set(group, ids);
+          }
+        }
+      }
+    }
     const { out: entries, shown } = working.visible(this.recent);
     for (const t of this.prior.slice(-2))
       for (const e of t.entries)
@@ -375,7 +396,12 @@ export class ChatRun {
               目标: Math.floor(this.limit * 0.57),
               用量: before,
               变化: this.changes.slice(0, 12),
-              修改组: stats.map((g) => [g.id, g.documentId, g.from, g.to, g.variants]),
+              修改组: stats.map((g) => ({
+                id: g.id,
+                文档: g.documentId,
+                版本数: g.variants,
+                重叠段落材料: [...(overlaps.get(g.id) ?? [])].slice(-4)
+              })),
               工作台: items,
               使用: items.map((item) => {
                 const id = (item as { id: string }).id;

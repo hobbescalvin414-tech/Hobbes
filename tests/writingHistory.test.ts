@@ -52,6 +52,17 @@ function setup(paragraphs: string[], path = ":memory:") {
 }
 
 describe("writing history", () => {
+  it("matches a current H1 anchor to its paragraph only after verifying the document", () => {
+    const f = setup([sentence, "窗外"]);
+    f.rewrite("他再没说话");
+    f.log.append(f.batch());
+    f.log.seal(f.projectId);
+    const saved = f.store.getDocument(f.documentId)!;
+    expect(f.log.paragraphAnchors(f.projectId, saved).size).toBe(0);
+    const updated = f.store.saveDocument(f.documentId, { schemaVersion: 1, value: f.state.doc.toJSON() }, 1);
+    expect([...f.log.paragraphAnchors(f.projectId, updated)]).toEqual([["H1", [1]]]);
+  });
+
   it.each([false,true])("publishes edits before session end, including partial first replacement %s", async partial => {
     const f = setup([sentence, "窗外"]);
     vi.stubGlobal("window", { hobbes: { recordWriting: async (batch: WritingBatch) => f.log.append(batch) } });
