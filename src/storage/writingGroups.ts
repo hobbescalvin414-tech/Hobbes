@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { getSchema } from "@tiptap/core";
 import { Slice, type Node } from "@tiptap/pm/model";
-import StarterKit from "@tiptap/starter-kit";
+import { StarterKit } from "@tiptap/starter-kit";
 import { paragraphAlignment } from "../shared/formatting";
 import type { WritingEdit } from "../shared/writing";
 

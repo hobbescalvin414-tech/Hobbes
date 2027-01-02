@@ -31,9 +31,10 @@ export async function readProviderResponse(
   let responseId: string | undefined;
   let responseStarted = false;
   let responseEnded = false;
+  let previewed=false;
   const stream = provider.stream(request, {
     invocationId: request.invocationId, requestId: request.requestId, attempt: 1, signal,
-    resolvedCapabilities: provider.capabilities(request.model), usage, cost, onProgress
+    resolvedCapabilities: provider.capabilities(request.model), usage, cost, onProgress, onText: onText && (delta=>{previewed=true;onText(delta);})
   });
   try {
     for await (const event of stream) {
@@ -58,7 +59,7 @@ export async function readProviderResponse(
         usage.addUsage(event.usage);
       } else {
         consumeBlock(event, blocks);
-        if(event.type==="text-delta")onText?.(event.text);
+        if(!previewed&&event.type==="text-delta")onText?.(event.text);
       }
     }
     signal.throwIfAborted();

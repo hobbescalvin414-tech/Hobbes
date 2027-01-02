@@ -2,7 +2,7 @@ import {useChat} from "../src/renderer/src/side/ChatPanel";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as React from "react";
 import type { ReactElement, ReactNode } from "react";
-import type { DocumentContent, SaveDocumentResult } from "../src/domain/document";
+import type { DocumentContent } from "../src/domain/document";
 import type { ProjectData } from "../src/domain/project";
 import { defaultEditorPreferences } from "../src/domain/preferences";
 import { MemoryStore } from "../src/storage/MemoryStore";

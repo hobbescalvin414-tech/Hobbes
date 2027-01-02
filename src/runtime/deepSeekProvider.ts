@@ -280,6 +280,8 @@ export class OpenAICompatibleChatAdapter implements ProviderAdapter {
             throw new ProviderFailure("provider-contract", "Model provider emitted content after the finish reason", false);
           }
           progress.content(chunk);
+          const text=chunk.choices?.[0]?.delta?.content;
+          if(text)context.onText?.(text);
           responseId ??= chunk.id;
           const reason = normalizeFinishReason(chunk.choices?.[0]?.finish_reason);
           if (reason) finishReason = reason;

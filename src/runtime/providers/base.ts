@@ -64,7 +64,18 @@ export abstract class SseModelAdapter implements ProviderAdapter {
         headers["thread-id"] = request.primaryTerminal.name === "return_context_summary"
           ? `${request.invocationId}:summary:${request.requestId}` : request.invocationId;
       }
-      await readSse(`${this.config.baseURL.replace(/\/+$/, "")}/${this.path()}`, headers, body, context, this.fetcher, (frame) => parser.push(frame));
+      await readSse(`${this.config.baseURL.replace(/\/+$/, "")}/${this.path()}`, headers, body, context, this.fetcher, frame => {
+        parser.push(frame);
+        if(!context.onText||frame==="[DONE]")return;
+        if(frame.type==="response.output_text.delta"&&typeof frame.delta==="string")context.onText(frame.delta);
+        else if(frame.type==="content_block_delta"&&frame.delta){
+          const delta=object(frame.delta);
+          if(delta.type==="text_delta"&&typeof delta.text==="string")context.onText(delta.text);
+        }else if(Array.isArray(frame.choices)&&frame.choices.length){
+          const delta=object(object(frame.choices[0]).delta??{});
+          if(typeof delta.content==="string")context.onText(delta.content);
+        }
+      });
       const response = parser.finish();
       const events: ProviderEvent[] = [
         { type: "response-start", ...(response.id ? { providerResponseId: response.id } : {}) },

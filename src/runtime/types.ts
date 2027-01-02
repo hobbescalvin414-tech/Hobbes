@@ -153,6 +153,7 @@ export type ProviderCallContext = {
   resolvedCapabilities: ProviderCapabilities;
   usage: UsageAccumulator;
   cost: CostAccumulator;
+  onText?: (text:string)=>void;
   onProgress?: (progress: ProviderProgress) => void;
 };
 
