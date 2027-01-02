@@ -144,14 +144,24 @@ export function composeCharacter(request: CharacterRequest, result: z.infer<type
       if (events.some(hidden => !paths.has(hidden) && hidden.piece === event.piece &&
           hidden.offset < event.offset + [...event.quote].length && event.offset < hidden.offset + [...hidden.quote].length)) continue;
     }
+    let quote = event.quote;
+    if (self && event.kind!=="tell") {
+      const original = delivered.get(event.piece)!;
+      const prefix = [...original.text].slice(0,event.offset-original.offset).join("").split(/[。！？\n]/u).at(-1)!;
+      const aside = /(?:^|[，,；;])(?:而|但|却)?(?:在)?(?:背后|身后|暗地里|暗中|实际上|其实|殊不知|不为人知|没人知道|无人知晓|[^，,；;]{1,16}(?:其实|暗藏|藏着|瞒着|偷偷))/u;
+      if (aside.test(prefix) || /(?:不知道|并不知|未察觉|没发现)[^。！？]*$/u.test(prefix)) continue;
+      const boundary = quote.search(aside);
+      if (boundary===0) continue;
+      if (boundary>0) event.quote = quote = quote.slice(0,boundary);
+    }
     const id = evidence.push({ event: events.indexOf(event), path: path ?? [], readerOnly: !path });
-    excerpts.push({ id, kind: event.kind, quote: event.quote, readerOnly: !path });
+    excerpts.push({ id, kind: event.kind, quote, readerOnly: !path });
   }
   if (!excerpts.length || !paths.size) throw new Error("没有找到人物在此时可知的可靠原句，请核对姓名、范围或讲述时刻。");
   const checkedBody = reportBody.superRefine(({passages},ctx)=>{
     passages.forEach((p,i)=>{
       const cited = p.evidence.flatMap(n=>excerpts[n-1] ?? []);
-      const negated = cited.flatMap(c=>[...c.quote.matchAll(/(?:没有|未曾|并未|没能|未能|没)([\p{Script=Han}])(?=[，。！？、\s]|$)/gu)].map(m=>m[1]));
+      const negated = cited.flatMap(c=>[...c.quote.matchAll(/(?:没有|未曾|并未|没能|未能|没|未|不曾|并不)([\p{Script=Han}])/gu)].map(m=>m[1]));
       if (negated.some(verb=>new RegExp("(?<!没有|未曾|并未|没能|未能|没|未|不)"+verb+"(?:开|掉|走|过)?了","u").test(p.text))) {
         ctx.addIssue({code:"custom",path:["passages",i],message:"此段把未发生的动作写成做过。只重写此段并保留原句否定，或移除无依据部分。"});
       }

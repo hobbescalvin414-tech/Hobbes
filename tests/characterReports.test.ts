@@ -65,6 +65,14 @@ describe("character reports", () => {
     const answer = (text:string)=>task.primaryTerminal.input.safeParse({passages:[{text,evidence:[1],inference:false}]});
     expect(answer("我直接拆开了。").success).toBe(false);
     expect(answer("我没有拆。").success).toBe(true);
+    const piece=snapshot.get(2)!;
+    piece.text="璇没有拆信。";
+    const compose=(quote:string)=>composeCharacter(request,{events:[{...revealed,quote}],asOf:1,unknown:[],ambiguous:false},snapshot);
+    for (const quote of [piece.text,"拆信。"]) {
+      expect(compose(quote).task.primaryTerminal.input.safeParse({passages:[{text:"我拆开了信。",evidence:[1],inference:false}]}).success).toBe(false);
+    }
+    piece.text="璇转身离开，背后的信封里其实藏着暗号。";
+    expect(compose(piece.text).input.excerpts[0].quote).toBe("璇转身离开");
   });
   it("keeps a negated action without appending the narrator's hidden explanation", () => {
     const quote = "拿茶杯把它压平";

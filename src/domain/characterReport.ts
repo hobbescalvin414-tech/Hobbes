@@ -79,6 +79,8 @@ export function verifyCharacterEvent(event: CharacterEvent, delivered: ReadonlyM
   // Never expand to another sentence, an object, or a narrator's explanation.
   const before = piece.text.slice(0, index);
   const clause = before.split(/[。！？\n]/u).at(-1) ?? "";
+  const denial = clause.match(/(?:没有|并未|未曾|没能|未能|没|未|不曾|并不)$/u);
+  if (denial) index -= denial[0].length;
   if (event.kind === "action" && /^(?:她|他|我|它)(?:没有|没|未曾|并未|未)[\p{Script=Han}]{1,3}，$/u.test(clause)
     && !/知|觉|想|料|发现|意识/u.test(clause)) index -= clause.length;
   const quote = piece.text.slice(index, piece.text.indexOf(event.quote) + event.quote.length);
