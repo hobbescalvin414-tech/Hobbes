@@ -32,9 +32,21 @@ export class CharacterReports {
     const { documents, capturedAt, structureRevision } = snapshot;
     const project = { projectId, structureRevision, currentDocumentId: documents[0].id, currentDocumentRevision: documents[0].revision };
     const runtime = this.capture();
-    const extraction = collectCharacter(request, snapshot);
-    const first = await finish(runtime.start(extraction.task, extraction.input, project), signal);
-    const writing = composeCharacter(request, first.value, extraction.delivered);
+    const extract = async (repair:boolean)=>{
+      signal.throwIfAborted();
+      const extraction = collectCharacter(request,snapshot,repair);
+      const result = await finish(runtime.start(extraction.task,extraction.input,project),signal);
+      return {result,delivered:extraction.delivered};
+    };
+    let first = await extract(false);
+    let writing;
+    try {
+      writing = composeCharacter(request, first.result.value, first.delivered);
+    } catch (error) {
+      if (!first.delivered.size || first.result.value.ambiguous) throw error;
+      first = await extract(true);
+      writing = composeCharacter(request,first.result.value,first.delivered);
+    }
     signal.throwIfAborted();
     const second = await finish(runtime.start(writing.task, writing.input, project), signal);
     const { events, evidence, asOf } = writing;
@@ -48,7 +60,7 @@ export class CharacterReports {
       source: { documents, capturedAt, structureRevision },
       asOf, events, evidence, passages,
       provenance: {
-        extraction: first.diagnostics.invocationId, writing: second.diagnostics.invocationId,
+        extraction: first.result.diagnostics.invocationId, writing: second.diagnostics.invocationId,
         provider: second.diagnostics.provider, model: second.diagnostics.model
       }
     };

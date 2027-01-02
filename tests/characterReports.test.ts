@@ -54,6 +54,18 @@ function setup(responses: ProviderEvent[][]) {
 }
 
 describe("character reports", () => {
+  it("re-reads once after missing evidence and corrects a reversed action before saving",async()=>{
+    const {request,service,provider}=setup([read,extract(1,[]),read,extract(1),submit]);
+    await service.start(request,new AbortController().signal);
+    expect(new Set(provider.requests.map(r=>r.invocationId)).size).toBe(3);
+    expect(JSON.stringify(provider.requests.at(-1))).not.toContain("青桥");
+    const revealed = {...events[1],quote:"她没有拆"};
+    const snapshot = new Map([[2,{piece:2,chapter:1,paragraph:1,offset:0,text:"她没有拆，拿茶杯把它压平。"}]]);
+    const task = composeCharacter(request,{events:[revealed],asOf:1,unknown:[],ambiguous:false},snapshot).task;
+    const answer = (text:string)=>task.primaryTerminal.input.safeParse({passages:[{text,evidence:[1],inference:false}]});
+    expect(answer("我直接拆开了。").success).toBe(false);
+    expect(answer("我没有拆。").success).toBe(true);
+  });
   it("keeps a negated action without appending the narrator's hidden explanation", () => {
     const quote = "拿茶杯把它压平";
     const piece = { piece: 2, chapter: 1, paragraph: 1, offset: 0, text: letter + "她没有拆，" + quote + "。" + hidden };

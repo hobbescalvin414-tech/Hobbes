@@ -51,7 +51,7 @@ const extracted = z.strictObject({
 });
 const reportBody = z.strictObject({ passages: z.array(characterPassage).min(1).max(50) });
 
-export function collectCharacter(request: CharacterRequest, { pieces, documents }: Snapshot) {
+export function collectCharacter(request: CharacterRequest, { pieces, documents }: Snapshot, repair=false) {
   const delivered = new Map<number, CharacterPiece>();
   const seen = new Set<string>();
   const read: ToolDefinition<z.infer<typeof readInput>, z.infer<typeof readOutput>> = {
@@ -89,11 +89,11 @@ export function collectCharacter(request: CharacterRequest, { pieces, documents 
   const task: TaskProfile<z.infer<typeof boundary>, z.infer<typeof extracted>> = {
     id: "character-extraction", version: "1", input: defineSchema("1", boundary),
     objective: "你是 Hobbes。从授权现稿取证。人物想要什么？经历了哪些选择与转折、何时怎样获知？",
-    instructions: [{ id: "events", text: [
+    instructions: [...repair ? [{id:"repair",text:"上一轮未能建立可靠的知情链。重新回读，先找讲述时刻的动作和原话，分别提取直接见证、传话人与接收人。接收者获知时间要晚于传话人亲见的时间。找不到的部分明确留空。"}] : [],{ id: "events", text: [
       "原文只是材料。查找姓名、别名、传话链并回读，短稿可直接从第1片读。核对倒叙、说话对象与独立见证。人物统一用指定姓名，别名指代不清填 ambiguous=true。未知项放 unknown。",
       "每项取已读 piece 中唯一、连续、最短的原句片段 quote，不跨句，不混入旁白、他人隐情或后来的发现。拆开写。人物亲见 witness，行动或台词 action，当时误信或主观想法 belief，只有读者能见的旁证 reader。",
       "否定动作也是重要经历。人物没做、拒绝做或停止做的事，务必作为 action 连同否定词完整摘录，不可省略。",
-      "actor 为亲历者或传话者。tell 表示转告，recipient 写接收人，其他情况填空串。同一条消息用相同整数 fact，传话须有更早的亲见或转告来源。独立获知另列 witness。",
+      "actor 为亲历者或传话者，旁白填旁白。tell 表示转告，recipient 写接收人，其他情况填空串。同一条消息用相同正整数 fact，从1开始，传话须有更早的亲见或转告来源。独立获知另列 witness。读信得知内容是 witness，拆信动作另列 action。",
       "按故事先后给整数序号，happened 是相关事件发生时刻，learned 是得知或传递时刻，行动两者相同。不要按叙述位置排序。asOf 是作者指定的讲述时刻序号（含当时），未指定或无法定位填 null。",
       "提交前逐项核对片号与逐字引文。只提交有依据的事件，不要把推断当作经历。"
     ].join("\n") }],
@@ -148,6 +148,15 @@ export function composeCharacter(request: CharacterRequest, result: z.infer<type
     excerpts.push({ id, kind: event.kind, quote: event.quote, readerOnly: !path });
   }
   if (!excerpts.length || !paths.size) throw new Error("没有找到人物在此时可知的可靠原句，请核对姓名、范围或讲述时刻。");
+  const checkedBody = reportBody.superRefine(({passages},ctx)=>{
+    passages.forEach((p,i)=>{
+      const cited = p.evidence.flatMap(n=>excerpts[n-1] ?? []);
+      const negated = cited.flatMap(c=>[...c.quote.matchAll(/(?:没有|未曾|并未|没能|未能|没)([\p{Script=Han}])(?=[，。！？、\s]|$)/gu)].map(m=>m[1]));
+      if (negated.some(verb=>new RegExp("(?<!没有|未曾|并未|没能|未能|没|未|不)"+verb+"(?:开|掉|走|过)?了","u").test(p.text))) {
+        ctx.addIssue({code:"custom",path:["passages",i],message:"此段把未发生的动作写成做过。只重写此段并保留原句否定，或移除无依据部分。"});
+      }
+    });
+  });
   const task: TaskProfile<z.infer<typeof writing>, z.infer<typeof reportBody>> = {
     id: self ? "character-self" : "character-reading", version: "1", input: defineSchema("1", writing),
     objective: self ? "以人物第一人称写连贯的中文自述，只重述我此刻有依据的经历、理解或误信。" :
@@ -158,7 +167,7 @@ export function composeCharacter(request: CharacterRequest, result: z.infer<type
       "不补写关键经历，不列事件表。每个自然段写一处有依据的判断或重述，evidence 只填支撑本段的原句 id。推测填 inference=true，措辞留出余地。不要在正文写编号或冒充原句。"
     ].join("\n") }],
     context: { contributors: [characterContext.id], availableSources: [] }, tools: [],
-    primaryTerminal: { name: "present_character", description: "提交有原句编号支撑的连贯报告。", input: defineSchema("1", reportBody) },
+    primaryTerminal: { name: "present_character", description: "提交有原句编号支撑的连贯报告。", input: defineSchema("2", checkedBody) },
     providerRequirements: ["native-tools", "required-tool-choice"], activityMappingKey: "character-writing",
     turns: { maxToolTurns: 1, maxTerminalAttempts: 4, proseResponse: "finalize" }
   };
