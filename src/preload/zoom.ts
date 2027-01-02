@@ -2,11 +2,15 @@ import { webFrame } from "electron";
 
 const preference = "hobbes.windowZoomPercent";
 let percent = 100;
-try {
-  const stored = Number(localStorage.getItem(preference));
-  if (Number.isInteger(stored) && stored >= 60 && stored <= 200) percent = stored;
-} catch { /* Storage can be unavailable during startup. */ }
-webFrame.setZoomFactor(percent / 100);
+window.addEventListener("DOMContentLoaded", () => {
+  try {
+    const stored = Number(localStorage.getItem(preference));
+    if (Number.isInteger(stored) && stored >= 60 && stored <= 200) {
+      percent = stored;
+      webFrame.setZoomFactor(percent / 100);
+    }
+  } catch { /* Keep the default zoom if storage is unavailable. */ }
+}, { once: true });
 
 function zoom(event: KeyboardEvent | WheelEvent, step: number) {
   event.preventDefault();
