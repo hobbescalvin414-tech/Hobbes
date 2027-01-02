@@ -1,4 +1,4 @@
-/* global setTimeout, document, HTMLTextAreaElement, Event */
+/* global setTimeout, document, HTMLTextAreaElement, Event, KeyboardEvent */
 // Run with node tests/chatSmoke.mjs after building. Only the model adapter is replaced.
 import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -33,6 +33,7 @@ const fake = {
       yield { type: "response-end", finishReason: "tool_calls" };
       return;
     }
+    await new Promise((r) => setTimeout(r, 500));
     yield { type: "block-start", block: "text", index };
     for (const text of ["**隔离", "回复**"]) {
       yield { type: "text-delta", text, index };
@@ -47,7 +48,7 @@ async function exercise(restart) {
   const get = (s) => document.querySelector(s);
   const button = (s) =>
     [...document.querySelectorAll("button")].find(
-      (b) => b.getClientRects().length && b.textContent === s && !b.disabled
+      (b) => b.getClientRects().length && (b.textContent === s || b.getAttribute("aria-label") === s) && !b.disabled
     );
   async function until(test, label) {
     for (let i = 0; i < 150; i++) {
@@ -66,6 +67,8 @@ async function exercise(restart) {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, text);
     box.dispatchEvent(new Event("input", { bubbles: true }));
     await click("发送");
+    await until(() => get(".chat-activity.is-live .chat-tiger .tiger-jump"), "live tiger");
+    if (get(".chat-panel").innerText.includes("正在阅读")) throw Error("duplicate status");
     await until(() => get(".chat-markdown strong") && !button("停止"), "markdown");
   }
   if (!restart) await click("新建全文");
@@ -82,6 +85,11 @@ async function exercise(restart) {
   if (!restart) {
     await click("附上选段");
     await ask("谈谈这一处");
+    const activity = get(".chat-activity details");
+    if (!activity || activity.open || get(".chat-activity.is-live")) throw Error("activity not settled");
+    activity.querySelector("summary").click();
+    await until(() => activity.innerText.includes("拟批注"), "activity history");
+    activity.querySelector("summary").click();
     await click("定位");
     await click("采用");
     await until(() => document.body.innerText.includes("已采用批注"), "adopted");
@@ -90,8 +98,17 @@ async function exercise(restart) {
     await until(() => document.querySelectorAll(".chat-markdown strong").length === 2, "second reply");
   } else {
     await until(() => document.querySelectorAll(".chat-markdown strong").length === 2, "restored");
+    const box = get(".chat-panel textarea");
+    const keys = (target, key, code, ctrlKey = false) =>
+      target.dispatchEvent(new KeyboardEvent("keydown", { key, code, ctrlKey, bubbles: true, cancelable: true }));
+    if (get(".chat-find")) throw Error("search open");
+    keys(box, "f", "KeyF", true);
+    await until(() => get(".chat-find input"), "search");
+    keys(get(".chat-find input"), "Escape", "Escape");
+    await until(() => !get(".chat-find") && get(".chat-panel"), "escape");
     await click("删除本轮");
     await click("确认删除");
+    get(".chat-menu summary").click();
     await click("清空对话");
     await click("确认删除");
     await until(() => !get(".chat-turns article"), "cleared");

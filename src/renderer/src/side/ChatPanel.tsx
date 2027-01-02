@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import type { Annotation, TextAnchor } from "../../../domain/annotation";
@@ -149,23 +150,202 @@ const labels: Record<string, string> = {
   read_changes: "查看改动",
   list_memory_files: "查看记忆目录"
 };
-function Activity({ items }: { items: string[] }) {
-  if (!items.length) return null;
+const paths = {
+  copy: "M9 9h11v12H9z M15 6V3H4v12h2",
+  quote: "M9 5H5a2 2 0 0 0-2 2v5h6c0 3-1 5-4 7M21 5h-4a2 2 0 0 0-2 2v5h6c0 3-1 5-4 7",
+  trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  add: "M5 12h14M12 5v14",
+  send: "M12 20V4m-7 7 7-7 7 7",
+  stop: "M6 6h12v12H6z",
+  close: "M6 6l12 12M6 18 18 6",
+  more: "M5 12h.1m6.9 0h.1m6.9 0h.1",
+  check: "M4 12l5 5L20 6",
+  arrow: "m9 6 6 6-6 6",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"
+};
+function Icon({ name }: { name: keyof typeof paths }) {
   return (
-    <details>
-      <summary>查阅过程（{items.length}）</summary>
-      {items.map((item, i) => (
-        <div key={i}>
-          {labels[item.split(" ")[0]] ?? "工具"}
-          {item.endsWith("未完成") ? " 未完成" : ""}
-        </div>
-      ))}
-    </details>
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill={name === "stop" ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth={name === "more" ? 3.5 : 1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+function HobbesMotion() {
+  return (
+    <svg
+      className="chat-tiger"
+      viewBox="64 -45 260 390"
+      aria-hidden="true"
+      fill="#d6d6d6"
+      stroke="#191919"
+      strokeWidth="8"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
+      <ellipse
+        className="tiger-shadow"
+        cx="184"
+        cy="321"
+        rx="93"
+        ry="10"
+        fill="#202020"
+        fillOpacity=".14"
+        stroke="none"
+      />
+      <g className="tiger-jump">
+        <g className="tiger-tail">
+          <path d="M207 278Q273 273 294 295C305 309 273 329 254 325C241 322 242 309 262 303Q243 294 207 295Z" />
+          <path
+            fill="#191919"
+            stroke="none"
+            d="M226 279l12 1-4 15-11-1zM252 281l14 3-9 17-11-5zM279 288l10 5-22 12-6-5zM244 319q4-10 19-16 15 4 13 19-26 11-32-3Z"
+          />
+        </g>
+        <g className="tiger-feet">
+          <path d="M183 253C154 248 117 242 106 259C97 276 115 291 134 286L184 278Z" />
+          <path fill="#fff" d="M133 249C95 245 94 291 134 286Q125 269 133 249Z" />
+          <path d="M146 251Q140 267 150 280M163 253L165 277" fill="none" strokeWidth="11" />
+        </g>
+        <path d="M160 133Q168 169 143 203L151 227Q170 240 154 273L187 300Q230 297 225 228Q223 155 181 134Z" />
+        <path
+          d="M172 147Q219 210 185 277L155 282Q166 249 147 228L144 200Q166 176 156 145Z"
+          fill="#fff"
+          strokeWidth="6"
+        />
+        <path
+          fill="#191919"
+          stroke="none"
+          d="M174 164l25-13 8 13-23 9zM191 185l21-9 5 14-20 5zM196 210l26-10 2 14-26 5zM196 231l29-7v13l-30 2zM193 250l31 1-2 13-33-5z"
+        />
+        <g className="tiger-feet">
+          <path d="M223 264Q226 306 165 316C126 322 125 285 149 277Q173 273 197 265" />
+          <path d="M152 276Q179 277 171 302C164 325 124 316 135 288Q141 277 152 276Z" fill="#fff" />
+          <path
+            d="M168 274Q193 283 184 310L198 304Q202 278 180 272ZM191 268Q214 275 209 297L220 283Q220 269 202 264Z"
+            stroke="none"
+            fill="#191919"
+          />
+        </g>
+        <g className="tiger-arms">
+          <path d="M158 176Q106 198 129 224Q143 237 167 210Z" />
+          <path d="M133 191Q111 214 132 225Q148 234 157 209Z" fill="#fff" />
+          <path d="M144 183L160 200" strokeWidth="10" />
+          <path d="M191 173Q160 195 151 216Q152 247 181 237Q224 211 207 187Q201 177 191 173Z" />
+          <path d="M163 202C144 208 143 245 172 240Q195 236 190 218Q184 204 163 202Z" fill="#fff" />
+          <path d="M168 193Q195 196 199 219M183 180Q207 185 210 200" fill="none" strokeWidth="10" />
+        </g>
+        <g className="tiger-head">
+          <path d="M113 86Q87 77 90 95Q91 105 107 105M135 65Q139 31 151 44Q158 51 154 68" fill="#191919" />
+          <path d="M106 107C94 62 141 42 168 71C184 88 207 136 180 153Q159 174 125 152Q114 144 106 107Z" />
+          <path
+            fill="#191919"
+            stroke="none"
+            d="M111 76l11-11 1 18zM126 61l14-4-9 17zM154 62l13 9-21 11zM173 78l9 13-27 4zM185 98l5 13-30-5zM190 118l2 14-22-15z"
+          />
+          <path d="M115 132Q164 95 182 130Q195 165 157 164Q119 159 115 132Z" strokeWidth="6" fill="#fff" />
+          <g className="tiger-eyes" stroke="none" fill="#191919">
+            <ellipse cx="118" cy="111" rx="4.6" ry="9.3" transform="rotate(-30 118 111)" />
+            <ellipse cx="133" cy="103" rx="5.7" ry="9.4" transform="rotate(-36 133 103)" />
+          </g>
+          <path fill="#191919" strokeWidth="4" d="M125 138Q137 129 149 127L145 146Z" />
+          <path d="M145 145l7 16M144 146l19 4" strokeWidth="4.5" fill="none" />
+        </g>
+      </g>
+    </svg>
+  );
+}
+const gestures: Record<string, string> = {
+  search_context: "翻着之前的聊天",
+  manage_context: "梳理话头",
+  search_library: "在书架间找线索",
+  read_library: "翻开了书",
+  cite_library: "逐字核对引文",
+  read_manuscript_range: "凑近看稿子",
+  search_manuscript: "在稿子里找线索",
+  propose_annotation: "提笔写批注",
+  read_memory_file: "翻开笔记本",
+  remember: "记下想法",
+  read_changes: "对照两版稿子",
+  read_writing_history: "翻看修改记录",
+  正在回复: "正在回复",
+  正在整理上下文: "整理桌上的便签"
+};
+function Activity({ items, phase }: { items: string[]; phase?: string }) {
+  const live = !!phase;
+  if (!live && !items.length) return null;
+  const caption = live ? (gestures[phase] ?? labels[phase] ?? "正在思考") : "查阅过程";
+  const line = (
+    <>
+      <HobbesMotion />
+      <span className="chat-caption">{caption}</span>
+      {items.length > 0 && (
+        <>
+          <span className="chat-count">{items.length}</span>
+          <Icon name="arrow" />
+        </>
+      )}
+    </>
+  );
+  return (
+    <div className={"chat-activity" + (live ? " is-live" : "")}>
+      {items.length ? (
+        <details>
+          <summary aria-label={caption + "，查阅过程，共" + items.length + "步"}>{line}</summary>
+          <ol>
+            {items.map((item, i) => (
+              <li key={i}>
+                {labels[item.split(" ")[0]] ?? "查阅材料"}
+                {item.endsWith("未完成") ? " 未完成" : ""}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : (
+        <div role="status">{line}</div>
+      )}
+    </div>
   );
 }
 
 export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat>; locate(a: TextAnchor): boolean }) {
   const [search, find] = useState("");
+  const [finding, setFinding] = useState(false);
+  const [slot, setSlot] = useState<Element | null>(null);
+  const [copied, setCopied] = useState("");
+  const menu = useRef<HTMLDetailsElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const filter = useRef<HTMLInputElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    setSlot(panel.current?.closest(".right-sidebar")?.querySelector(".chat-header-tools") ?? null);
+    editor.current?.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(""), 1400);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  function closeSearch() {
+    find("");
+    setFinding(false);
+    bottom.current = true;
+    (editor.current?.disabled ? panel : editor).current?.focus();
+  }
+  function startSearch() {
+    if (menu.current) menu.current.open = false;
+    setFinding(true);
+    filter.current?.select();
+  }
   const [reading, read] = useState<Passage[]>([]);
   const [limit, show] = useState(30);
   const [removing, remove] = useState("");
@@ -188,18 +368,46 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
   function send() {
     if (!c.draft.trim() || c.busy) return;
     bottom.current = true;
-    find("");
+    closeSearch();
     void c.run({ action: "send", text: c.draft, selection: c.attached, reference: c.reference });
   }
-  function actions(text: string, id: string, unavailable?: string[]) {
+  function actions(text: string, id: string, unavailable?: string[], at?: string) {
+    const user = id.startsWith("U");
     return (
-      <div className="chat-actions">
-        <button onClick={() => void navigator.clipboard.writeText(text).catch(() => c.setError("复制失败"))}>
-          复制
+      <div className={"chat-actions" + (user ? " for-user" : "")}>
+        {at && (
+          <time dateTime={at} title={new Date(at).toLocaleString()}>
+            {new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </time>
+        )}
+        <button
+          aria-label="复制"
+          title={copied === id ? "已复制" : "复制"}
+          onClick={() =>
+            void navigator.clipboard
+              .writeText(text)
+              .then(() => setCopied(id))
+              .catch(() => c.setError("复制失败"))
+          }
+        >
+          <Icon name={copied === id ? "check" : "copy"} />
         </button>
-        <button disabled={c.busy || unavailable?.includes(id)} onClick={() => c.quote(id)}>
-          引用
+        <button
+          aria-label="引用"
+          title="引用"
+          disabled={c.busy || unavailable?.includes(id)}
+          onClick={() => {
+            c.quote(id);
+            editor.current?.focus();
+          }}
+        >
+          <Icon name="quote" />
         </button>
+        {user && (
+          <button aria-label="删除本轮" title="删除本轮" onClick={() => remove(id.slice(1))}>
+            <Icon name="trash" />
+          </button>
+        )}
       </div>
     );
   }
@@ -222,19 +430,78 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
     }
   }
   return (
-    <section className="chat-panel">
-      <header>
-        <input
-          type="search"
-          aria-label="搜索对话"
-          placeholder="搜索对话"
-          value={search}
-          onChange={(e) => find(e.target.value)}
-        />
-        <button disabled={!c.page.turns.length && !c.busy} onClick={() => remove("all")}>
-          清空对话
-        </button>
-      </header>
+    <section
+      ref={panel}
+      className="chat-panel"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if ((e.ctrlKey || e.metaKey) && e.code === "KeyF") {
+          e.preventDefault();
+          startSearch();
+        }
+        if (e.key === "Escape") {
+          if (menu.current?.open) {
+            e.preventDefault();
+            menu.current.open = false;
+            editor.current?.focus();
+          } else if (removing) {
+            e.preventDefault();
+            remove("");
+          } else if (finding) {
+            e.preventDefault();
+            closeSearch();
+          }
+        }
+      }}
+    >
+      {slot &&
+        createPortal(
+          <details
+            ref={menu}
+            className="chat-menu"
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+            }}
+          >
+            <summary title="更多操作" aria-label="更多操作">
+              <Icon name="more" />
+            </summary>
+            <div>
+              <button onClick={startSearch}>
+                查找聊天记录 <kbd>Ctrl F</kbd>
+              </button>
+              <button
+                disabled={!c.page.turns.length && !c.busy}
+                onClick={() => {
+                  if (menu.current) menu.current.open = false;
+                  remove("all");
+                }}
+              >
+                清空对话
+              </button>
+            </div>
+          </details>,
+          slot
+        )}
+      {finding && (
+        <div className="chat-find">
+          <Icon name="search" />
+          <input
+            type="search"
+            aria-label="搜索对话"
+            placeholder="查找聊天记录"
+            ref={filter}
+            autoFocus
+            value={search}
+            onChange={(e) => find(e.target.value)}
+          />
+          {search && <small>{turns.length} 轮</small>}
+          <button title="关闭查找" aria-label="关闭查找" onClick={closeSearch}>
+            <Icon name="close" />
+          </button>
+        </div>
+      )}
       {removing && (
         <div className="chat-card" role="alert">
           {removing === "all" ? "清空本书全部对话" : "删除整轮对话"}
@@ -244,6 +511,7 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
             <button
               onClick={() => {
                 read([]);
+                closeSearch();
                 void c.run(removing === "all" ? { action: "clear" } : { action: "delete", id: removing });
                 remove("");
               }}
@@ -266,6 +534,7 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
       <div
         ref={list}
         className="chat-turns"
+        tabIndex={0}
         onScroll={(e) => {
           const el = e.currentTarget;
           bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 50;
@@ -279,18 +548,16 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
         {turns.length > limit && <button onClick={() => show(limit + 30)}>更早的交流</button>}
         {turns.slice(-limit).map((t) => (
           <article key={t.id}>
-            <header>
-              <time>{new Date(t.at).toLocaleString()}</time>
-              <button onClick={() => remove(t.id)}>删除本轮</button>
-            </header>
             {t.reference && ref(t.reference) && <blockquote>{ref(t.reference)?.slice(0, 180)}</blockquote>}
             {t.selection && (
               <button className="chat-excerpt" onClick={() => jump(t.selection!)}>
                 选段 {t.selection.quote.slice(0, 100)}
               </button>
             )}
-            <div className="chat-user">{t.text}</div>
-            {actions(t.text, "U" + t.id, t.unavailable)}
+            <div className="chat-user" title={new Date(t.at).toLocaleString()}>
+              {t.text}
+            </div>
+            {actions(t.text, "U" + t.id, t.unavailable, t.at)}
             <Activity items={t.activity} />
             {t.answer ? (
               <>
@@ -338,50 +605,79 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
         {c.busy && (
           <article>
             <div className="chat-user">{pending?.text ?? c.draft}</div>
-            <Activity items={c.progress?.activity ?? pending?.activity ?? []} />
-            <small role="status">{c.progress?.phase ?? c.page.phase ?? "正在准备"}</small>
+            <Activity
+              items={c.progress?.activity ?? pending?.activity ?? []}
+              phase={c.progress?.phase || c.page.phase || "思考"}
+            />
             {stream && <Markdown text={stream} />}
           </article>
         )}
       </div>
       <footer>
         {c.error && <p role="alert">{c.error}</p>}
-        {c.reference && (
-          <button className="chat-excerpt" onClick={() => c.quote(undefined)}>
-            取消引用 {ref(c.reference)?.slice(0, 60)}
-          </button>
-        )}
-        {c.attached && (
-          <button className="chat-excerpt" onClick={() => c.attach(undefined)}>
-            移除选段 {c.attached.quote.slice(0, 60)}
-          </button>
-        )}
-        <textarea
-          aria-label="和 Hobbes 聊聊"
-          placeholder="说说你的想法…"
-          rows={3}
-          disabled={c.busy}
-          value={c.busy ? "" : c.draft}
-          onChange={(e) => c.setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        <header>
-          <button disabled={!c.selection || c.busy} onClick={() => c.attach(c.selection)}>
-            附上选段
-          </button>
-          {c.busy ? (
-            <button onClick={() => void c.run({ action: "stop" })}>停止</button>
-          ) : (
-            <button className="chat-send" disabled={!c.draft.trim()} onClick={send}>
-              发送
+        <div className="chat-composer">
+          {c.reference && (
+            <button className="chat-excerpt" onClick={() => c.quote(undefined)}>
+              取消引用 {ref(c.reference)?.slice(0, 60)}
             </button>
           )}
-        </header>
+          {c.attached && (
+            <button className="chat-excerpt" onClick={() => c.attach(undefined)}>
+              移除选段 {c.attached.quote.slice(0, 60)}
+            </button>
+          )}
+          <textarea
+            aria-label="和 Hobbes 聊聊"
+            placeholder="问问 Hobbes…"
+            rows={1}
+            ref={editor}
+            disabled={c.busy}
+            value={c.busy ? "" : c.draft}
+            onChange={(e) => c.setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+          />
+          <div className="chat-controls">
+            <button
+              className="chat-attach"
+              aria-label="附上选段"
+              title={c.selection ? "附上选段" : "先在正文中选择一段文字"}
+              disabled={!c.selection || c.busy}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                c.attach(c.selection);
+                editor.current?.focus();
+              }}
+            >
+              <Icon name="add" />
+              {c.selection && "附上选段"}
+            </button>
+            {c.busy ? (
+              <button
+                className="chat-send"
+                aria-label="停止"
+                title="停止"
+                onClick={() => void c.run({ action: "stop" })}
+              >
+                <Icon name="stop" />
+              </button>
+            ) : (
+              <button
+                className="chat-send"
+                aria-label="发送"
+                title="发送 (Enter)"
+                disabled={!c.draft.trim()}
+                onClick={send}
+              >
+                <Icon name="send" />
+              </button>
+            )}
+          </div>
+        </div>
       </footer>
     </section>
   );

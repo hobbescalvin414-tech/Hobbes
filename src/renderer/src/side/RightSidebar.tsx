@@ -67,6 +67,7 @@ export function RightSidebar({ hidden, activeTab, width, annotationCount, childr
           <button aria-label="返回全部功能" onClick={() => onSelect("tools")}>‹</button>
           <span>{titles[activeTab]}{activeTab === "annotations" && annotationCount > 0 ? ` ${annotationCount}` : ""}</span>
         </div>}
+        {activeTab === "hobbes" && <div className="chat-header-tools" />}
         <button className="sidebar-close" aria-label="关闭侧边栏" onClick={onClose}>×</button>
       </header>
       <div key={activeTab} className={`sidebar-content tab-${activeTab}`} role="tabpanel">{children[activeTab]}</div>

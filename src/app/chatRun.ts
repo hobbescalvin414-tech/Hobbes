@@ -314,9 +314,10 @@ export class ChatRun {
       for (const call of batch) {
         if (this.ids.has(call.callId!)) throw Error("重复工具编号");
         this.ids.add(call.callId!);
-        this.emit("正在查阅", "");
+        this.emit(call.toolName ?? "正在查阅", "");
         this.tail.push(await this.tools.call(call, batch.length === 1));
         this.guard();
+        this.emit("思考", "");
         this.storage.update(this.source.project, this.turn);
       }
     }
