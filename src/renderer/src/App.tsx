@@ -538,7 +538,7 @@ export function App(): React.JSX.Element {
       onCancel={cruise.dismiss}
       onSave={cruise.saveInterval}
     />}
-    {developerOpen && developerAvailable && <DeveloperPanel projectId={data.project.id} onClose={() => setDeveloperOpen(false)} />}
+    {developerOpen && developerAvailable && <DeveloperPanel key={data.project.id} projectId={data.project.id} onClose={() => setDeveloperOpen(false)} />}
     {error ? <ErrorToast message={error} onDismiss={() => setError(null)} />
       : cruise.error ? <ErrorToast message={cruise.error} transient onDismiss={cruise.dismissError} /> : null}
   </WritingScreen>

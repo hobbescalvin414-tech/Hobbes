@@ -154,7 +154,14 @@ export class SemanticReview {
     const fragments = batch.flatMap(p=>parts(p.removed ?? line(p)!).map(text=>({p,text})));
     const notes = book.notes.map(n=>parts(n.text));
     const inputs = [...new Set([...fragments.map(f=>f.text),...notes.flat()])];
-    const vectors = await access.service.embed(inputs,signal);
+    const started = Date.now();
+    const metrics = { queue:queue.length, valid:valid.length, batch:batch.length, removed:batch.filter(p=>p.removed).length,
+      notes:notes.length, inputs:inputs.length, model:access.service.model };
+    const vectors = await access.service.embed(inputs,signal).catch(error=>{
+      this.library.diagnose?.(id,"memory.embedding",signal.aborted?"语义复核取消":"语义复核向量失败",
+        {...metrics,durationMs:Date.now()-started},signal.aborted?"warning":"error");
+      throw error;
+    });
     signal.throwIfAborted();
     if (vectors.length!==inputs.length) throw new Error("语义复核向量不完整");
     const byText = new Map(inputs.map((text,i)=>[text,vectors[i]]));
@@ -172,9 +179,15 @@ export class SemanticReview {
         reason:best.removed?"旧段已删除；位置只指现存上下文。查找剩余支持，删除不等于反转。":"新段可能关联旧判断",
         target:note.text,note:note.id.slice(path.length+1),sources:note.sources.filter(p=>!!line(p)?.trim()).map(({documentId,paragraph})=>({documentId,paragraph}))}};
     }).filter(c=>c.score>=0.35).sort((a,b)=>b.score-a.score).slice(0,5);
+    this.library.diagnose?.(id,"memory.ranking","记忆复核候选",{
+      ...metrics,durationMs:Date.now()-started,threshold:0.35,
+      candidates:candidates.map(({score,hint})=>({score,documentId:hint.documentId,paragraph:hint.paragraph,revision:hint.revision}))
+    });
     if (candidates.length) {
       const task = reviewHints(candidates.map(c=>c.hint),id);
       const status = await maintain(this.runtime,this.memory,undefined,data,signal,undefined,undefined,undefined,undefined,task);
+      this.library.diagnose?.(id,"memory.result","记忆复核结果",{status,durationMs:Date.now()-started},
+        status==="failed"?"error":status==="deferred"?"warning":undefined);
       if (status==="failed" || status==="deferred") throw new Error("语义复核待重试");
     }
     signal.throwIfAborted();

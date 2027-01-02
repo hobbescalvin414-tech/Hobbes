@@ -1,3 +1,7 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DeveloperLog } from "../src/main/developerLog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import { registerIpc } from "../src/main/ipc";
@@ -8,7 +12,8 @@ import { ProjectService } from "../src/app/projectService";
 import { CruiseController } from "../src/app/cruise";
 
 const handlers = vi.hoisted(() => new Map<string, (event: IpcMainInvokeEvent, value: unknown) => unknown>());
-vi.mock("electron", () => ({ ipcMain: { handle: (name: string, handler: (event: IpcMainInvokeEvent, value: unknown) => unknown) => handlers.set(name, handler) } }));
+const chooseExport = vi.hoisted(()=>vi.fn());
+vi.mock("electron", () => ({ dialog:{showSaveDialog:chooseExport}, ipcMain: { handle: (name: string, handler: (event: IpcMainInvokeEvent, value: unknown) => unknown) => handlers.set(name, handler) } }));
 const frame = {};
 const sender = { sender: { id: 1, mainFrame: frame }, senderFrame: frame } as IpcMainInvokeEvent;
 const invoke = (channel: string, value?: unknown) => handlers.get(channel)!(sender, value);
@@ -17,7 +22,7 @@ function deferred() {
   const promise = new Promise<void>((yes) => { resolve = yes; });
   return { promise, resolve };
 }
-function setup() {
+function setup(developerLog?: DeveloperLog) {
   const store = new MemoryStore();
   const project = store.openProject();
   const cruise = new CruiseController(store, []);
@@ -31,6 +36,7 @@ function setup() {
   const close = vi.fn();
   const window = { webContents: { id: 1, isDestroyed: () => false, send: vi.fn() }, once: vi.fn() } as unknown as BrowserWindow;
   registerIpc(window, {
+    developerLog,
     project: new ProjectService(store), document: new DocumentService(store), cruise, stuck, tag: { delete: vi.fn() },
     review: { flushReports: vi.fn() }
   } as unknown as Parameters<typeof registerIpc>[1], close);
@@ -91,4 +97,33 @@ describe("manuscript and Stuck IPC failure isolation", () => {
     vi.spyOn(h.store, "saveCruiseState").mockImplementation(() => { throw new Error("cruise unavailable"); });
     await expect(invoke(channels.openProject, { projectId: h.project.project.id })).resolves.toMatchObject({ project: h.project.project });
   });
+});
+
+it("exports all filtered pages only for the active project, without logging its own reads",async()=>{
+  const dir = mkdtempSync(join(tmpdir(),"hobbes-log-export-"));
+  const log = new DeveloperLog(":memory:",false);
+  try {
+    const {project,store} = setup(log);
+    const projectId = project.project.id;
+    store.getLastOpenedProjectId = ()=>projectId;
+    const filePath = join(dir,"filtered.jsonl");
+    chooseExport.mockResolvedValueOnce({filePath,canceled:false});
+    for(let i=0;i<1200;i++) log.activity(projectId,"sample",i%10===0?"target":"skip",{i});
+    log.activity("other","sample","target",{});
+    await expect(invoke(channels.getDeveloperLog,{projectId:"other"})).rejects.toThrow("项目已切换");
+    await expect(invoke(channels.getDeveloperLog,{})).resolves.toEqual({available:true,events:[]});
+    let checks = 0;
+    store.getLastOpenedProjectId = ()=>++checks > 3 ? "other" : projectId;
+    await expect(invoke(channels.exportDeveloperLog,{projectId,search:"target"})).rejects.toThrow("项目已切换");
+    expect(existsSync(filePath)).toBe(false);
+    store.getLastOpenedProjectId = ()=>projectId;
+    chooseExport.mockResolvedValueOnce({filePath,canceled:false});
+    expect(await invoke(channels.exportDeveloperLog,{projectId,search:"target"})).toBe(120);
+    const rows = readFileSync(filePath,"utf8").trim().split("\n").map(line=>JSON.parse(line));
+    expect(rows.map(row=>row.detail.i)).toEqual(Array.from({length:120},(_,i)=>1190-i*10));
+    expect((await log.page(projectId,{source:"activity"})).events[0].detail).toMatchObject({i:1199});
+  } finally {
+    log.close();
+    rmSync(dir,{recursive:true,force:true});
+  }
 });

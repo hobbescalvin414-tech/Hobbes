@@ -1,3 +1,4 @@
+import { traceDetails } from "./traceDetails";
 import type { JsonValue } from "../shared/json";
 import { auditFields, compactAuditFields, publishAudit } from "./audit";
 import { journalPayload } from "./modelHistory";
@@ -5,7 +6,7 @@ import { contextTool } from "./contextTool";
 import type { RuntimeAuditEvent } from "./persistence";
 import type { ExecutionJournal, ExecutionJournalEvent, RuntimeComponents, TaskProfile } from "./types";
 
-export type AppendEvent = (type: string, payload: JsonValue, auditExtras?: Partial<RuntimeAuditEvent>) => Promise<void>;
+export type AppendEvent = (type: string, payload: JsonValue, auditExtras?: Partial<RuntimeAuditEvent>, validation?: {paths:string[];reason:string}) => Promise<void>;
 
 export function createJournalWriter(
   { executionJournal, auditLog, traceSink, provider, tools, contextMode }: RuntimeComponents,
@@ -20,7 +21,7 @@ export function createJournalWriter(
   let sequence = 0;
   const auditableToolNames = new Set([task.primaryTerminal.name, ...tools.map((tool) => tool.name)]);
   if (contextMode === "folding" && task.tools.length) auditableToolNames.add(contextTool.name);
-  return async (type, payload, extras = {}) => {
+  return async (type, payload, extras = {}, validation) => {
     const event: ExecutionJournalEvent = {
       eventId: ids.next(), invocationId, sequence: ++sequence, version: 1,
       occurredAt: new Date(clock.now()).toISOString(), type, payload: journalPayload(type, payload)
@@ -42,7 +43,7 @@ export function createJournalWriter(
       occurredAt: event.occurredAt,
       ...auditFields(payload, auditableToolNames),
       ...compactAuditFields(extras)
-    });
+    }, () => traceDetails(type, event.payload, validation));
   };
 }
 

@@ -66,6 +66,6 @@ export function WorkspaceTools({ onSelect, onStory, onExport, onTrash, onDevelop
     </details>
     <section aria-label="设备设置"><button onClick={onModelSettings}>模型与隐私</button></section>
     <section className="workspace-exit"><button disabled={closing} onClick={onQuit}>{closing ? "正在保存…" : "保存并退出"}</button></section>
-    {developerAvailable && <button className="workspace-developer" onClick={onDeveloper}>开发者日志</button>}
+    {developerAvailable && <button className="workspace-developer" onClick={onDeveloper}>工作日志</button>}
   </div>;
 }

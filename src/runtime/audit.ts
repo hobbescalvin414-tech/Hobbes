@@ -1,9 +1,9 @@
 import type { JsonValue } from "../shared/json";
 import type { AuditLog, RuntimeAuditEvent, RuntimeTraceEvent, TraceSink } from "./persistence";
 
-export function publishAudit(log: AuditLog | undefined, trace: TraceSink | undefined, event: RuntimeAuditEvent): void {
+export function publishAudit(log: AuditLog | undefined, trace: TraceSink | undefined, event: RuntimeAuditEvent, diagnostics?: () => JsonValue): void {
   if (log) void observe(() => log.appendAudit(event));
-  if (trace) void observe(() => trace.publish(toTraceEvent(event)));
+  if (trace) void observe(() => trace.publish(trace.detailed && diagnostics ? { ...toTraceEvent(event), diagnostics: diagnostics() } : toTraceEvent(event)));
 }
 
 async function observe(publish: () => void | Promise<void>): Promise<void> {

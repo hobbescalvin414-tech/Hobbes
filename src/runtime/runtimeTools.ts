@@ -35,12 +35,19 @@ type EmitActivity = (event: RuntimeActivityEvent) => void;
 
 export function validateToolCall(
   call: ToolCallBlock,
-  schema: { safeParse(value: unknown): { success: boolean } }
+  schema: { safeParse(value: unknown): { success: boolean; issues?: readonly { path:string }[] } },
+  paths: string[] = []
 ): string | undefined {
   if (!call.callId) return MODEL_TOOL_MESSAGES.missingCallId;
   if (!call.toolName) return MODEL_TOOL_MESSAGES.missingToolName;
   if (call.parseError) return call.parseError.message;
-  if (!schema.safeParse(call.parsedInput).success) return MODEL_TOOL_MESSAGES.invalidSchema;
+  const parsed = schema.safeParse(call.parsedInput);
+  if (!parsed.success) {
+    for (const issue of parsed.issues?.slice(0,12) ?? []) {
+      paths.push(/^[a-zA-Z0-9_.]{1,100}$/.test(issue.path) ? issue.path : "(root)");
+    }
+    return MODEL_TOOL_MESSAGES.invalidSchema;
+  }
   return undefined;
 }
 
@@ -65,11 +72,12 @@ export class RuntimeToolExecutor {
       }
       const grant = task.tools.find((candidate) => candidate.toolName === call.toolName);
       const tool = this.components.tools.find((candidate) => candidate.name === call.toolName);
+      const paths: string[] = [];
       let rejection: { message: string; retryableByModel: boolean } | undefined;
       if (!grant || !tool) {
         rejection = { message: MODEL_TOOL_MESSAGES.notGranted, retryableByModel: true };
       } else {
-        const invalid = validateToolCall(call, tool.input);
+        const invalid = validateToolCall(call, tool.input, paths);
         if (invalid) rejection = { message: invalid, retryableByModel: true };
       }
       if (!rejection && tool && grant) rejection = toolRejection(tool,grant);
@@ -83,7 +91,9 @@ export class RuntimeToolExecutor {
           rejection?.retryableByModel ?? false
         );
         messages.push(result); trace.push({ callId: call.callId, toolName: call.toolName, outcome: "rejected" });
-        await append("tool/rejected", result as unknown as JsonValue);
+        await append("tool/rejected", result as unknown as JsonValue, {requestId}, {
+          paths, reason: !grant || !tool ? "not-granted" : missing ? "evidence" : paths.length ? "schema" : "invalid-call"
+        });
         emit({ type: "tool/completed", invocationId, callId: call.callId, toolName: call.toolName, outcome: "rejected" });
         continue;
       }

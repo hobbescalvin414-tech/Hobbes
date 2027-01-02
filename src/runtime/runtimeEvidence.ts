@@ -46,6 +46,7 @@ export class InvocationEvidence {
       };
       await this.append("evidence/issued", {
         evidenceId: evidence.id,
+        messageId: message.id,
         source: evidence.source,
         revisions: [...revisions],
         authority,

@@ -224,12 +224,18 @@ button:disabled { cursor: default; opacity: 0.45; }
 .developer-panel > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 20px 22px 14px; border-bottom: 1px solid #45413b; }
 .developer-panel h2 { margin: 3px 0 6px; font: 600 20px ui-sans-serif, system-ui, sans-serif; }
 .developer-panel header > button { width: 32px; height: 32px; color: #cfc6b8; font-size: 22px; }
-.developer-filters { display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid #45413b; }
+.source-activity { background: #204337; color: #ade4bc; }
+.source-retrieval { background: #49312c; color: #ffc3ab; }
+.developer-filters input { padding: 5px 8px; background: #191816; color: #eee; border: 1px solid #625d56; }
+.developer-filters button:disabled { opacity: .4; }
+.developer-panel .log-state { font: 12px/2 sans-serif; color: #c9bcaa; }
+.developer-detail .log-track { margin-bottom: 12px; color: #a9d1f4; }
+.developer-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 16px; border-bottom: 1px solid #45413b; }
 .developer-filters button { padding: 6px 10px; color: #aaa196; font-size: 12px; }
 .developer-filters button.active { background: #4a453e !important; color: #fff9ee; }
 .developer-body { display: grid; min-height: 0; grid-template-columns: minmax(460px, 1.15fr) minmax(360px, .85fr); }
 .developer-events { min-height: 0; margin: 0; padding: 8px; overflow: auto; border-right: 1px solid #45413b; list-style: none; }
-.developer-events li > button { display: grid; width: 100%; grid-template-columns: 78px 54px minmax(0, 1fr) auto auto; align-items: baseline; gap: 8px; padding: 8px 9px; color: #d9d1c5; text-align: left; }
+.developer-events li > button { display: grid; width: 100%; grid-template-columns: 108px 54px minmax(0, 1fr) auto auto; align-items: baseline; gap: 8px; padding: 8px 9px; color: #d9d1c5; text-align: left; }
 .developer-events li > button.active { background: #3a3732 !important; }
 .developer-events time, .developer-events small { color: #8f887e; font-size: 11px; }
 .developer-events strong { overflow: hidden; font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }

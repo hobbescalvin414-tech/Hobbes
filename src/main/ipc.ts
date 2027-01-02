@@ -1,8 +1,9 @@
+import { open, unlink } from "node:fs/promises";
 import type { AuthorProfiles } from "../app/authorProfiles";
-import { windowIpc } from "./windowIpc";
+import { observeWindow, windowIpc } from "./windowIpc";
 import { writingBatchSchema } from "../shared/writing";
 import type { WritingHistory } from "../storage/writingHistory";
-import { ipcMain, Menu, type BrowserWindow } from "electron";
+import { dialog, ipcMain, Menu, type BrowserWindow } from "electron";
 import { chooseManuscript } from "./importManuscript";
 import type { DocumentService } from "../app/documentService";
 import type { ProjectService } from "../app/projectService";
@@ -99,6 +100,7 @@ type Services = {
 };
 
 export function registerIpc(window: BrowserWindow, services: Services, closeWindow: (quit: boolean) => void): void {
+  if (services.developerLog) observeWindow(window, services.developerLog, () => services.project.lastOpened());
   const handle = windowIpc(window);
   if (services.modelSettings) registerModelSettingsIpc(window, services.modelSettings);
   const stopLibrary = services.library && registerLibraryIpc(window, services.library, () => services.project.lastOpened(), id => services.cruise.noteProfileInput(id));
@@ -195,7 +197,11 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     services.project.trash(projectId);
   });
   handle(channels.restoreProject, (value) => services.project.restore(openProjectSchema.parse(value).projectId));
-  handle(channels.deleteProject, (value) => services.project.delete(openProjectSchema.parse(value).projectId));
+  handle(channels.deleteProject, (value) => {
+    const { projectId } = openProjectSchema.parse(value);
+    services.project.delete(projectId);
+    services.developerLog?.remove(projectId);
+  });
   handle(channels.writingActivity, () => services.project.writingActivity());
   handle(channels.lastOpenedProject, () => {
     return services.project.lastOpened();
@@ -416,7 +422,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     const input = profileSchema.parse(value);
     if (!services.profiles || services.project.lastOpened() !== input.projectId) throw new Error("项目已切换");
     if (input.action === "inspect") {
-      if (!services.developerLog) throw new Error("开发者模式未开启");
+      if (!services.developerLog?.development) throw new Error("开发者模式未开启");
       return services.profiles.inspect(input.projectId);
     }
     services.profiles.correct(input.projectId,input.action === "correct" ? input.text : "");
@@ -447,15 +453,54 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     await Promise.all([cancelReviews(), cancelStory(), cancelStucks()]);
     await services.cruise.deactivate(input.projectId);
   });
-  handle(channels.getDeveloperLog, (value) => {
+  handle(channels.getDeveloperLog, async (value) => {
     const input = getDeveloperLogSchema.parse(value);
-    return developerLogSnapshotSchema.parse(services.developerLog?.snapshot(input.projectId) ?? { available: false, events: [] });
+    if (!input.projectId || !services.developerLog) return { available:!!services.developerLog, events:[] };
+    if (input.projectId !== services.project.lastOpened()) throw new Error("项目已切换");
+    const page = await services.developerLog.page(input.projectId, input);
+    if (input.projectId !== services.project.lastOpened()) throw new Error("项目已切换");
+    return developerLogSnapshotSchema.parse(page);
+  });
+  handle(channels.exportDeveloperLog, async value => {
+    const filter = getDeveloperLogSchema.parse(value);
+    const { projectId } = filter;
+    const log = services.developerLog;
+    if (!log || !projectId || projectId !== services.project.lastOpened() || filter.source === "reasoning") throw new Error("日志不可导出");
+    const choice = await dialog.showSaveDialog(window, {
+      defaultPath: `Hobbes-${Date.now()}.jsonl`, filters:[{name:"JSON Lines",extensions:["jsonl"]}]
+    });
+    if (choice.canceled || !choice.filePath) return null;
+    const file = await open(choice.filePath,"wx");
+    let completed = false;
+    try {
+      let count = 0;
+      let before: number | undefined;
+      do {
+        if (projectId !== services.project.lastOpened()) throw new Error("项目已切换");
+        const page = await log.page(projectId,{...filter,before});
+        if (projectId !== services.project.lastOpened()) throw new Error("项目已切换");
+        if (before && !page.persistent) throw new Error("日志库不可用");
+        const rows = page.events.filter(item=>item.source !== "reasoning");
+        await file.writeFile(rows.map(item=>JSON.stringify(item)+"\n").join(""));
+        count += rows.length;
+        before = page.next;
+      } while (before);
+      if (projectId !== services.project.lastOpened()) throw new Error("项目已切换");
+      await file.close();
+      completed = true;
+      return count;
+    } finally {
+      if (!completed) {
+        await file.close().catch(()=>undefined);
+        await unlink(choice.filePath);
+      }
+    }
   });
   const stopCruiseStatus = services.cruise.subscribe((status) => {
     if (!window.webContents.isDestroyed()) window.webContents.send(channels.cruiseStatus, cruiseStatusSchema.parse(status));
   });
   const stopDeveloperLog = services.developerLog?.subscribe((entry) => {
-    if (!window.webContents.isDestroyed()) window.webContents.send(channels.developerLogEvent, developerLogEventSchema.parse(entry));
+    if (entry.projectId && entry.projectId === services.project.lastOpened() && !window.webContents.isDestroyed()) window.webContents.send(channels.developerLogEvent, developerLogEventSchema.parse(entry));
   });
   window.once("closed", () => {
     void cancelReviews();

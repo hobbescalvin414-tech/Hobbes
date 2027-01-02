@@ -1,3 +1,4 @@
+import type { JsonObject } from "../shared/json";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, extname } from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -59,7 +60,8 @@ const rows = `FROM library_books b JOIN projects p ON p.id=b.project_id
 
 export class Library {
   private readonly jobs = new Map<string,AbortController>();
-  constructor(private readonly db: DatabaseSync, private embedding?: Embedding) {}
+  constructor(private readonly db: DatabaseSync, private embedding?: Embedding,
+    readonly diagnose?: (project:string,kind:string,summary:string,detail:JsonObject,level?:"warning"|"error")=>void) {}
 
   setEmbedding(service?:Embedding) {
     for (const job of this.jobs.values()) job.abort();
@@ -149,8 +151,12 @@ export class Library {
     const book = this.ensure(projectId, input);
     const start = input.paragraph - 1;
     if (start >= book.count) throw new Error("段号超出范围。");
-    return this.paragraphs(projectId, book).slice(start, start + (input.length ?? 1))
+    const items = this.paragraphs(projectId, book).slice(start, start + (input.length ?? 1))
       .map((text, i) => ({ book, paragraph: start + i + 1, text, fingerprint: hash(text) }));
+    this.diagnose?.(projectId,"library.read","文学库回读",{
+      bookId:book.id,version:book.version,paragraph:input.paragraph,count:items.length
+    });
+    return items;
   }
 
   verify(projectId: string, passage: Passage): Passage {
@@ -171,7 +177,12 @@ export class Library {
       signal.throwIfAborted();
       this.ensure(projectId, book);
       const batch = paragraphs.slice(start, start + 16);
+      const started = Date.now();
       const vectors = await access.service.embed(batch, signal);
+      this.diagnose?.(projectId,"library.index","文学库向量批次",{
+        bookId:book.id, version:book.version, start, count:batch.length, total:paragraphs.length,
+        model:access.service.model, dimensions:vectors[0]?.length ?? 0, durationMs:Date.now()-started
+      });
       signal.throwIfAborted();
       size ||= vectors[0]?.length;
       if (!size || vectors.length !== batch.length || vectors.some(v => v.length !== size)) throw new Error("语义索引返回不完整。");
@@ -186,6 +197,7 @@ export class Library {
   }
 
   async search(projectId: string, input: z.infer<typeof librarySearch>, signal: AbortSignal, semantic: boolean, allowed?: Book[]): Promise<SearchPage> {
+    const started = Date.now();
     const { books, indexed } = this.list(projectId);
     const selected = books.filter(b => (!allowed || allowed.some(a => same(a, b))) && (!input.ids || input.ids.includes(b.id)));
     if (input.ids?.some(id => !selected.some(b => b.id === id))) throw new Error(stale);
@@ -234,6 +246,14 @@ export class Library {
     const current = this.list(projectId).books;
     if (selected.some(b => !current.some(c => same(b, c)))) throw new Error(stale);
     if (access && !access.signal.aborted) for (const item of ranked.sort((a, b) => b.score - a.score).slice(0, 25)) hits.push(item.hit);
+    this.diagnose?.(projectId,"library.search",degraded ? "向量检索降级" : "文学库检索",{
+      caller:allowed ? "agent" : "author", selected:selected.length, queryChars:query.length,
+      semantic, embedded:!!vector, degraded, offset, total:hits.length, durationMs:Date.now()-started,
+      candidates:ranked.length, results:hits.slice(offset,offset+5).map(hit=>({
+        bookId:hit.book.id,version:hit.book.version,paragraph:hit.paragraph,match:hit.match,
+        score:ranked.find(item=>item.hit===hit)?.score ?? null
+      }))
+    },degraded ? "warning" : undefined);
     return { hits: hits.slice(offset, offset + 5), ...(offset + 5 < hits.length ? { next: offset + 5 } : {}), ...(degraded ? { degraded } : {}) };
   }
 }

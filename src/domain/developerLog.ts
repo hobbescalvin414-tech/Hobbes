@@ -1,6 +1,6 @@
 import type { JsonValue } from "../shared/json";
 
-export type DeveloperLogSource = "runtime" | "scheduler" | "reasoning";
+export type DeveloperLogSource = "runtime" | "scheduler" | "reasoning" | "activity" | "retrieval";
 
 export type DeveloperLogEvent = {
   id: string;
@@ -17,5 +17,16 @@ export type DeveloperLogEvent = {
 
 export type DeveloperLogSnapshot = {
   available: boolean;
+  persistent?: boolean;
+  development?: boolean;
+  next?: number;
   events: DeveloperLogEvent[];
+};
+
+export type LogFilter = {
+  source?: DeveloperLogSource;
+  issues?: boolean;
+  search?: string;
+  invocationId?: string;
+  before?: number;
 };

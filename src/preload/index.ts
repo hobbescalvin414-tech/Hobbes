@@ -6,7 +6,7 @@ import type { StuckActivityMessage } from "../shared/stuck";
 import type { CruiseStatusView } from "../domain/cruise";
 import type { DeveloperLogEvent } from "../domain/developerLog";
 
-const developerLogSources = new Set(["runtime", "scheduler", "reasoning"]);
+const developerLogSources = new Set(["runtime", "scheduler", "reasoning", "activity", "retrieval"]);
 const developerLogLevels = new Set(["info", "warning", "error"]);
 const developerLogKeys = new Set([
   "id", "occurredAt", "source", "kind", "summary", "projectId", "invocationId", "requestId", "level", "detail"
@@ -200,6 +200,7 @@ const api: HobbesApi = {
     ipcRenderer.on(channels.cruiseStatus, listener);
     return () => ipcRenderer.removeListener(channels.cruiseStatus, listener);
   },
+  exportDeveloperLog: (input) => ipcRenderer.invoke(channels.exportDeveloperLog, input),
   getDeveloperLog: (input) => ipcRenderer.invoke(channels.getDeveloperLog, input),
   onDeveloperLog: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, value: unknown): void => callback(parseDeveloperLogEvent(value));

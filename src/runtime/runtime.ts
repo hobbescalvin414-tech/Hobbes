@@ -367,10 +367,12 @@ export class AgentRuntime {
             continue;
           }
           const call = terminalCalls[0];
-          const invalid = validateToolCall(call, task.primaryTerminal.input);
+          const paths: string[] = [];
+          const invalid = validateToolCall(call, task.primaryTerminal.input, paths);
           if (invalid) {
             messages.push(this.toolExecutor.error(call, invalid));
-            await append("tool/rejected", messages.at(-1) as unknown as JsonValue);
+            await append("tool/rejected", messages.at(-1) as unknown as JsonValue, {requestId},
+              {paths,reason:call.parseError ? "parse" : "terminal-schema"});
             toolTrace.push({ callId: call.callId!, toolName: call.toolName!, outcome: "rejected" });
             if (!requireTerminal) {
               terminalPreparationAttempts += 1;

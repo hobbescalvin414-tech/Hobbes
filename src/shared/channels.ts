@@ -69,6 +69,7 @@ export const channels = {
   getCruiseStatus: "cruise:get-status",
   cancelCruise: "cruise:cancel",
   cruiseStatus: "cruise:status",
+  exportDeveloperLog: "developer-log:export",
   getDeveloperLog: "developer-log:get",
   developerLogEvent: "developer-log:event"
 } as const;

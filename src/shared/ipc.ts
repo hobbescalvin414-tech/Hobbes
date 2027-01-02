@@ -199,11 +199,15 @@ export const cruiseStatusSchema = z.object({
   activity: z.enum(["sleeping", "reading", "remembering", "maintaining-memory", "thinking", "preempting", "resuming"]),
   label: z.string().min(1).max(80)
 }).strict();
-export const getDeveloperLogSchema = z.object({ projectId: idSchema.optional() }).strict();
+const logSource = z.enum(["runtime","scheduler","reasoning","activity","retrieval"]);
+export const getDeveloperLogSchema = z.object({
+  projectId: idSchema.optional(), source: logSource.optional(), issues: z.boolean().optional(),
+  search: z.string().max(200).optional(), invocationId: idSchema.optional(), before: z.int().positive().optional()
+}).strict();
 export const developerLogEventSchema: z.ZodType<DeveloperLogEvent> = z.object({
   id: idSchema,
   occurredAt: z.string().min(1),
-  source: z.enum(["runtime", "scheduler", "reasoning"]),
+  source: logSource,
   kind: z.string().min(1),
   summary: z.string().min(1),
   projectId: idSchema.optional(),
@@ -214,6 +218,7 @@ export const developerLogEventSchema: z.ZodType<DeveloperLogEvent> = z.object({
 }).strict();
 export const developerLogSnapshotSchema: z.ZodType<DeveloperLogSnapshot> = z.object({
   available: z.boolean(),
+  persistent: z.boolean().optional(), development: z.boolean().optional(), next: z.int().positive().optional(),
   events: z.array(developerLogEventSchema)
 }).strict();
 
@@ -284,6 +289,7 @@ export interface HobbesApi extends ModelSettingsApi {
   getCruiseStatus(input: z.input<typeof getCruiseSchema>): Promise<CruiseStatusView>;
   cancelCruise(input: z.input<typeof getCruiseSchema>): Promise<void>;
   onCruiseStatus(callback: (status: CruiseStatusView) => void): () => void;
+  exportDeveloperLog(input: z.input<typeof getDeveloperLogSchema>): Promise<number | null>;
   getDeveloperLog(input: z.input<typeof getDeveloperLogSchema>): Promise<DeveloperLogSnapshot>;
   onDeveloperLog(callback: (event: DeveloperLogEvent) => void): () => void;
 }

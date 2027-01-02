@@ -1,3 +1,4 @@
+import type { JsonValue } from "../shared/json";
 import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionJournal } from "./types";
 
@@ -92,9 +93,10 @@ export interface AuditLog {
   readAudit(invocationId: string): Promise<readonly RuntimeAuditEvent[]>;
 }
 
-export type RuntimeTraceEvent = Omit<RuntimeAuditEvent, "eventId">;
+export type RuntimeTraceEvent = Omit<RuntimeAuditEvent, "eventId"> & { diagnostics?: JsonValue };
 
 export interface TraceSink {
+  readonly detailed?: boolean;
   publish(event: RuntimeTraceEvent): void | Promise<void>;
 }
 

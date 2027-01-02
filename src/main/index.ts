@@ -46,10 +46,10 @@ let stopRuntimeJournalCleanup: (() => void) | null = null;
 
 app.whenReady().then(async () => {
   const store = new SqliteStore(join(app.getPath("userData"), "hobbes.sqlite"));
-  closeStore = () => store.close();
+  const developerLog = new DeveloperLog(join(app.getPath("userData"), "logs", "work.sqlite"), !app.isPackaged);
+  closeStore = () => { developerLog.close(); store.close(); };
   await cleanExpiredRuntimeJournals(store);
   stopRuntimeJournalCleanup = scheduleRuntimeJournalCleanup(store);
-  const developerLog = app.isPackaged ? undefined : new DeveloperLog();
   const modelSettings = new ModelSettingsService(new ModelSettingsStore(
     join(app.getPath("userData"), "model-settings", "settings.json"),
     modelEncryption,
@@ -74,7 +74,8 @@ app.whenReady().then(async () => {
     auditLog: store,
     traceSink: developerLog
   }, profiles);
-  const library = new Library(store.db, modelSettings.embedding());
+  const library = new Library(store.db, modelSettings.embedding(), (project,kind,summary,detail,level) =>
+    developerLog.activity(project,kind,summary,detail,level,"retrieval"));
   modelSettings.subscribe(()=>library.setEmbedding(modelSettings.embedding()));
   const semantic = new SemanticReview(store.db,library,runtime,agentMemory);
   const preferProfile = new Set<string>();
