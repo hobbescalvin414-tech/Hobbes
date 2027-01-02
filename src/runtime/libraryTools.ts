@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Document } from "../domain/document";
-import { projectManuscriptParagraphs } from "../domain/manuscript";
+import { projectManuscriptParagraphs, visitManuscriptText } from "../domain/manuscript";
 import { hobbesText } from "./projectContext/manuscript";
 import type { Library } from "../app/library";
 import { bookSchema, libraryRead, librarySearch, libraryVersions, passageSchema, type Passage, type Citation } from "../shared/library";
@@ -61,9 +61,13 @@ export function reviewLibrary(library: Library, projectId: string, targets: Docu
             const doc = targets.find(d=>d.id===item.documentId && d.revision===item.revision);
             if (!doc) continue;
             const text = hobbesText(doc);
+            const current:string[] = [];
+            visitManuscriptText(doc.content,(part,struck)=>{
+              for (const char of part) current.push(struck ? "" : char);
+            });
             for (const p of projectManuscriptParagraphs(doc.content).slice(item.startParagraph-1,item.endParagraph)) {
               const raw = text.slice(p.startChar,p.endChar);
-              if (item.text.includes("〔第 "+p.number+" 段〕"+raw)) readTarget.set(doc.id+":"+p.number,raw.replace(/<del>[\s\S]*?<\/del>/gu,""));
+              if (item.text.includes("〔第 "+p.number+" 段〕"+raw)) readTarget.set(doc.id+":"+p.number,current.slice(p.startChar,p.endChar).join(""));
             }
           }
         }
