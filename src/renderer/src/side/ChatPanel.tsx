@@ -279,7 +279,7 @@ const gestures: Record<string, string> = {
   remember: "记下想法",
   read_changes: "对照两版稿子",
   read_writing_history: "翻看修改记录",
-  正在回复: "写回信",
+  正在回复: "回复",
   正在整理上下文: "整理桌上的便签"
 };
 function Activity({ items, phase }: { items: string[]; phase?: string }) {
