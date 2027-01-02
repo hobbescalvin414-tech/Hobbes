@@ -25,6 +25,7 @@ export type HistoryGroup = {
   removed: number;
   changed: boolean;
   previous?: string;
+  attempt?: string;
   length: number;
   source: string;
 };

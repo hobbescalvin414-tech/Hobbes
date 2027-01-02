@@ -69,6 +69,8 @@ describe("project author observations",()=>{
     const data = store.getProject(id);
     await profiles.observe(runtime(new FakeProvider([finish()])),data,signal);
     expect(profiles.read(id).deferred).toEqual([1]);
+    await profiles.observe(runtime(new FakeProvider([finish()])),data,signal);
+    expect(profiles.read(id).deferred).toEqual([1]);
     await profiles.observe(runtime(new FakeProvider([expand("H1"),finish(["H1"])])),data,signal);
     expect(profiles.read(id)).toMatchObject({through:1,activity:[],deferred:[],verified:["H1"]});
   });

@@ -152,10 +152,12 @@ export class WritingHistory {
         const item = group.summary;
         const previousSeq = Number(item.previous?.slice(1));
         let combined;
-        if (previousSeq > (this.frozen.get(projectId) ?? 0) && item.source !== "format") {
+        if (previousSeq > 0 && item.source !== "format") {
           const priorGroup = this.db.prepare("SELECT summary, strokes FROM writing_groups WHERE project_id=? AND document_id=? AND seq=?")
             .get(projectId, documentId, previousSeq);
-          if (priorGroup && JSON.parse(String(priorGroup.summary)).sessionId === sessionId) {
+          const related: HistoryGroup | undefined = priorGroup && JSON.parse(String(priorGroup.summary));
+          if (related?.sessionId === sessionId) item.attempt = related.attempt ?? related.id;
+          if (priorGroup && related?.sessionId === sessionId && previousSeq > (this.frozen.get(projectId) ?? 0)) {
             const start = (JSON.parse(String(priorGroup.strokes)) as Stroke[])[0].first;
             // Re-align partial replacements against the original span. Never fold a
             // different location into the chain, or reprocess a long typing checkpoint.
@@ -170,7 +172,7 @@ export class WritingHistory {
           this.db.prepare("UPDATE writing_groups SET summary=json_set(summary,'$.superseded',?) WHERE project_id=? AND seq=?")
             .run(item.seq, projectId, previousSeq);
         }
-        const visible = combined ? { ...combined.summary, id: item.id, seq: item.seq, previous: item.previous } : item;
+        const visible = combined ? { ...combined.summary, id: item.id, seq: item.seq, previous: item.previous, attempt:item.attempt } : item;
         insert.run(projectId, documentId, item.seq, JSON.stringify(visible), JSON.stringify(combined?.strokes ?? group.strokes));
         if (!combined) summary.groups++;
         summary.rewrites += item.children - (combined ? 0 : 1);

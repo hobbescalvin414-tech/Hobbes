@@ -19,7 +19,7 @@ const reconsider = z.strictObject({ id: short, decision: z.enum(["retain","narro
   scope: short.optional(), description: short.optional() });
 const output = z.object({ observations: z.array(proposal).max(6),
   reconsider: z.array(reconsider).max(6).optional() }).strict();
-type Observation = z.infer<typeof proposal> & { id: string; revision: number; first: number; last: number };
+type Observation = z.infer<typeof proposal> & { id: string; revision: number; first: number; last: number; attempts?: string[] };
 type State = {
   revision: number; generation: number; through: number; correction: string; stamp: string;
   observations: Observation[]; sampled: string[]; verified: string[]; summary: string;
@@ -48,7 +48,7 @@ export function statistics(data: ProjectData) {
     const lines = currentManuscript(d.content).text.split(/\n+/).filter(s => s.trim());
     const sample = (dialogue: boolean) => {
       const group = lines.filter(s => /^\s*[“"「『—]/u.test(s) === dialogue);
-      const sentences = group.flatMap(s => s.split(/[。！？!?]+/u).filter(t => t.trim()));
+      const sentences = group.flatMap(s => s.split(/[。！？!?]+/u).filter(t => /[\p{L}\p{N}\p{S}]/u.test(t)));
       const characters = group.reduce((n,s) => n + [...s].length, 0);
       return { paragraphs: group.length, sentences: sentences.length, characters, meanSentence:characters/(sentences.length || 1),
         meanParagraph:characters/(group.length || 1), share:group.length/(lines.length || 1) };
@@ -71,7 +71,10 @@ function lookup(state: State, projectId: string) {
   return tool("find_author_observations", "按维度、关键词或时间查本书作者观察和反例。查询「阅读兴趣」可看主动选书线索，仅表示关注。当前作者表达优先。",
     "profile:read", z.object({ query: z.string().max(120), since: z.number().optional(), offset: z.int().nonnegative().optional() }).strict(),
     ({ query, since = 0, offset = 0 }) => {
-      const hits: unknown[] = state.observations.filter(o => !o.withdraw && o.last >= since && [o.dimension,o.scope,o.description].some(t => t.includes(query)));
+      const words = query.split(/[，、。；,;\s]+/u).filter(Boolean);
+      const hits: unknown[] = state.observations.filter(o => !o.withdraw && o.last >= since && (!words.length ||
+        [o.dimension,o.scope,o.description,o.example,o.counterexample].some(t=>t && words.some(w=>t.includes(w) ||
+          t.split(/[，、。；,;\s]+/u).some(part=>part.length>=2 && w.includes(part))))));
       if (query==="阅读兴趣") for (const book of state.interests ?? []) {
         if ((book.at ?? 0)>=since) hits.push({dimension:query,kind:"作者导入，不能推断赞同或风格",book});
       }
@@ -84,6 +87,7 @@ function grant(t: ToolDefinition<unknown, unknown>) {
 }
 
 export class AuthorProfiles {
+  private readonly running = new Map<string,Set<()=>void>>();
   private readonly diagnostics = new Map<string, { revision?: number; reads: number; conflicts: number }>();
   constructor(private store: SqliteStore, private history: WritingHistory) {}
 
@@ -145,6 +149,7 @@ export class AuthorProfiles {
       state.pendingCorrection = [...state.observations.filter(o=>!o.withdraw), ...state.pendingCorrection ?? []];
     }
     if (!this.save(id,{ ...state, correction, summary: correction, observations: [], sampled: [], verified: [] })) throw new Error("画像已更新，请重试。");
+    if (!correction) for (const stop of this.running.get(id) ?? []) stop();
   }
 
   attach<I,R>(task: TaskProfile<I,R>, id: string): TaskProfile<I,R> {
@@ -260,9 +265,15 @@ export class AuthorProfiles {
     const doc = data.documents[0];
     const handle = runtime.start(task,null,{ projectId:id,currentDocumentId:doc.id,currentDocumentRevision:doc.revision,snapshot:data });
     const cancel = () => handle.cancel();
+    let cleared = false;
+    const stop = () => { cleared = true; cancel(); };
+    const active = this.running.get(id) ?? new Set<()=>void>();
+    active.add(stop);
+    this.running.set(id,active);
     signal.addEventListener("abort",cancel,{ once:true });
     try {
       const { value } = await handle.result;
+      if (cleared) return false;
       signal.throwIfAborted();
       const now = Date.now();
       const observations = new Map(state.observations.map(o => [o.id,o]));
@@ -286,14 +297,16 @@ export class AuthorProfiles {
         const fresh = update.sources.filter(s => !old?.sources.includes(s));
         if (!fresh.length || !fresh.every(s => delivered.has(s))) throw new Error("画像依据未交付");
         const roots = fresh.map(s => s.split(".")[0]);
+        const attempts = roots.map(root=>groups.find(g=>g.id===root)?.attempt ?? root);
         const key = old?.id ?? randomUUID();
         observations.set(key,{ ...update, id:key, first:old?.first ?? now, last:now, revision:(old?.revision ?? 0)+1,
+          attempts:[...new Set([...old?.attempts ?? old?.sources ?? [], ...attempts])].slice(-16),
           sources:[...new Set([...old?.sources ?? [], ...roots])].slice(-16) });
       }
       const next = [...observations.values()].sort((a,b) => b.last-a.last).slice(0,100);
       let summary = state.correction;
       for (const o of next) {
-        if (o.withdraw || o.sources.length < 2 || o.revision < 2) continue;
+        if (o.withdraw || (o.attempts ?? o.sources).length < 2 || o.revision < 2) continue;
         const line = (summary ? "\n" : "") + o.scope + "：" + o.description + (o.counterexample ? "（例外：" + o.counterexample + "）" : "");
         if ((summary+line).length <= 400) summary += line;
       }
@@ -301,13 +314,20 @@ export class AuthorProfiles {
       const unexamined = [...priority,...ordinary.slice(0,1)].filter(g=>!verified.has(g.id)).map(g=>g.seq);
       if (!this.save(id,{ ...state,...coverage,stamp,stats,activity,interests,bookVersions:books.map(b=>b.version),
         pendingCorrection:pending.filter(o=>!updated.has(o.id)),
-        deferred:[...deferred.slice(4),...unexamined],
+        deferred:[...deferred.slice(4),...unexamined,...revisit.filter(g=>!verified.has(g.id)).map(g=>g.seq)],
         periods:focus.length ? [...state.periods ?? [],{at:now,stats:focus,activity}].slice(-12) : state.periods,
         coverage:[...state.coverage ?? [],coverage].slice(-100),observations:next,summary })) {
         if (retry && this.read(id).generation === state.generation) return this.observe(runtime,this.store.getProject(id),signal,false);
         return false;
       }
       return true;
-    } finally { signal.removeEventListener("abort",cancel); }
+    } catch (error) {
+      if (cleared) return false;
+      throw error;
+    } finally {
+      active.delete(stop);
+      if (!active.size) this.running.delete(id);
+      signal.removeEventListener("abort",cancel);
+    }
   }
 }
