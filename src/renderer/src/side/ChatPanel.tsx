@@ -267,7 +267,7 @@ function HobbesMotion() {
   );
 }
 const gestures: Record<string, string> = {
-  search_context: "翻看聊天记录",
+  search_context: "回忆往事",
   manage_context: "整理思路",
   search_library: "翻书",
   read_library: "细读原文",
