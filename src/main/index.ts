@@ -16,6 +16,7 @@ import { PreferenceService } from "../app/preferenceService";
 import { StoryInfoService } from "../app/storyInfoService";
 import { channels } from "../shared/channels";
 import { AuthorProfiles } from "../app/authorProfiles";
+import { SemanticReview } from "../app/semanticReview";
 import { WritingHistory } from "../storage/writingHistory";
 import { SqliteStore } from "../storage/SqliteStore";
 import { ModelRuntime } from "./modelRuntime";
@@ -73,14 +74,30 @@ app.whenReady().then(async () => {
     auditLog: store,
     traceSink: developerLog
   }, profiles);
+  const library = new Library(store.db, modelSettings.embedding());
+  modelSettings.subscribe(()=>library.setEmbedding(modelSettings.embedding()));
+  const semantic = new SemanticReview(store.db,library,runtime,agentMemory);
+  const preferProfile = new Set<string>();
   const cruise = new CruiseController(
     store,
-    [createMemoryMaintenanceCruiseTask(runtime, agentMemory, graphs)],
+    [createMemoryMaintenanceCruiseTask(runtime, agentMemory, graphs, semantic)],
     undefined,
     undefined,
     (event) => developerLog?.recordCruise(event),
     (confirmedAt) => modelSettings.allowsCruise(confirmedAt),
-    (data,signal) => profiles.observe(runtime,data,signal)
+    async (data,signal) => {
+      const id = data.project.id;
+      const first = preferProfile.delete(id);
+      if (first && await profiles.observe(runtime,data,signal)) return true;
+      signal.throwIfAborted();
+      try {
+        if (await semantic.run(data,signal)) { preferProfile.add(id); return true; }
+      } catch (error) {
+        preferProfile.add(id);
+        throw error;
+      }
+      return !first && profiles.observe(runtime,data,signal);
+    }
   );
   modelSettings.subscribe(() => cruise.modelChanged());
   powerMonitor.on("suspend", () => cruise.setSystemBlock("suspended", true));
@@ -88,8 +105,6 @@ app.whenReady().then(async () => {
   powerMonitor.on("resume", () => cruise.setSystemBlock("suspended", false));
   powerMonitor.on("unlock-screen", () => cruise.setSystemBlock("locked", false));
   let lastExport: string | undefined;
-  const library = new Library(store.db, modelSettings.embedding());
-  modelSettings.subscribe(()=>library.setEmbedding(modelSettings.embedding()));
   const services = {
     library,
     writingHistory, profiles,

@@ -266,6 +266,7 @@ export type TaskProfile<Input, Result> = {
   localContext?: readonly ContextContribution[];
   localTools?: readonly ToolDefinition<unknown, unknown>[];
   onDelivered?: (messages: readonly CanonicalMessage[]) => void;
+  checkEvidence?: (call:ToolCallBlock)=>string|undefined;
   id: string;
   version: string;
   input: Schema<Input>;

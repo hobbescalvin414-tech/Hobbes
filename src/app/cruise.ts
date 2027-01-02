@@ -465,7 +465,8 @@ function statusLabel(status: CruiseStatus): string {
 type Runtime = Pick<AgentRuntime, "start">;
 type Activity = (event: RuntimeActivityEvent) => void;
 
-export function createMemoryMaintenanceCruiseTask(runtime: Runtime, memory: MemoryService, graphs?: GraphService): CruiseTask {
+export function createMemoryMaintenanceCruiseTask(runtime: Runtime, memory: MemoryService, graphs?: GraphService,
+  semantic?: {capture(data:ProjectData,previous?:CruiseBaseline):void}): CruiseTask {
   const version = Number(memoryMaintenanceTask.version);
   return {
     id: memoryMaintenanceTask.id,
@@ -474,6 +475,9 @@ export function createMemoryMaintenanceCruiseTask(runtime: Runtime, memory: Memo
     activity: "reading",
     shouldRun(project, lastRun) {
       const fingerprint = sourceFingerprint(project);
+      if (semantic && lastRun?.lastSourceFingerprint!==fingerprint) {
+        try { semantic.capture(project,lastRun?.baseline); } catch { /* Direct review remains available. */ }
+      }
       const plan = graphs?.cruisePlan(project.project.id, fingerprint);
       if (plan?.missing.length) return true;
       if (plan?.skipped && lastRun?.lastStatus === "failed") return false;
@@ -503,15 +507,16 @@ export async function runMaintenance(
   if (status === "failed" || status === "deferred") throw new Error("Memory 修改未保存。");
 }
 
-async function maintain(
+export async function maintain(
   runtime: Runtime, memory: MemoryService, graphs: GraphService | undefined, project: ProjectData,
-  signal: AbortSignal, onActivity?: Activity, plan?: GraphPlan, input?: MaintenanceInput, changes?: string
+  signal: AbortSignal, onActivity?: Activity, plan?: GraphPlan, input?: MaintenanceInput, changes?: string,
+  focused?: typeof memoryMaintenanceTask
 ): ReturnType<CruiseTask["run"]> {
   signal.throwIfAborted();
   const projectId = project.project.id;
   const current = project.documents[0];
   if (!current) return "no-change";
-  const task = plan ? maintenanceTask(plan) : memoryMaintenanceTask;
+  const task = focused ?? (plan ? maintenanceTask(plan) : memoryMaintenanceTask);
   const handle = runtime.start(task, input?.guidance ? { guidance: input.guidance } : changes ? { changes } : {}, {
     projectId, currentDocumentId: current.id, currentDocumentRevision: current.revision,
     structureRevision: project.project.structureRevision, snapshot: project

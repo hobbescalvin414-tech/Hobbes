@@ -3,6 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryService } from "../src/app/memory/MemoryService";
+import { SemanticReview } from "../src/app/semanticReview";
+import { Library } from "../src/app/library";
+import { cruiseBaseline } from "../src/app/cruiseDiff";
 import { ProjectMemoryService } from "../src/app/projectMemory";
 import type { DocumentContent } from "../src/domain/document";
 import type { ClaimInput } from "../src/domain/memoryClaims";
@@ -76,6 +79,37 @@ async function seed(store: Store, projectId: string, documentId: string) {
 }
 
 describe("evidence for long-term Memory", () => {
+  it("reviews later revelations only after delivered memory and current passages, without repeating a finished batch", async()=>{
+    const store = new SqliteStore(":memory:");
+    try {
+      const {projectId,documentId}=startProject(store);
+      await seed(store,projectId,documentId);
+      const before=store.getProject(projectId);
+      store.saveDocument(documentId,prose("玄再也没回来。","他听见车铃。","玄在另一座城里活得好好的。"),before.documents[0].revision);
+      const data=store.getProject(projectId);
+      const library=new Library(store.db,{model:"test",embed:async texts=>texts.map(()=>[1,0])});
+      const memory=new MemoryService(store);
+      const provider=new FakeProvider([commit,read("xuan.md"),
+        call("range","read_manuscript_range",{documentId,startParagraph:1,endParagraph:3}),
+        call("edit","edit_memory_file",{path:"xuan.md",edits:[{oldText:root,newText:"玄还活着。"}],
+          claims:[{text:"玄还活着。",sources:[paragraph(documentId,3)]}]}),
+        call("save","commit_memory_changes",{}),
+        call("finish","finish_memory_maintenance",{})]);
+      const runtime=new AgentRuntime({provider,tools:[...createProjectReadTools(createStoreProjectReader(store)),...createMemoryTools(memory)],
+        executionJournal:new MemoryExecutionJournal()});
+      const review=new SemanticReview(store.db,library,runtime,memory);
+      const signal=new AbortController().signal;
+      review.capture(data,cruiseBaseline(before));
+      expect(await review.run(data,signal)).toBe(false);
+      library.setSemantic(projectId,true,"test");
+      review.capture(data,cruiseBaseline(before));
+      expect(await review.run(data,signal)).toBe(true);
+      expect(JSON.stringify(provider.requests[0])).not.toContain("活得好好的");
+      expect(provider.requests[1].messages.some(m=>m.role==="tool" && m.status==="rejected")).toBe(true);
+      expect(await review.run(data,signal)).toBe(false);
+      expect(store.getProject(projectId).memory.files.find(f=>f.path==="xuan.md")?.content).toBe("玄还活着。\n"+independent);
+    } finally {store.close();}
+  });
   it.each(["sqlite", "in-memory"])("follows a moved paragraph, flags only changed evidence and accepts a normal edit (%s)", async kind => {
     const dir = mkdtempSync(join(tmpdir(), "hobbes-claims-"));
     directories.push(dir);

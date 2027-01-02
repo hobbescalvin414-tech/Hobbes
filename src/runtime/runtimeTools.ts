@@ -73,6 +73,8 @@ export class RuntimeToolExecutor {
         if (invalid) rejection = { message: invalid, retryableByModel: true };
       }
       if (!rejection && tool && grant) rejection = toolRejection(tool,grant);
+      const missing = !rejection && task.checkEvidence?.(call);
+      if (missing) rejection = {message:missing,retryableByModel:true};
       if (rejection || !tool) {
         const result = this.error(
           call,
