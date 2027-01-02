@@ -42,7 +42,7 @@ export async function organizeContext(
     if (calls.length !== 1) throw new Error("整理时只接受一次工具调用。");
     const operations = contextOperations(calls[0]);
     const plan = workspace.plan(prefix, operations);
-    const candidate = [...plan.messages, ...messages.slice(oldLength)];
+    const candidate = plan.render([...plan.messages, ...messages.slice(oldLength)]);
     // Compare like-for-like: a provider may have replaced its usage anchor with the planning request.
     provider.invalidateTokenCount?.(request.invocationId);
     const baseline = await provider.countTokens(request);

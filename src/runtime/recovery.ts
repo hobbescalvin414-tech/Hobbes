@@ -171,7 +171,7 @@ export class ContextRecovery {
     return { request: { ...request, messages }, events, tokens, compacted: true };
   }
 
-  private async measure(request: CanonicalRequest): Promise<number> {
+  async measure(request: CanonicalRequest): Promise<number> {
     const { inputTokens, source } = await this.options.countTokens(request);
     this.recordMeasurement(inputTokens, source);
     return inputTokens;

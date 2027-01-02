@@ -306,7 +306,7 @@ export class AgentRuntime {
         if (prepared.compacted && workspace) {
           workspace.afterCompaction(request.messages);
           request = { ...request, messages: workspace.reuse(request.messages) };
-          if ((await this.components.provider.countTokens(request)).inputTokens > capacity) {
+          if (await recovery.measure(request) > capacity) {
             throw new RuntimeError("context-exhausted", "恢复已读原文后空间不足，请缩小范围。");
           }
         }
@@ -458,7 +458,7 @@ export class AgentRuntime {
               }
               messages[offset] = workspace.register(call, result, result.status === "ok" ? evidence.toolResultAuthority(result) : "ai-inference");
             }
-            const organized = await organizeContext(workspace, { ...request, messages }, oldLength, eligible,
+            const organized = await organizeContext(workspace, { ...request, messages: workspace.reuse(messages) }, oldLength, eligible,
               this.components.provider, capacity, () => this.ids.next(), signal, append, (plan, tokens) => {
                 emit({ type: "context/compacting", invocationId });
                 return readResponse(plan, "folding", tokens);

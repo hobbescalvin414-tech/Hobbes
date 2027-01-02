@@ -142,7 +142,9 @@ function chapterStatsTool(reader: ProjectContextReader): ToolDefinition<unknown,
 }
 
 // Exact original boundaries survive schema validation without emitting offsets to the model.
-export const numberedParts = new WeakMap<object, string[]>();
+// Scope is fixed by the invocation's reader. Include project and structure in
+// addition to document revision in case a live reader reports a newer snapshot.
+export const numberedParts = new WeakMap<object, { parts: string[]; keys: string[] }>();
 
 function manuscriptItem(data: ProjectData, document: Document, startParagraph?: number, endParagraph?: number) {
   const all = projectManuscriptParagraphs(document.content);
@@ -167,7 +169,9 @@ function manuscriptItem(data: ProjectData, document: Document, startParagraph?: 
     endParagraph: paragraphs[paragraphs.length - 1]?.number ?? null,
     completeDocument: startParagraph === undefined
   };
-  numberedParts.set(item, parts);
+  const scope = JSON.stringify([data.project.id, data.project.structureRevision, item.documentId, item.revision, item.textFormat]);
+  const keys = paragraphs.map((paragraph, index) => scope + ":" + paragraph.number + ":" + parts[index * 3 + 2]);
+  numberedParts.set(item, { parts, keys });
   return item;
 }
 

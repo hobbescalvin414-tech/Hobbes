@@ -85,46 +85,77 @@ export class ContextWorkspace {
     return { ...result, content: [{ type: "text", text: "[" + id + "]" }, ...result.content] };
   }
 
-  private readonly received = new Set<string>();
+  private readonly received = new Map<string, number>();
+  private delivery = 0;
 
   delivered(messages: readonly CanonicalMessage[]) {
     const present = new Set(messages.map(m => m.id));
-    for (const [id, location] of this.view.visible) if (present.has(location)) this.received.add(id);
+    const delivery = ++this.delivery;
+    for (const [id, location] of this.view.visible) {
+      if (present.has(location) && !this.received.has(id)) this.received.set(id, delivery);
+    }
   }
 
   // Render from originals each time so evictions, reparenting and discards cannot leave stale links.
-  reuse(messages: readonly CanonicalMessage[]): CanonicalMessage[] {
+  reuse(messages: readonly CanonicalMessage[], view = this.view): CanonicalMessage[] {
     const present = new Set(messages.map(m => m.id));
     const native = new Map<string, ToolResultMessage>();
-    const seen = new Map<string, { id: string; visible: boolean }>();
-    const parent = parents(this.view);
-    const paths = (id: string) => [...this.view.folders.values()].filter(f => f.children.includes(id)).map(f => {
+    const seen = new Map<string, { id: string; location: string; visible: boolean }>();
+    const parent = parents(view);
+    const paths = (id: string) => [...view.folders.values()].filter(f => f.children.includes(id)).map(f => {
       const path = [f.id];
       while (parent.has(path[0])) path.unshift(parent.get(path[0])!);
       return path.join("/");
     });
-    for (const m of this.view.materials.values()) {
-      const location = this.view.visible.get(m.id);
+    const ranges: { documentId: string; revision: number; start: number; end: number; id: string }[] = [];
+    for (const m of view.materials.values()) {
+      const location = view.visible.get(m.id);
       const visible = !!location && present.has(location);
       const direct = visible && location === m.result.id;
       if (m.authority !== "manuscript" || m.result.status !== "ok") continue;
       const value = m.result.content.find(b => b.type === "json")?.value;
       if (!value || typeof value !== "object" || Array.isArray(value) || !Array.isArray(value.items)) continue;
       let changed = false;
+      const hints = new Map<string, JsonObject>();
+      const input = m.call.parsedInput;
+      const query = m.result.toolName === "search_manuscript" && input && typeof input === "object"
+        && "query" in input && typeof input.query === "string" ? input.query.trim() : "";
       const items = value.items.map(item => {
         if (!item || typeof item !== "object" || Array.isArray(item)) return item;
-        const parts = numberedParts.get(item);
-        if (!parts || typeof item.startParagraph !== "number") return item;
-        const display = [...parts];
-        const references = new Map<string, string[]>();
-        for (let i = 2; i < parts.length; i += 3) {
-          const key = JSON.stringify([item.documentId, item.revision, item.textFormat, parts[i-1], parts[i]]);
-          const prior = seen.get(key);
-          if (direct && prior) {
-            if (prior.visible) display[i] = "↪" + prior.id;
-            references.set(prior.id, paths(prior.id));
+        if (typeof item.startParagraph !== "number" || typeof item.endParagraph !== "number" ||
+            typeof item.documentId !== "string" || typeof item.revision !== "number") return item;
+        // Suggest folders only from already delivered readings of the same
+        // authorized chapter and version. Search hits never become full readings.
+        if (direct && query && hints.size < 3) {
+          for (const range of ranges) {
+            if (range.documentId !== item.documentId || range.revision !== item.revision) continue;
+            const overlap = range.start <= item.endParagraph && range.end >= item.startParagraph;
+            for (const path of paths(range.id)) {
+              const folder = view.folders.get(path.split("/").at(-1)!)!;
+              const label = [folder.title, folder.description, folder.summary].join(" ");
+              if (!overlap && (query.length < 2 || !label.includes(query))) continue;
+              hints.set(path, { path, title: folder.title, reason: overlap ? "命中位置在本目录已读段落内" : "目录文字含检索词" });
+              if (hints.size === 3) break;
+            }
+            if (hints.size === 3) break;
           }
-          if (this.received.has(m.id) && !prior?.visible) seen.set(key, { id: m.id, visible });
+        }
+        const numbered = numberedParts.get(item);
+        if (!numbered) return item;
+        const { parts, keys } = numbered;
+        if (this.received.has(m.id)) ranges.push({ documentId: item.documentId, revision: item.revision,
+          start: item.startParagraph, end: item.endParagraph, id: m.id });
+        const display = [...parts];
+        const references = new Map<string, JsonObject>();
+        for (let i = 2; i < parts.length; i += 3) {
+          const key = keys[(i - 2) / 3];
+          const prior = seen.get(key);
+          if (direct && prior && this.received.get(prior.id) !== this.received.get(m.id)) {
+            if (prior.visible) display[i] = "↪" + prior.id;
+            if (!references.has(prior.id)) references.set(prior.id, { location: prior.location, paths: paths(prior.id) });
+          }
+          if (this.received.has(m.id) && !prior?.visible) seen.set(key, { id: m.id, visible,
+            location: !visible ? "原文已在本次结果恢复" : location === m.bodyId ? "已整理上下文" : "增量上下文" });
         }
         if (!references.size) return item;
         changed = true;
@@ -132,7 +163,8 @@ export class ContextWorkspace {
       });
       if (direct) native.set(m.result.id, { ...m.result, content: [
         { type: "text", text: "[" + m.id + "]" },
-        ...m.result.content.map(b => b.type === "json" && changed ? { ...b, value: { ...value, items } } : b)
+        ...m.result.content.map(b => b.type === "json" && (changed || hints.size)
+          ? { ...b, value: { ...value, items, ...(hints.size ? { relatedFolders: [...hints.values()] } : {}) } } : b)
       ] });
     }
     return messages.map(m => native.get(m.id) ?? m);
@@ -205,7 +237,8 @@ export class ContextWorkspace {
       }
     }
     const next = touched.size ? this.rebuild(messages, draft, touched) : [...messages];
-    return { messages: next, output, commit: () => { this.view = draft; } };
+    return { messages: this.reuse(next, draft), output, commit: () => { this.view = draft; },
+      render: (candidate: readonly CanonicalMessage[]) => this.reuse(candidate, draft) };
   }
 
   private fold(view: View, op: Extract<ContextOperation, { op: "fold" | "discard" }>, touched: Set<string>) {
