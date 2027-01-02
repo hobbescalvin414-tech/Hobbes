@@ -96,19 +96,33 @@ export class MemoryExperiment {
     }
     missing.forEach((t,i) => vectors.set(hash(t),response[i]));
     const vector = (t:string) => vectors.get(hash(t.normalize("NFC")))!;
-    const remaining = new Map<string,Block[]>();
+    const remaining = new Map<string,Map<string,Block>>();
     for (const p of current) {
-      if (!remaining.has(location(p))) remaining.set(location(p),[]);
-      remaining.get(location(p))!.push(p);
+      if (!remaining.has(location(p))) remaining.set(location(p),new Map());
+      remaining.get(location(p))!.set(position(p),p);
     }
     const lost: Block[] = [], moved: Block[] = [], reordered: Block[] = [];
+    const unmatched: Block[] = [];
+    // Reserve unchanged locations before assigning moves. An identical later
+    // paragraph must not silently take over an edited direct source.
     for (const p of old) {
-      const found = remaining.get(location(p))?.shift();
-      if (!found) lost.push(p);
-      else if (found.order !== p.order) reordered.push(found);
-      else if (position(found) !== position(p)) moved.push(found);
+      const group = remaining.get(location(p));
+      const found = group?.get(position(p));
+      if (!found) { unmatched.push(p); continue; }
+      group!.delete(position(p));
+      if (found.order !== p.order) reordered.push(found);
     }
-    const added = [...remaining.values()].flat();
+    for (const p of unmatched) {
+      const group = remaining.get(location(p));
+      const found = group?.values().next().value;
+      if (!found) lost.push(p);
+      else {
+        group!.delete(position(found));
+        if (found.order !== p.order) reordered.push(found);
+        else moved.push(found);
+      }
+    }
+    const added = [...remaining.values()].flatMap(group=>[...group.values()]);
     const changed = [...added,...lost];
     const candidates = after.notes.map(note => {
       // Evaluate the same current claim against both editions, even if the note itself changed.
@@ -140,7 +154,10 @@ export class MemoryExperiment {
       // indirect disclosure to the claim. Do not give unrelated old hits a free boost.
       const distant = newHit && prior.filter(p=>p.documentId!==newHit.documentId)
         .sort((a,b)=>b.peak-a.peak)[0];
-      const bridge = distant && newHit ? Math.max(0,distant.peak) * Math.max(0,newHit.score) : 0;
+      // Score the connection between the *two passages*, not the fidelity of
+      // the old note alone. A verbatim note adds no independent information.
+      const passageMatch = distant && newHit ? cosine(vector(distant.top.text),vector(newHit.text)) : 0;
+      const bridge = distant && distant.peak>0.5 ? Math.max(0,passageMatch-local)*distant.peak : 0;
       const subject = oldHit && newHit && oldHit.text.match(/^[\p{L}]{1,4}(?=把|说|拿|在|从|向|去)/u)?.[0];
       const changedActor = !!subject && !newHit!.text.startsWith(subject);
       const relevant = local > 0.35 || !!anchor && anchor.score > 0.65;
@@ -149,7 +166,7 @@ export class MemoryExperiment {
         relevant && changedActor ? "subject" : bridge>0 ? "cross-chapter" :
         changed.length ? "related-change" : reordered.length ? "order" : moved.length ? "relocated" : "none";
       const priority = Number(direct)*2 + local + (relevant && polarity ? 0.45 : 0) +
-        (time ? 0.35*(anchor?.score ?? 0) : 0) + Math.min(spread,5)*0.04 +
+        (time ? 0.35*Math.max(0,local) : 0) + (spread>=3 ? Math.min(spread,5)*0.04 : 0) +
         bridge + (changedActor && relevant ? 0.15 : 0);
       return { id:note.id, revision:note.revision, direct, support, local, delta, priority, reason, spread,bridge,
         oldHit,newHit,anchor,prior,next, currentTop:rank(current).slice(0,5), oldTop:rank(old).slice(0,5) };

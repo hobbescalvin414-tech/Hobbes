@@ -39,6 +39,8 @@ describe("incremental memory experiment (no persistent mutations)",() => {
     expect(result.computed).toBe(0);
     expect(result.candidates).toEqual((await new MemoryExperiment(synthetic).compare(old,changed,signal)).candidates);
     expect(result.candidates[0].oldTop).toHaveLength(3);
+    const edited = await engine.compare(old,book([["她压根不知道。",start],["雨。"]],true),signal);
+    expect(edited.candidates.find(c=>c.id==="6")?.direct).toBe(true);
     const many = book([[start,"信封上是假邮戳。","她指着伪造的日期。"]],true);
     many.notes[6].sources.push({documentId:"0",paragraph:2},{documentId:"0",paragraph:3});
     const some = await engine.compare(many,{...many,chapters:[{...many.chapters[0],lines:many.chapters[0].lines.slice(1)}]},signal);
@@ -95,6 +97,29 @@ const peers = [
   "何秋有一盒旧信封","姐姐留下很多遗物","何秋识字","信是从海边寄来的",
   "西廊有一家纪念品店","博物馆的游客多在下午入场","东廊早上闭馆","铜铃是城里的特产"
 ];
+it.runIf(process.env.HOBBES_MEMORY_RANKS==="1")("reports unseen changes after recalibrating the cross-chapter score",async()=>{
+  const fresh = [
+    ["阿棠指着印刷机说，铅字她一个也认不得。","阿棠不识字","校样上有一枚颠倒的铅字，阿棠圈出它，又在行间写好三个错别字的正字。",
+      "印刷机在楼下|校样由师傅保管|阿棠替师傅洗铅字|阿棠是印刷厂最小的学徒|厂里有三盒铅字|阿棠常替人磨墨|师傅眼神不好"],
+    ["老葛给白马的左前蹄钉了枚月牙铁掌，那匹马在雪崩里死了。","老葛的坐骑已经死了","春天老葛回到马房，那匹左前蹄钉着月牙铁掌的白马正低头嚼草。",
+      "马房是老葛盖的|白马爱吃青草|铁掌是老葛打的|马房里有三匹马|老葛每年春天上山|白马在马房里长大|月牙形蹄铁当地很流行"],
+    ["银杏巷的六户人家在拆迁前全搬走了。","银杏巷拆迁时无人居住","推土机进银杏巷的那天，六号的宋家还住在原来的屋里。",
+      "银杏巷六号朝南|宋家有五口人|推土机从北口进巷|银杏巷种着老树|拆迁办周末休息|宋家小孩喜欢看推土机|宋家的祖屋在城里"],
+    ["出发前，许岚把旅行箱夹层里的红护照烧成了灰。","许岚出发前销毁了自己的护照","登机前许岚从旅行箱夹层取出那本红护照，递给边检。",
+      "许岚的箱子有夹层|许岚怕坐飞机|许岚的红护照是新办的|许岚有两个旅行箱|边检认识许岚|机场登机口改了位置|许岚的机票放在箱底"]
+  ];
+  const claims = fresh.flatMap(s=>[s[1],...s[3].split("|")]);
+  const old = fresh.flatMap(s=>[s[0],...s[3].split("|").map(p=>p+"。")]).map(p=>[p]);
+  const engine = new MemoryExperiment(configuredEmbedding()!);
+  for (const [i,s] of fresh.entries()) {
+    const prior = book(old,false,claims);
+    const after = book([...old,[s[2]]],false,claims);
+    const {candidates} = await engine.compare(prior,after,signal);
+    const rank = (field:"local"|"priority")=>[...candidates].sort((a,b)=>b[field]-a[field] || Number(a.id)-Number(b.id))
+      .findIndex(c=>c.id===String(i*8))+1;
+    console.log({fresh:i,B:rank("local"),C:rank("priority")});
+  }
+});
 it.runIf(process.env.HOBBES_MEMORY_RANKS==="1")("reports misses with more same-scene competitors than reading slots",async()=>{
   const extra = [
     "黄宅正门有三道门闩","小青记得牙掉在初春","墙纸每年重贴","小青的妹妹生在黄宅","黄宅暗格装过一只手表",
@@ -114,6 +139,9 @@ it.runIf(process.env.HOBBES_MEMORY_RANKS==="1")("reports misses with more same-s
     const rank = (field:"local"|"priority")=>[...candidates].sort((a,b)=>b[field]-a[field] || Number(a.id)-Number(b.id))
       .findIndex(c=>c.id===String(peers.length+i))+1;
     console.log({scene:i,expected:scene[3],B:rank("local"),C:rank("priority")});
+    if (i===2 || i===3) console.log(JSON.stringify(candidates.slice(0,8).map(c=>[
+      claims[Number(c.id)],c.local.toFixed(3),c.anchor?.score.toFixed(3),c.bridge.toFixed(3),c.spread,c.priority.toFixed(3)
+    ])));
   }
 });
 it.runIf(process.env.HOBBES_MEMORY_TRANSFER==="1")("measures unseen cross-chapter disclosures separately from direct edits",async()=>{
@@ -149,10 +177,10 @@ it.runIf(process.env.HOBBES_MEMORY_TRANSFER==="1")("measures unseen cross-chapte
     expect(groups[0].ids).toEqual(groups[1].ids);
     jobs.push(async()=>{
       const outcome = await runtime.start({
-        id:"transfer",version:"1",input:defineSchema("1",z.null()),objective:"逐项看现稿前后两处。仅在后文与判断冲突时填冲突；同名、仅相关或不足以推翻填保留。不要猜缺失情节。",
+        id:"transfer",version:"2",input:defineSchema("1",z.null()),objective:"逐项看现稿前后两处，判断后文是否支持判断、与之冲突、无关或信息不足。不要猜缺失情节。",
         instructions:[],context:{contributors:[],availableSources:[]},tools:[],localContext:[{kind:"candidate",authority:"manuscript",content:JSON.parse(JSON.stringify([...reads.values()]))}],
         primaryTerminal:{name:"classify",description:"每个编号一次",input:defineSchema("1",z.strictObject({
-          labels:z.array(z.strictObject({id:z.string(),label:z.enum(["冲突","保留"])})).length(5)
+          labels:z.array(z.strictObject({id:z.string(),label:z.enum(["冲突","支持","无关","信息不足"])})).length(5)
         }).refine(v=>new Set(v.labels.map(l=>l.id)).size===5 && v.labels.every(l=>reads.has(l.id))))},
         turns:{maxToolTurns:1,maxTerminalAttempts:2,proseResponse:"finalize"},providerRequirements:[],activityMappingKey:"experiment"
       },null,{projectId:"fiction",currentDocumentId:"0",currentDocumentRevision:1}).result;
@@ -193,14 +221,14 @@ it.runIf(live)("compares A/B/C, delta and blinded local D on synthetic Chinese f
       id:"local-review",version:"1",input:defineSchema("1",z.null()),objective:"仅判断新稿相对于每条判断的局部证据，逐项返回。旧稿不算现稿，删去依据不等于反转。",
       instructions:[],context:{contributors:[],availableSources:[]},tools:[],localContext:[{kind:"candidate",authority:"ai-inference",content:JSON.parse(JSON.stringify(local))}],
       primaryTerminal:{name:"classify",description:"汇报各编号",input:defineSchema("1",z.strictObject({
-        labels:z.array(z.strictObject({id:z.string(),label:z.enum(["支持","冲突","无关","信息不足"])}))
-      }))},turns:{maxToolTurns:1,maxTerminalAttempts:2,proseResponse:"finalize"},providerRequirements:[],activityMappingKey:"experiment"
+        labels:z.array(z.strictObject({id:z.string(),label:z.enum(["支持","冲突","无关","信息不足"])})).length(local.length)
+      }).refine(v=>new Set(v.labels.map(l=>l.id)).size===local.length && v.labels.every(l=>local.some(c=>c.id===l.id))))},turns:{maxToolTurns:1,maxTerminalAttempts:2,proseResponse:"finalize"},providerRequirements:[],activityMappingKey:"experiment"
     },null,{projectId:"fiction",currentDocumentId:"0",currentDocumentRevision:1}).result : undefined;
     const labels = outcome?.value.labels ?? [];
     const row = {sample:sample.id,linked,expected:sample.target,A:target.direct,B:target.local ? rank("local"):null,
       C:target.priority ? rank("priority"):null,deltaRank:rank("delta"),why:target.reason,score:target.priority.toFixed(3),
       old:target.oldHit?.score,new:target.newHit?.score,D:labels.find(l=>l.id==="6")?.label ?? "未入围",
-      falseConflicts:labels.filter(l=>l.label==="冲突" && (l.id!=="6" || !sample.target)).length,
+      falseConflicts:labels.filter(l=>l.label==="冲突" && (l.id!=="6" || !["negation","reveal","held-out"].includes(sample.id))).length,
       reads:local.length,input:outcome?.diagnostics.usage.inputTokens,output:outcome?.diagnostics.usage.outputTokens,ms,computed:full.computed};
     total++;
     summary.input+=row.input??0;
@@ -215,15 +243,27 @@ it.runIf(live)("compares A/B/C, delta and blinded local D on synthetic Chinese f
     console.log(JSON.stringify(row));
     });
   }
-  const motif = "她每次离别都会听见空站台上的钟声。";
-  const baseline = Array.from({length:5},()=>[motif,"今天有风。"]);
-  for (const addition of ["远处传来一声轻响，列车开走了。","地里种着青菜，菜叶上还有露珠。"]) {
-    const result = await engine.compare(book(baseline,false,[motif]),book(baseline.map(lines=>[...lines,addition]),false,[motif]),signal);
-    const c = result.candidates[0];
-    console.log({model:result.model,dimension:result.dimension,strategy:result.strategy,spread:c.spread,similarity:c.newHit?.score});
-    expect(c.currentTop.map(p=>p.text)).toEqual(c.oldTop.map(p=>p.text));
-  }
   for (let i=0;i<jobs.length;i+=3) await Promise.all(jobs.slice(i,i+3).map(run => run()));
   console.log(JSON.stringify(summary));
   expect(total).toBe(cases.length*2);
 },600000);
+
+it.runIf(process.env.HOBBES_MEMORY_TRANSFER==="1")("checks partial support and distributed echoes against equal length controls",async()=>{
+  const engine = new MemoryExperiment(configuredEmbedding()!);
+  const many = book([[start,"信封上是假邮戳。","她指着伪造的日期。"]],true);
+  many.notes[6].sources.push({documentId:"0",paragraph:2},{documentId:"0",paragraph:3});
+  const some = await engine.compare(many,{...many,chapters:[{...many.chapters[0],lines:many.chapters[0].lines.slice(1)}]},signal);
+  expect(some.candidates.find(c=>c.id==="6")).toMatchObject({direct:true,support:2,reason:"partial-loss"});
+  const motif = "她每次离别都会听见空站台上的钟声。";
+  const baseline = Array.from({length:5},()=>[motif,"今天有风。"]);
+  const additions = ["远处传来一声轻响，列车开走了。","地里种着青菜，菜叶上还有露珠。"];
+  expect(additions[0].length).toBe(additions[1].length);
+  for (const [i,addition] of additions.entries()) {
+    const claims = [...notes,motif];
+    const result = await engine.compare(book(baseline,false,claims),book(baseline.map(lines=>[...lines,addition]),false,claims),signal);
+    const c = result.candidates.find(c=>c.id===String(notes.length))!;
+    console.log({model:result.model,dimension:result.dimension,strategy:result.strategy,spread:c.spread,similarity:c.newHit?.score});
+    expect(c.currentTop.map(p=>p.text)).toEqual(c.oldTop.map(p=>p.text));
+    expect(c.spread).toBe(i===0 ? 5 : 0);
+  }
+},60000);
