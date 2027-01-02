@@ -50,11 +50,22 @@ export class CharacterReports {
     signal.throwIfAborted();
     const second = await finish(runtime.start(writing.task, writing.input, project), signal);
     const { events, evidence, asOf } = writing;
-    const draft = second.value.passages.filter(p => p.evidence.every(id => evidence[id - 1]));
+    // Check one sentence at a time so an unsupported interpretation cannot
+    // erase a supported action in the same paragraph.
+    const draft = second.value.passages.filter(p => p.evidence.every(id => evidence[id - 1]))
+      .flatMap((p,paragraph)=>(p.text.match(/[^。！？!?\n]+[。！？!?]*[”’」』]*/gu) ?? [])
+        .filter(s=>s.trim()).map(text=>({...p,text,paragraph})));
     if (!draft.length) throw new Error("报告中的判断缺少有效原句，请重新生成。");
     signal.throwIfAborted();
     const audit = await finish(runtime.start(auditCharacter(writing.input,draft,perspective==="self"),null,project),signal);
-    const passages = draft.filter((_,i)=>audit.value.supported[i]);
+    const paragraphs = new Map<number,CharacterReport["passages"][number]>();
+    draft.forEach(({paragraph,...sentence},i)=>{
+      if (!audit.value.supported[i]) return;
+      const previous = paragraphs.get(paragraph);
+      if (previous) previous.text+=sentence.text;
+      else paragraphs.set(paragraph,sentence);
+    });
+    const passages = [...paragraphs.values()];
     if (!passages.length) throw new Error("报告中的判断缺少有效原句，请重新生成。");
     signal.throwIfAborted();
     this.requireActive(projectId);

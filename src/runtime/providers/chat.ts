@@ -28,7 +28,9 @@ export class RegionalChatAdapter extends SseModelAdapter {
     const forced = this.capabilities(this.model).toolChoice.has("required");
     const choice = !forced ? "auto" : typeof request.toolChoice === "object" ? { type: "function", function: { name: request.toolChoice.specific } } : request.toolChoice;
     const policy: JsonObject = this.id === "qwen"
-      ? { enable_thinking: true, preserve_thinking: true, max_completion_tokens: request.maxOutputTokens }
+      ? ["submit_character_events","present_character","check_passages"].includes(request.primaryTerminal.name)
+        ? { enable_thinking:false, max_completion_tokens:request.maxOutputTokens }
+        : { enable_thinking: true, preserve_thinking: true, max_completion_tokens: request.maxOutputTokens }
       : { thinking: { type: "enabled" }, max_tokens: request.maxOutputTokens };
     return {
       model: this.model, messages, stream: true, stream_options: { include_usage: true },
