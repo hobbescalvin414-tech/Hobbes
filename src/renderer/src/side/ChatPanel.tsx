@@ -222,11 +222,7 @@ function HobbesMotion() {
           <path d="M144 183L160 200" strokeWidth="10" />
         </g>
         <path d="M149 132Q169 174 151 201Q165 240 151 274L187 300Q230 297 225 228Q223 155 177 129Z" />
-        <path
-          d="M174 141Q219 210 185 277L155 276Q164 247 151 201Q167 176 149 143Z"
-          fill="#fff"
-          strokeWidth="6"
-        />
+        <path d="M174 141Q219 210 185 277L155 276Q164 247 151 201Q167 176 149 143Z" fill="#fff" strokeWidth="6" />
         <path
           fill="#191919"
           stroke="none"
@@ -266,26 +262,30 @@ function HobbesMotion() {
     </svg>
   );
 }
-const gestures: Record<string, string> = {
-  search_context: "回忆往事",
-  manage_context: "整理思路",
-  search_library: "查资料",
-  read_library: "看小说",
-  cite_library: "逐字核对引文",
-  read_manuscript_range: "凑近看稿子",
-  search_manuscript: "查找原句",
-  propose_annotation: "提笔写批注",
-  read_memory_file: "翻开笔记本",
-  remember: "记下想法",
-  read_changes: "对照两版稿子",
-  read_writing_history: "翻看修改记录",
-  正在回复: "回复",
-  正在整理上下文: "整理桌上的便签"
+const gestures: Record<string, string[]> = {
+  思考: ["思考", "琢磨", "理清思路", "斟酌措辞"],
+  search_context: ["回忆往事", "翻看旧对话", "回想上次聊的事"],
+  manage_context: ["整理思路", "梳理前文", "翻看讨论笔记"],
+  search_library: ["查资料", "翻找参考书", "在书架上找线索"],
+  read_library: ["看小说", "翻书", "细读原文", "品读这一段"],
+  cite_library: ["核对引文", "确认出处", "对照原句"],
+  read_manuscript_range: ["读稿子", "细看这一段", "读你的小说"],
+  search_manuscript: ["查找原句", "在稿子里找线索", "翻找相关段落"],
+  propose_annotation: ["写批注", "起草批注", "给这段做标记"],
+  read_memory_file: ["翻看笔记", "查阅备忘", "翻笔记本"],
+  remember: ["记下想法", "做笔记", "记下要点"],
+  read_changes: ["对照两版稿子", "细看改动", "比对新旧段落"],
+  read_writing_history: ["翻看修改记录", "回顾改稿过程"],
+  正在回复: ["回复", "组织语言", "打字"],
+  正在整理上下文: ["整理上下文", "梳理前面的讨论"]
 };
-function Activity({ items, phase }: { items: string[]; phase?: string }) {
+function Activity({ items, phase, previous = 0 }: { items: string[]; phase?: string; previous?: number }) {
   const live = !!phase;
   if (!live && !items.length) return null;
-  const caption = live ? "Hobbes 正在" + (gestures[phase] ?? labels[phase] ?? "思考") : "查阅过程";
+  const choices = phase && gestures[phase];
+  const caption = phase
+    ? "Hobbes 正在" + (choices ? choices[previous % choices.length] : (labels[phase] ?? "思考"))
+    : "查阅过程";
   const line = (
     <>
       <HobbesMotion />
@@ -355,6 +355,21 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
   const bottom = useRef(true);
   const pending = c.page.turns.find((t) => t.status === "pending");
   const stream = c.progress?.stream ?? c.page.stream;
+  const activity = c.progress?.activity ?? pending?.activity ?? [];
+  const rawPhase = c.progress?.phase || c.page.phase || "思考";
+  const phase = rawPhase === "正在阅读" ? "思考" : rawPhase;
+  // Count completed actions, not streamed tokens or renders.
+  const counts = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const turn of c.page.turns) {
+      if (turn.status === "pending") continue;
+      for (const key of ["思考", "正在回复", ...turn.activity.map((item) => item.split(" ")[0])]) {
+        totals.set(key, (totals.get(key) ?? 0) + 1);
+      }
+    }
+    return totals;
+  }, [c.page.turns]);
+  const previous = (counts.get(phase) ?? 0) + activity.filter((item) => item.split(" ")[0] === phase).length;
   const turns = c.page.turns.filter(
     (t) =>
       t.status !== "pending" &&
@@ -607,10 +622,7 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
         {c.busy && (
           <article>
             <div className="chat-user">{pending?.text ?? c.draft}</div>
-            <Activity
-              items={c.progress?.activity ?? pending?.activity ?? []}
-              phase={c.progress?.phase || c.page.phase || "思考"}
-            />
+            <Activity items={activity} phase={phase} previous={previous} />
             {stream && <Markdown text={stream} />}
           </article>
         )}

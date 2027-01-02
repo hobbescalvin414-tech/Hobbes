@@ -62,6 +62,7 @@ async function exercise(restart) {
     button(s).click();
     await wait(120);
   }
+  let lastCaption;
   async function ask(text) {
     const box = get(".chat-panel textarea");
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, text);
@@ -69,6 +70,11 @@ async function exercise(restart) {
     await click("发送");
     await until(() => get(".chat-activity.is-live .chat-tiger .tiger-jump"), "live tiger");
     if (!get(".is-live .chat-caption").textContent.startsWith("Hobbes 正在")) throw Error("missing Hobbes activity");
+    const caption = get(".is-live .chat-caption").textContent;
+    if (caption === lastCaption) throw Error("activity caption did not vary across turns");
+    lastCaption = caption;
+    await wait(60);
+    if (get(".is-live .chat-caption")?.textContent !== caption) throw Error("unstable caption");
     if (get(".chat-panel").innerText.includes("正在阅读")) throw Error("duplicate status");
     await until(() => get(".chat-markdown strong") && !button("停止"), "markdown");
   }
