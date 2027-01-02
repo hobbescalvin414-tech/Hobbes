@@ -203,7 +203,7 @@ function HobbesMotion() {
         stroke="none"
       />
       <g className="tiger-jump">
-        <g className="tiger-tail">
+        <g>
           <path d="M207 278Q273 273 294 295C305 309 273 329 254 325C241 322 242 309 262 303Q243 294 207 295Z" />
           <path
             fill="#191919"
@@ -211,14 +211,19 @@ function HobbesMotion() {
             d="M226 279l12 1-4 15-11-1zM252 281l14 3-9 17-11-5zM279 288l10 5-22 12-6-5zM244 319q4-10 19-16 15 4 13 19-26 11-32-3Z"
           />
         </g>
-        <g className="tiger-feet">
-          <path d="M183 253C154 248 117 242 106 259C97 276 115 291 134 286L184 278Z" />
+        <g>
+          <path d="M195 245C156 254 119 238 106 259C97 276 115 291 134 286L195 279Z" />
           <path fill="#fff" d="M133 249C95 245 94 291 134 286Q125 269 133 249Z" />
           <path d="M146 251Q140 267 150 280M163 253L165 277" fill="none" strokeWidth="11" />
         </g>
-        <path d="M160 133Q168 169 143 203L151 227Q170 240 154 273L187 300Q230 297 225 228Q223 155 181 134Z" />
+        <g>
+          <path d="M180 159Q151 174 132 190Q108 215 132 225Q150 234 179 204Z" />
+          <path d="M133 191Q111 214 132 225Q148 234 157 209Z" fill="#fff" />
+          <path d="M144 183L160 200" strokeWidth="10" />
+        </g>
+        <path d="M149 132Q169 174 151 201Q165 240 151 274L187 300Q230 297 225 228Q223 155 177 129Z" />
         <path
-          d="M172 147Q219 210 185 277L155 282Q166 249 147 228L144 200Q166 176 156 145Z"
+          d="M174 141Q219 210 185 277L155 276Q164 247 151 201Q167 176 149 143Z"
           fill="#fff"
           strokeWidth="6"
         />
@@ -227,8 +232,8 @@ function HobbesMotion() {
           stroke="none"
           d="M174 164l25-13 8 13-23 9zM191 185l21-9 5 14-20 5zM196 210l26-10 2 14-26 5zM196 231l29-7v13l-30 2zM193 250l31 1-2 13-33-5z"
         />
-        <g className="tiger-feet">
-          <path d="M223 264Q226 306 165 316C126 322 125 285 149 277Q173 273 197 265" />
+        <g>
+          <path d="M224 249C226 286 209 309 165 316C126 322 125 285 149 277Q192 271 196 254" />
           <path d="M152 276Q179 277 171 302C164 325 124 316 135 288Q141 277 152 276Z" fill="#fff" />
           <path
             d="M168 274Q193 283 184 310L198 304Q202 278 180 272ZM191 268Q214 275 209 297L220 283Q220 269 202 264Z"
@@ -236,15 +241,12 @@ function HobbesMotion() {
             fill="#191919"
           />
         </g>
-        <g className="tiger-arms">
-          <path d="M158 176Q106 198 129 224Q143 237 167 210Z" />
-          <path d="M133 191Q111 214 132 225Q148 234 157 209Z" fill="#fff" />
-          <path d="M144 183L160 200" strokeWidth="10" />
-          <path d="M191 173Q160 195 151 216Q152 247 181 237Q224 211 207 187Q201 177 191 173Z" />
+        <g>
+          <path d="M190 171Q160 193 151 216Q152 247 181 237Q220 211 210 185" />
           <path d="M163 202C144 208 143 245 172 240Q195 236 190 218Q184 204 163 202Z" fill="#fff" />
           <path d="M168 193Q195 196 199 219M183 180Q207 185 210 200" fill="none" strokeWidth="10" />
         </g>
-        <g className="tiger-head">
+        <g>
           <path d="M113 86Q87 77 90 95Q91 105 107 105M135 65Q139 31 151 44Q158 51 154 68" fill="#191919" />
           <path d="M106 107C94 62 141 42 168 71C184 88 207 136 180 153Q159 174 125 152Q114 144 106 107Z" />
           <path
@@ -253,7 +255,7 @@ function HobbesMotion() {
             d="M111 76l11-11 1 18zM126 61l14-4-9 17zM154 62l13 9-21 11zM173 78l9 13-27 4zM185 98l5 13-30-5zM190 118l2 14-22-15z"
           />
           <path d="M115 132Q164 95 182 130Q195 165 157 164Q119 159 115 132Z" strokeWidth="6" fill="#fff" />
-          <g className="tiger-eyes" stroke="none" fill="#191919">
+          <g stroke="none" fill="#191919">
             <ellipse cx="118" cy="111" rx="4.6" ry="9.3" transform="rotate(-30 118 111)" />
             <ellipse cx="133" cy="103" rx="5.7" ry="9.4" transform="rotate(-36 133 103)" />
           </g>
@@ -265,25 +267,25 @@ function HobbesMotion() {
   );
 }
 const gestures: Record<string, string> = {
-  search_context: "翻着之前的聊天",
-  manage_context: "梳理话头",
-  search_library: "在书架间找线索",
-  read_library: "翻开了书",
+  search_context: "翻看聊天记录",
+  manage_context: "整理思路",
+  search_library: "翻书",
+  read_library: "细读原文",
   cite_library: "逐字核对引文",
   read_manuscript_range: "凑近看稿子",
-  search_manuscript: "在稿子里找线索",
+  search_manuscript: "查找原句",
   propose_annotation: "提笔写批注",
   read_memory_file: "翻开笔记本",
   remember: "记下想法",
   read_changes: "对照两版稿子",
   read_writing_history: "翻看修改记录",
-  正在回复: "正在回复",
+  正在回复: "写回信",
   正在整理上下文: "整理桌上的便签"
 };
 function Activity({ items, phase }: { items: string[]; phase?: string }) {
   const live = !!phase;
   if (!live && !items.length) return null;
-  const caption = live ? (gestures[phase] ?? labels[phase] ?? "正在思考") : "查阅过程";
+  const caption = live ? "Hobbes 正在" + (gestures[phase] ?? labels[phase] ?? "思考") : "查阅过程";
   const line = (
     <>
       <HobbesMotion />

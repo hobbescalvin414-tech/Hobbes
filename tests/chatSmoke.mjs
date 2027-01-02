@@ -68,6 +68,7 @@ async function exercise(restart) {
     box.dispatchEvent(new Event("input", { bubbles: true }));
     await click("发送");
     await until(() => get(".chat-activity.is-live .chat-tiger .tiger-jump"), "live tiger");
+    if (!get(".is-live .chat-caption").textContent.startsWith("Hobbes 正在")) throw Error("missing Hobbes activity");
     if (get(".chat-panel").innerText.includes("正在阅读")) throw Error("duplicate status");
     await until(() => get(".chat-markdown strong") && !button("停止"), "markdown");
   }
