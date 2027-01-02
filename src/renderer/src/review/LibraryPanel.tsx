@@ -60,7 +60,9 @@ export function LibraryPanel({ projectId, busy, selected, onReview }: Props) {
   useEffect(() => {
     const unsubscribe = api.onLibraryProgress((owner, percent) => { if (owner === projectId) setProgress(percent); });
     void run("读取书目", refresh);
-    return () => { unsubscribe(); cancel(); };
+    const changed = () => void run("刷新语义服务",refresh);
+    window.addEventListener("hobbes-model-changed",changed);
+    return () => { window.removeEventListener("hobbes-model-changed",changed); unsubscribe(); cancel(); };
   }, [projectId]);
 
   const choose = (book?: Book) => run("准备预览", async alive => {

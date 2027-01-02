@@ -310,7 +310,10 @@ export function App(): React.JSX.Element {
     };
   }, [documentIds, data?.project.manuscriptMode]);
 
-  const modelSettingsPanel = modelSettingsOpen ? <ModelSettingsPanel api={window.hobbes} onChanged={cruise.refresh} registerClose={registerModelClose} onClose={() => setModelSettingsOpen(false)} /> : null;
+  const modelSettingsPanel = modelSettingsOpen ? <ModelSettingsPanel api={window.hobbes} onChanged={()=>{
+    cruise.refresh();
+    window.dispatchEvent(new Event("hobbes-model-changed"));
+  }} registerClose={registerModelClose} onClose={() => setModelSettingsOpen(false)} /> : null;
 
   if (screen === "booting" || screen === "opening-project") return <>{modelSettingsPanel}<main className="loading">正在打开项目…</main></>;
   if (screen === "project-list" || !data || !active) return <>{modelSettingsPanel}<ProjectList onModelSettings={() => setModelSettingsOpen(true)} projects={projects} onChange={setProjects} error={error} onOpen={openProject} onCreate={async (template, title, importId) => {

@@ -88,11 +88,12 @@ function Citations({ projectId, source }: { projectId: string; source: ReviewSou
     }).catch(() => undefined);
     return () => { active = false; };
   }, [projectId]);
-  return <>{source.citations?.map(({ book, paragraph, text, gloss }, i) => <details className="review-passage" key={i}>
+  return <>{source.citations?.map(({ book, paragraph, text, gloss, manuscript }, i) => <details className="review-passage" key={i}>
     <summary>[资料{i + 1}] 《{book.title}》{book.author} · 第 {paragraph} 段
       {versions && !versions.includes(book.version) && " · 历史版本"}</summary>
     <small>当时原文 · 版本 {book.version.slice(0, 8)}</small><p>{text}</p>
     {gloss && <p>中文释义 · {gloss}</p>}
+    {manuscript && <p>当时稿件 · 第 {manuscript.paragraph} 段 · {manuscript.quote}</p>}
   </details>)}</>;
 }
 

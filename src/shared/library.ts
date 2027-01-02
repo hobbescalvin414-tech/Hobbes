@@ -16,6 +16,7 @@ export const passageSchema = z.strictObject({
   book: bookSchema, paragraph: position, text: z.string().min(1).max(2000), fingerprint: id
 });
 export const citationSchema = passageSchema.extend({
+  manuscript:z.strictObject({documentId:id,revision:z.int().nonnegative(),paragraph:position,quote:z.string().min(1).max(400)}).optional(),
   gloss: z.string().max(600).optional()
 });
 export const librarySearch = z.strictObject({

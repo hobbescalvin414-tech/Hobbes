@@ -134,7 +134,8 @@ const manuscript = () => toolCallEvents("m", "read_full_manuscript", {});
 const plain = () => toolCallEvents("plain", "present_review", { title: "再读", content: "碗筷代替了人的位置。" });
 const external = ({ id, version }: { id: string; version: string }, quote = "Un verre tinte.") => toolCallEvents("cite", "present_review", {
   title: "听见了什么", content: "餐具留下人的位置。声音也能做到这一点。[资料1]",
-  citations: [{ id, version, paragraph: 2, quote, gloss: "杯子响了一声。" }]
+  citations: [{ id, version, paragraph: 2, quote, gloss: "杯子响了一声。",
+    manuscript:{documentId:store.getProject(projectId).documents[0].id,paragraph:1,quote:"她又摆了两副碗筷。"} }]
 });
 
 it("shares the author's locator with the review tools and only saves verified quotes", async () => {

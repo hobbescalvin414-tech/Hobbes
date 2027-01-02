@@ -58,7 +58,7 @@ export class RuntimeReviewService {
       contextDocuments: ordered.map(({ id, revision }) => ({ id, revision }))
     };
     if (input.passages?.length && !this.library) throw new Error("文学资料不可用。");
-    const literature = this.library && reviewLibrary(this.library, input.projectId, documents.map(d => d.id), input.passages ?? []);
+    const literature = this.library && reviewLibrary(this.library, input.projectId, documents, input.passages ?? []);
     const task = literature ? withLibrary(reviewTask, literature) : reviewTask;
     const handle = this.runtime.start(task, {
       ...(literature?.passages.length ? { passages: literature.passages } : {}),
