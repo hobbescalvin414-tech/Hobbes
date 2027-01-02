@@ -9,6 +9,7 @@ const sourceLabels: Record<DeveloperLogSource, string> = {
 };
 
 export function DeveloperPanel({ projectId, onClose }: { projectId: string; onClose(): void }): React.JSX.Element {
+  const [profile,setProfile] = useState<{ id: string; text: string }>();
   const [events, setEvents] = useState<DeveloperLogEvent[]>([]);
   const [source, setSource] = useState<DeveloperLogSource | "all">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -52,6 +53,12 @@ export function DeveloperPanel({ projectId, onClose }: { projectId: string; onCl
           onClick={() => setSource(value)}
         >{value === "all" ? "全部" : sourceLabels[value]}</button>)}
       </nav>
+      <details>
+        <summary onClick={() => void window.hobbes.authorProfile?.({ projectId,action:"inspect" })
+          .then(value => setProfile({id:projectId,text:JSON.stringify(value,null,2)}))
+          .catch(() => setProfile(undefined))}>本书 USER.md 与观察依据</summary>
+        <pre style={{maxHeight:"30vh",overflow:"auto"}}>{profile?.id === projectId ? profile.text : ""}</pre>
+      </details>
       <div className="developer-body">
         <ol className="developer-events">
           {visible.length === 0 && <li className="developer-empty">暂无日志</li>}

@@ -218,7 +218,9 @@ button:disabled { cursor: default; opacity: 0.45; }
 .trash-confirm .destructive:hover:not(:disabled) { background: rgb(155 63 54 / 10%) !important; }
 
 .developer-overlay { position: fixed; z-index: 90; inset: 0; display: grid; padding: 28px; place-items: center; background: rgb(29 27 24 / 42%); }
-.developer-panel { display: grid; width: min(1240px, calc(100vw - 56px)); height: min(820px, calc(100vh - 56px)); grid-template-rows: auto auto minmax(0, 1fr); overflow: hidden; border: 1px solid #4d4943; background: #25231f; color: #e8e1d6; box-shadow: 0 24px 80px rgb(0 0 0 / 38%); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.developer-panel { display: grid; width: min(1240px, calc(100vw - 56px)); height: min(820px, calc(100vh - 56px)); grid-template-rows: auto auto auto minmax(0, 1fr); overflow: hidden; border: 1px solid #4d4943; background: #25231f; color: #e8e1d6; box-shadow: 0 24px 80px rgb(0 0 0 / 38%); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.developer-panel > details { padding: 6px 22px; color: #e8e1d6; }
+.developer-panel > details summary { cursor: pointer; }
 .developer-panel > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 20px 22px 14px; border-bottom: 1px solid #45413b; }
 .developer-panel h2 { margin: 3px 0 6px; font: 600 20px ui-sans-serif, system-ui, sans-serif; }
 .developer-panel header > button { width: 32px; height: 32px; color: #cfc6b8; font-size: 22px; }
