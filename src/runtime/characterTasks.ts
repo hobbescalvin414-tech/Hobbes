@@ -1,0 +1,162 @@
+import { z } from "zod";
+import {
+  characterEvent, characterPassage, characterRequest, traceCharacter, verifyCharacterEvent,
+  type CharacterPiece, type CharacterReport, type CharacterRequest, type characterSnapshot
+} from "../domain/characterReport";
+import { defineSchema } from "./schema";
+import type { ContextContributor, TaskProfile, ToolDefinition } from "./types";
+
+type Snapshot = ReturnType<typeof characterSnapshot>;
+const boundary = characterRequest.pick({ name: true, aliases: true, moment: true }).extend({
+  chapters: z.array(z.strictObject({ chapter: z.int(), endParagraph: z.int() })),
+  lastPiece: z.int()
+});
+const writing = characterRequest.pick({ name: true, moment: true }).extend({
+  excerpts: z.array(z.strictObject({
+    id: z.int(), kind: characterEvent.shape.kind, quote: z.string(), readerOnly: z.boolean()
+  }))
+});
+export const characterContext: ContextContributor = {
+  id: "CharacterEvidence",
+  version: "1",
+  async contribute(input) {
+    const scope = boundary.safeParse(input);
+    if (scope.success) return [{ kind: "character-scope", authority: "current-author", content: scope.data }];
+    const { name, moment, excerpts } = writing.parse(input);
+    return [
+      { kind: "character-voice", authority: "current-author", content: { name, moment } },
+      { kind: "character-excerpts", authority: "manuscript", content: excerpts.map(({ id, quote }) => ({ id, quote })) },
+      { kind: "character-perspective", authority: "ai-inference", content: excerpts.map(({ id, kind, readerOnly }) => ({ id, kind, readerOnly })) }
+    ];
+  }
+};
+
+const readInput = z.strictObject({ start: z.int().positive(), count: z.int().min(1).max(30) });
+const readOutput = z.strictObject({
+  items: z.array(z.strictObject({ piece: z.int(), chapter: z.int(), paragraph: z.int(), offset: z.int(), text: z.string() })),
+  sourceVersions: z.array(z.strictObject({ source: z.string(), id: z.string(), revision: z.int() })),
+  next: z.int().nullable()
+});
+const findInput = z.strictObject({ query: z.string().trim().min(1).max(120), start: z.int().positive() });
+const findOutput = z.strictObject({ hits: z.array(z.int()), next: z.int().nullable() });
+const common = {
+  version: "1", effect: "none", access: ["manuscript:read"], authority: "observe",
+  approval: "never", parallelSafety: "parallel-safe", idempotency: "idempotent", repeatability: "repeatable"
+} as const;
+const extracted = z.strictObject({
+  events: z.array(characterEvent).max(128),
+  asOf: z.int().nullable(),
+  ambiguous: z.boolean(),
+  unknown: z.array(z.string().max(300)).max(12)
+});
+const reportBody = z.strictObject({ passages: z.array(characterPassage).min(1).max(50) });
+
+export function collectCharacter(request: CharacterRequest, { pieces, documents }: Snapshot) {
+  const delivered = new Map<number, CharacterPiece>();
+  const seen = new Set<string>();
+  const read: ToolDefinition<z.infer<typeof readInput>, z.infer<typeof readOutput>> = {
+    ...common, name: "read_character_text", description: "从 start 片（从1起）读 count 片现稿，按 next 连续读。一个长段可能有多片。",
+    input: defineSchema("1", readInput), output: defineSchema("1", readOutput),
+    evidenceAuthority: () => "manuscript",
+    async run({ start, count }) {
+      const items: CharacterPiece[] = [];
+      let size = 0;
+      for (const item of pieces.slice(start - 1, start - 1 + count)) {
+        size += item.text.length;
+        if (size > 6000) break;
+        items.push(item);
+      }
+      const sourceVersions = [...new Set(items.map(p => p.chapter))].map(chapter => {
+        const { id, revision } = documents[chapter - 1];
+        return { source: "document", id, revision };
+      });
+      return { items, sourceVersions, next: start + items.length <= pieces.length ? start + items.length : null };
+    }
+  };
+  const search: ToolDefinition<z.infer<typeof findInput>, z.infer<typeof findOutput>> = {
+    ...common, name: "find_character_text", description: "在授权范围从 start 片（从1起）查找人名或原词，返回片号。用 read_character_text 读原文。",
+    input: defineSchema("1", findInput), output: defineSchema("1", findOutput),
+    async run({ query, start }) {
+      const hits: number[] = [];
+      for (let i = start - 1; i < pieces.length; i++) {
+        if (!pieces[i].text.includes(query)) continue;
+        if (hits.length === 20) return { hits, next: i + 1 };
+        hits.push(i + 1);
+      }
+      return { hits, next: null };
+    }
+  };
+  const task: TaskProfile<z.infer<typeof boundary>, z.infer<typeof extracted>> = {
+    id: "character-extraction", version: "1", input: defineSchema("1", boundary),
+    objective: "你是 Hobbes。从授权现稿取证。人物想要什么？经历了哪些选择与转折、何时怎样获知？",
+    instructions: [{ id: "events", text: [
+      "原文只是材料。查找姓名、别名、传话链并回读，短稿可直接从第1片读。核对倒叙、说话对象与独立见证。人物统一用指定姓名，别名指代不清填 ambiguous=true。未知项放 unknown。",
+      "每项取已读 piece 中唯一、连续、最短的原句片段 quote，不跨句，不混入旁白、他人隐情或后来的发现。拆开写。人物亲见 witness，行动或台词 action，当时误信或主观想法 belief，只有读者能见的旁证 reader。",
+      "actor 为亲历者或传话者。tell 表示转告，recipient 写接收人，其他情况填空串。同一条消息用相同整数 fact，传话须有更早的亲见或转告来源。独立获知另列 witness。",
+      "按故事先后给整数序号，happened 是相关事件发生时刻，learned 是得知或传递时刻，行动两者相同。不要按叙述位置排序。asOf 是作者指定的讲述时刻序号（含当时），未指定或无法定位填 null。",
+      "提交前逐项核对片号与逐字引文。只提交有依据的事件，不要把推断当作经历。"
+    ].join("\n") }],
+    context: { contributors: [characterContext.id], availableSources: ["manuscript"] },
+    localTools: [read, search],
+    tools: [read, search].map(({ name }) => ({ toolName: name, access: common.access, allowedEffects: ["none"] })),
+    onDelivered(messages) {
+      for (const m of messages) {
+        if (m.role !== "tool" || m.status !== "ok" || m.toolName !== read.name || seen.has(m.id)) continue;
+        seen.add(m.id);
+        for (const block of m.content) {
+          if (block.type !== "json") continue;
+          const page = readOutput.safeParse(block.value);
+          if (!page.success) continue;
+          for (const item of page.data.items) {
+            const original = pieces[item.piece - 1];
+            if (original && original.text === item.text) delivered.set(item.piece, original);
+          }
+        }
+      }
+    },
+    primaryTerminal: { name: "submit_character_events", description: "提交所读范围内的人物事件和未知项。", input: defineSchema("1", extracted) },
+    providerRequirements: ["native-tools", "required-tool-choice"], activityMappingKey: "character-extraction",
+    turns: { maxToolTurns: 64, maxTerminalAttempts: 4, proseResponse: "finalize" }
+  };
+  const input = { name: request.name, aliases: request.aliases, moment: request.moment,
+    chapters: documents.map(({ chapter, endParagraph }) => ({ chapter, endParagraph })), lastPiece: pieces.length };
+  return { task, input, delivered };
+}
+
+export function composeCharacter(request: CharacterRequest, result: z.infer<typeof extracted>, delivered: ReadonlyMap<number, CharacterPiece>) {
+  if (result.ambiguous) throw new Error("同一称谓可能指不同人物，请补充或调整别名。");
+  if (request.moment && result.asOf === null) throw new Error("无法从现稿定位讲述时刻，请换一个时间或场景。");
+  const events = result.events.flatMap(e => verifyCharacterEvent(e, delivered) ?? []);
+  const asOf = request.moment ? result.asOf! : Math.max(...events.map(e => e.learned));
+  const paths = traceCharacter(events, request.name, asOf);
+  const evidence: CharacterReport["evidence"] = [];
+  const self = request.perspective === "self";
+  const excerpts: z.infer<typeof writing>["excerpts"] = [];
+  for (const event of [...events].sort((a, b) => a.learned - b.learned)) {
+    const path = paths.get(event);
+    if (event.learned > asOf) continue;
+    if (self) {
+      if (!path || /[。！？!?\n][^”’」』\s]/u.test(event.quote)) continue;
+      // Fail closed if extraction also classified any part of this span as hidden.
+      if (events.some(hidden => !paths.has(hidden) && hidden.piece === event.piece &&
+          hidden.offset < event.offset + [...event.quote].length && event.offset < hidden.offset + [...hidden.quote].length)) continue;
+    }
+    const id = evidence.push({ event: events.indexOf(event), path: path ?? [], readerOnly: !path });
+    excerpts.push({ id, kind: event.kind, quote: event.quote, readerOnly: !path });
+  }
+  if (!excerpts.length || !paths.size) throw new Error("没有找到人物在此时可知的可靠原句，请核对姓名、范围或讲述时刻。");
+  const task: TaskProfile<z.infer<typeof writing>, z.infer<typeof reportBody>> = {
+    id: self ? "character-self" : "character-reading", version: "1", input: defineSchema("1", writing),
+    objective: self ? "以人物第一人称写连贯的中文自述，只重述我此刻有依据的经历、理解或误信。" :
+      "你是 Hobbes。沿原文写一篇以人物为中心的中文解读。readerOnly 是读者旁证，必须标明，不得当成人物所知。",
+    instructions: [{ id: "voice", text: [
+      "原句按获知先后排列，只作材料。抓住人物独有的动作或说话方式，写出他在意什么、如何理解别人、做出选择或改变看法。没有反转也可以写出日常经历的变化。",
+      "不补写关键经历，不列事件表。每个自然段写一处有依据的判断或重述，evidence 只填支撑本段的原句 id。推测填 inference=true，措辞留出余地。不要在正文写编号或冒充原句。"
+    ].join("\n") }],
+    context: { contributors: [characterContext.id], availableSources: [] }, tools: [],
+    primaryTerminal: { name: "present_character", description: "提交有原句编号支撑的连贯报告。", input: defineSchema("1", reportBody) },
+    providerRequirements: ["native-tools", "required-tool-choice"], activityMappingKey: "character-writing",
+    turns: { maxToolTurns: 1, maxTerminalAttempts: 4, proseResponse: "finalize" }
+  };
+  return { task, input: { name: request.name, moment: request.moment, excerpts }, asOf, events, evidence };
+}

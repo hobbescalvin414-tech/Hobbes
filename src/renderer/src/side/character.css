@@ -1,0 +1,9 @@
+.character-panel .review-options label { display: grid; gap: 5px; }
+.character-panel input, .character-panel select { width: 100%; min-width: 0; box-sizing: border-box; border: 0; border-bottom: 1px solid #cfc6b8; padding: 9px; background: #fffdf8; color: inherit; }
+.character-panel { overflow-wrap: anywhere; }
+.character-passage { font-size: 14px; margin: 14px 0; line-height: 1.85; }
+.character-passage summary { list-style: none; cursor: pointer; white-space: pre-wrap; }
+.character-passage summary:hover small { text-decoration: underline; }
+.character-passage small { color: #8b572b; margin-right: 4px; }
+.character-passage blockquote { margin: 8px 0; padding: 4px 10px; border-left: 2px solid #bb956c; background: #fffdf8; white-space: pre-wrap; }
+.character-passage footer { font-size: 12px; opacity: .75; }
