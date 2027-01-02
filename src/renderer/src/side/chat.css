@@ -416,6 +416,15 @@
 .chat-markdown > :last-child {
   margin-bottom: 0;
 }
+.chat-markdown blockquote {
+  white-space: normal;
+}
+.chat-markdown blockquote > :first-child {
+  margin-top: 0;
+}
+.chat-markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
 .chat-markdown table {
   display: block;
   overflow: auto;

@@ -331,11 +331,13 @@ it.runIf(process.env.HOBBES_CHAT_LIVE === "1")(
     );
     library.confirm(id, draft, draft.preview.fields);
     const reading = (
-      await send("请在本项目《空椅子》里找 chaise，回读原句，核验引文并用一句中文解释缺席感，别试写。")
+      await send("请在本项目《空椅子》里找 chaise，回读并引用原句，核验引文并用一句中文解释缺席感，别试写。")
     ).turns.at(-1)!;
     expect(reading.status, reading.error).toBe("done");
     expect(reading.citations.length).toBeGreaterThan(0);
     expect(reading.answer).toContain("[资料1]");
+    expect(reading.answer).toMatch(/^> .*chaise vide/mu);
+    expect(reading.answer).not.toMatch(/^> .*\[资料1\]/mu);
     const reply = (await send("请在聊天里试写一个下雨的句子，用不超过20字的中文。")).turns.at(-1)!;
     expect(reply.status, reply.error).toBe("done");
     expect(reply.answer).toBeTruthy();

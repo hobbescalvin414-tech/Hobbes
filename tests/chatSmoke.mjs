@@ -35,7 +35,7 @@ const fake = {
     }
     await new Promise((r) => setTimeout(r, 500));
     yield { type: "block-start", block: "text", index };
-    for (const text of ["**隔离", "回复**"]) {
+    for (const text of ["> 隔离引文\n\n", "隔离回复"]) {
       yield { type: "text-delta", text, index };
       await new Promise((r) => setTimeout(r, 80));
     }
@@ -86,7 +86,10 @@ async function exercise(restart) {
     if (tiger() !== motion) throw Error("motion restarted");
     if (get(".is-live .chat-caption")?.textContent !== caption) throw Error("unstable caption");
     if (get(".chat-panel").innerText.includes("正在阅读")) throw Error("duplicate status");
-    await until(() => get(".chat-markdown strong") && !button("停止"), "markdown");
+    await until(() => get(".chat-markdown blockquote") && !button("停止"), "markdown");
+    const quote = get(".chat-markdown blockquote");
+    if (quote.textContent.trim() !== "隔离引文" || quote.nextElementSibling?.textContent !== "隔离回复")
+      throw Error("commentary inside quotation");
   }
   const key = (key) => document.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true }));
   if (!restart) localStorage.setItem("testRatio", String(window.devicePixelRatio));
@@ -125,9 +128,9 @@ async function exercise(restart) {
     await until(() => document.body.innerText.includes("已采用批注"), "adopted");
     await click("引用");
     await ask("接着说");
-    await until(() => document.querySelectorAll(".chat-markdown strong").length === 2, "second reply");
+    await until(() => document.querySelectorAll(".chat-markdown blockquote").length === 2, "second reply");
   } else {
-    await until(() => document.querySelectorAll(".chat-markdown strong").length === 2, "restored");
+    await until(() => document.querySelectorAll(".chat-markdown blockquote").length === 2, "restored");
     const box = get(".chat-panel textarea");
     const keys = (target, key, code, ctrlKey = false) =>
       target.dispatchEvent(new KeyboardEvent("keydown", { key, code, ctrlKey, bubbles: true, cancelable: true }));
