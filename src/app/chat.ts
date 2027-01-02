@@ -42,6 +42,27 @@ export class Chat {
   ) {
     this.storage = new ChatStore(store, profiles);
   }
+  private admitting?: Promise<void>;
+  private async admit(project: string, job: Job) {
+    const signal = job.controller.signal;
+    while (this.admitting) await this.admitting;
+    signal.throwIfAborted();
+    let finish!: () => void;
+    this.admitting = new Promise((resolve) => {
+      finish = resolve;
+    });
+    try {
+      await this.cruise.beginInteractive(project);
+      job.release = () => {
+        job.release = undefined;
+        this.cruise.endInteractive(project);
+      };
+      if (signal.aborted) job.release();
+    } finally {
+      this.admitting = undefined;
+      finish();
+    }
+  }
   stop(project?: string) {
     for (const [id, job] of this.jobs) {
       if (project && project !== id) continue;
@@ -145,11 +166,7 @@ export class Chat {
         notify({ projectId: project, id: t.id, phase, stream, activity: t.activity });
       };
       emit(job.phase, "");
-      await this.cruise.beginInteractive(project);
-      job.release = () => {
-        job.release = undefined;
-        this.cruise.endInteractive(project);
-      };
+      await this.admit(project, job);
       signal.throwIfAborted();
       const { version, state } = this.storage.view(project);
       run = new ChatRun(
@@ -166,6 +183,7 @@ export class Chat {
         this.log
       );
       await run.answer();
+      signal.throwIfAborted();
       if (
         run.before >= run.limit * 0.75 &&
         !(run.bench.view.maintenance?.deep && run.bench.view.maintenance.through === run.prior.length)

@@ -1,6 +1,6 @@
 import { pairs } from "../storage/chat";
 import { z } from "zod";
-import type { Workbench } from "../runtime/workbench";
+import type { Workbench, Source, Entry } from "../runtime/workbench";
 import type { ChatSources } from "./chatSources";
 
 export const querySchema = z.strictObject({
@@ -15,14 +15,38 @@ export const querySchema = z.strictObject({
 });
 type Query = z.infer<typeof querySchema>;
 
-export function hints(bench: Workbench, text: string, visible: Set<string>, attachment?: string) {
+export function hints(
+  bench: Workbench,
+  text: string,
+  visible: Set<string>,
+  attachment: Source | undefined,
+  source: ChatSources
+) {
   const phrases = text.split(/[，。！？、\s「」“”]/u).filter((w) => w.length >= 5);
-  const hits = [];
+  const hits: { id: string; role: Entry["role"]; path: string[] | undefined }[] = [];
+  const terms = phrases
+    .slice(0, 8)
+    .map((w) => pairs(w.slice(0, 32)).join(" AND "))
+    .filter(Boolean);
+  const exact = new Set(
+    terms.length
+      ? source.db
+          .prepare(
+            `SELECT i.id FROM chat_index i JOIN chat_turns t ON t.id=i.turn_id WHERE t.project_id=? AND i.rowid IN (SELECT rowid FROM chat_terms WHERE chat_terms MATCH ?) ORDER BY t.seq DESC LIMIT 60`
+          )
+          .all(source.project, terms.map((w) => "(" + w + ")").join(" OR "))
+          .map((row) => row.id)
+      : []
+  );
+  if (!exact.size && !attachment?.hash) return hits;
   for (const e of [...bench.entries.values()].reverse()) {
-    if (visible.has(e.id)) continue;
-    if (!phrases.some((w) => e.text.includes(w)) && !(attachment && e.refs.some((s) => s.hash === attachment)))
+    if (visible.has(e.id) || e.stub) continue;
+    if (
+      !(exact.has(e.id) && phrases.some((w) => e.text.includes(w))) &&
+      !(attachment?.hash && e.refs.some((s) => s.key === attachment.key && s.hash === attachment.hash))
+    )
       continue;
-    if (bench.state(e.id).stale) continue;
+    if (bench.archived(e.id) || bench.state(e.id).stale) continue;
     hits.push({ id: e.id, role: e.role, path: bench.paths(e.id)[0]?.slice(-2) });
     if (hits.length === 3) break;
   }
@@ -63,7 +87,7 @@ export async function searchContext(source: ChatSources, bench: Workbench, q: Qu
     if (state.blocked) continue;
     const e = bench.entries.get(id),
       f = bench.folder(id);
-    if (!e && !f) continue;
+    if (e?.stub || (!e && !f)) continue;
     const at = e?.at ?? f!.at;
     if ((q.since && Date.parse(at) < Date.parse(q.since)) || (q.until && Date.parse(at) > Date.parse(q.until)))
       continue;

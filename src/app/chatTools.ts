@@ -325,7 +325,7 @@ export class ChatTools {
         if (!f && (b.delivered.has(k) || this.opened.has(k)) && !b.state(k).stale) return { id: k, see: "已展开" };
         const result = b.describe(k, f ? "summary" : "full", true);
         if (f && result && b.folder(k) && !b.state(k).stale) this.pending.add(k);
-        if (!f && result) {
+        if (!f && result && !b.entries.get(k)?.stub) {
           this.pending.add(k);
           this.opened.add(k);
           if (!this.organizing && !b.state(k).stale && JSON.stringify(result).length <= this.size)

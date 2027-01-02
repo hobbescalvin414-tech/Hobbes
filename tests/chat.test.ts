@@ -313,7 +313,7 @@ it.runIf(process.env.HOBBES_CHAT_LIVE === "1")(
       maxRetries: 0,
       maxOutputTokens: 2048
     });
-    const { send } = fixture(":memory:", provider);
+    const { send, store, id, doc, library } = fixture(":memory:", provider);
     for (const question of [
       "我决定让璇拒绝蓝色末班车，只回答收到。",
       "换个话题，给一个雨天的颜色词。",
@@ -323,6 +323,23 @@ it.runIf(process.env.HOBBES_CHAT_LIVE === "1")(
       expect(t.status, t.error).toBe("done");
       if (question.startsWith("回到")) expect(t.answer).toContain("末班车");
     }
+    const draft = await prepareBook(
+      "空椅子.txt",
+      Buffer.from("Tous les matins, on laissait une tasse devant la chaise vide."),
+      new AbortController().signal,
+      () => {}
+    );
+    library.confirm(id, draft, draft.preview.fields);
+    const reading = (
+      await send("请在本项目《空椅子》里找 chaise，回读原句，核验引文并用一句中文解释缺席感，别试写。")
+    ).turns.at(-1)!;
+    expect(reading.status, reading.error).toBe("done");
+    expect(reading.citations.length).toBeGreaterThan(0);
+    expect(reading.answer).toContain("[资料1]");
+    const reply = (await send("请在聊天里试写一个下雨的句子，用不超过20字的中文。")).turns.at(-1)!;
+    expect(reply.status, reply.error).toBe("done");
+    expect(reply.answer).toBeTruthy();
+    expect(store.getDocument(doc.id)).toEqual(doc);
   },
   120000
 );
@@ -597,4 +614,90 @@ it("keeps a late retry as the last success and releases interactive admission be
   await send("最后");
   expect(body(model.requests.at(-1)!)).toContain("无变化");
   expect(body(model.requests.at(-1)!)).not.toContain("过迟");
+});
+
+it("waits for the previous cruise admission to drain on immediate stop and retry", async () => {
+  const { chat, model, id, send } = fixture();
+  let release!: () => void,
+    active = false,
+    attempt = 0;
+  chat.cruise.beginInteractive = async () => {
+    if (active) throw Error("occupied");
+    active = true;
+    if (++attempt === 1)
+      await new Promise<void>((r) => {
+        release = r;
+      });
+  };
+  chat.cruise.endInteractive = () => {
+    active = false;
+  };
+  model.say("成功");
+  const old = send("刚发");
+  const stopped = await chat.command(id, { action: "stop" });
+  const retry = chat.command(id, { action: "retry", id: stopped.turns[0].id });
+  release();
+  await old;
+  expect((await retry).turns[0].answer).toBe("成功");
+  expect(active).toBe(false);
+  expect(model.requests).toHaveLength(1);
+});
+it("reads the entire paragraph after a partial selection", async () => {
+  const { chat, model, id, doc } = fixture();
+  model.say(
+    () => toolCallEvents("read", "read_manuscript_range", { documentId: doc.id, startParagraph: 1, endParagraph: 1 }),
+    "回答"
+  );
+  await chat.command(id, {
+    action: "send",
+    text: "整段",
+    selection: { documentId: doc.id, quote: "读过", from: 2, to: 4 }
+  });
+  expect(JSON.stringify(model.requests[1].messages.at(-1))).toContain("她读过信");
+});
+it("omits archived quotations, resets titles on replacement and rejects organizer placeholders", () => {
+  const w = new Workbench(
+    emptyView(),
+    ["U", "M", "stub"].map((id) => ({
+      id,
+      role: id === "U" ? "user" : "tool",
+      at: "",
+      turn: "T",
+      refs: [],
+      depends: [],
+      text: id === "U" ? "私密旧题" : "",
+      stub: id === "stub"
+    })),
+    () => ({ status: "current" })
+  );
+  for (const k of w.entries.keys()) w.deliver(k);
+  expect(w.delivered.has("stub")).toBe(false);
+  expect(w.describe("stub")).not.toHaveProperty("text");
+  expect(() => w.apply([{ op: "fold", ids: ["stub"], title: "假", summary: "假" }], false)).toThrow();
+  w.apply(
+    [
+      { op: "fold", ids: ["U"], quotes: ["U"], title: "私密旧题", summary: "概要" },
+      { op: "visibility", id: "U", level: "archive" }
+    ],
+    false
+  );
+  expect(w.describe("F1")).toMatchObject({ quotes: [] });
+  expect(w.visible([]).out[0]).toMatchObject({ quotes: [] });
+  w.apply([{ op: "summarize", id: "F1", ids: ["M"], summary: "新" }], false);
+  w.remove(new Set(["U"]));
+  expect(JSON.stringify(w.visible([]).out)).not.toContain("私密旧题");
+});
+it("does not automatically hint archived original words even on an exact match", async () => {
+  const { model, send } = fixture();
+  model.say(
+    (r) =>
+      toolCallEvents("archive", "manage_context", {
+        operations: [{ op: "visibility", id: author(r), level: "archive" }]
+      }),
+    "好",
+    "继续"
+  );
+  await send("被归档的长句子");
+  await send("被归档的长句子");
+  expect(body(model.requests.at(-1)!)).not.toContain(author(model.requests[0]));
 });

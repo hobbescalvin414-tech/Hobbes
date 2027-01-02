@@ -26,6 +26,8 @@ export type Entry = {
   refs: Source[];
   depends: string[];
   tool?: string;
+  stub?: boolean;
+  versions?: Record<string, number>;
 };
 type Level = "full" | "summary" | "title" | "archive";
 type Folder = {
@@ -135,6 +137,7 @@ export class Workbench {
   readonly current = new Set<string>();
   readonly seenVersions = new Map<string, number>();
   deliver(id: string) {
+    if (this.entries.get(id)?.stub) return;
     this.delivered.add(id);
     const f = this.folder(id);
     if (f) this.seenVersions.set(id, f.revision);
@@ -215,7 +218,10 @@ export class Workbench {
         if (check.status === "revoked") blocked = true;
         if (check.status !== "current") changes.set(JSON.stringify(ref), { source: ref, check });
       }
-      for (const dep of e.depends) visit(dep);
+      for (const dep of e.depends) {
+        if (e.versions?.[dep] !== undefined && e.versions[dep] !== this.folder(dep)?.revision) dirty = true;
+        visit(dep);
+      }
     };
     visit(id);
     const items = [...changes.values()];
@@ -242,12 +248,18 @@ export class Workbench {
         title: stale ? "待复核主题" : f.title,
         status: marker || undefined,
         ...(!stale && level !== "title"
-          ? { summary: f.summary, note: f.note, basis: f.basis, quotes: f.quotes.map((q) => this.entries.get(q)?.text) }
+          ? {
+              summary: f.summary,
+              note: f.note,
+              basis: f.basis,
+              quotes: f.quotes.filter((q) => !this.archived(q)).map((q) => this.entries.get(q)?.text)
+            }
           : {})
       };
     const e = this.entries.get(id);
     if (!e || blocked) return;
     const head = { id, role: e.role, at: e.at, tool: e.tool, status: marker || undefined };
+    if (e.stub) return { ...head, sources: e.refs, instruction: "按来源回读" };
     if (level !== "full") return head;
     if (stale && !historical) {
       if (e.role === "assistant") return { ...head, text: "当时版本，按编号回读" };
@@ -291,7 +303,7 @@ export class Workbench {
         out.push({
           ...item,
           quotes: this.folder(id)!
-            .quotes.filter((q) => !ids.has(q) && !omit.has(q))
+            .quotes.filter((q) => !ids.has(q) && !omit.has(q) && !this.archived(q))
             .map((q) => ({ id: q, text: this.entries.get(q)?.text }))
         });
       const f = this.folder(id);
@@ -321,6 +333,7 @@ export class Workbench {
           (x) =>
             (!this.delivered.has(x) && !created.includes(x)) ||
             draft.state(x).stale ||
+            draft.entries.get(x)?.stub ||
             draft.entries.get(x)?.refs.some((s) => s.partial) ||
             (draft.folder(x) && !created.includes(x) && this.seenVersions.get(x) !== draft.folder(x)?.revision)
         )
@@ -353,7 +366,15 @@ export class Workbench {
       }
       if (!f) throw Error("需要目录编号");
       if (op.op === "rename") {
+        if (
+          draft.state(key).stale ||
+          (!created.includes(key) &&
+            this.seenVersions.get(key) !== f.revision &&
+            !f.basis.every((r) => this.delivered.has(r)))
+        )
+          throw Error("先核对目录依据");
         f.title = op.title;
+        f.revision++;
         continue;
       }
       const prior = draft.state(f.id);
@@ -371,6 +392,7 @@ export class Workbench {
       f.children = [...new Set([...f.children, ...refs])];
       if (op.op === "reference") continue;
       if (op.op === "note" && prior.stale) throw Error("先核对摘要");
+      if (op.op === "summarize" && f.basis.some((id) => !refs.includes(id))) f.title = "已更新主题";
       if (op.op === "summarize" && prior.stale) {
         const reads = refs.flatMap((r) => (this.current.has(r) ? (draft.entries.get(r)?.refs ?? []) : []));
         if (

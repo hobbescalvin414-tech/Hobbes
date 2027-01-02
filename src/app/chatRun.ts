@@ -98,7 +98,7 @@ export class ChatRun {
           at: turn.at
         };
         this.bench.entries.set(record.id, record);
-        if (sel.quote.length <= this.tools.size) this.tools.pending.add(record.id);
+        if (!ref.partial) this.tools.pending.add(record.id);
         this.tools.used.add(record.id);
         this.tools.handled.add(record.id);
         turn.entries.push(record);
@@ -212,7 +212,8 @@ export class ChatRun {
           bench,
           this.turn.text,
           new Set([...visible.shown, this.author.id, ...this.omit]),
-          this.author.refs[0]?.hash
+          this.author.refs[0],
+          this.source
         )
       : [];
     const matches = this.matches;
@@ -256,7 +257,7 @@ export class ChatRun {
         const e = this.bench.entries.get(id);
         if (e?.role === "tool" && !this.bench.state(id).stale)
           for (const ref of e.refs) {
-            if (ref.partial || e.text === "按来源回读") continue;
+            if (ref.partial || e.stub) continue;
             const check = this.source.check(ref);
             const key = ref.kind === "正文" ? this.source.ref(ref.kind, ref.key, check.start, check.end) : ref;
             this.tools.locations.set(JSON.stringify(key), id);
@@ -284,6 +285,9 @@ export class ChatRun {
             ...new Set([this.author.id, ...this.tools.used, ...this.tools.opened, ...this.bench.repeated(text)])
           ]
         };
+        entry.versions = Object.fromEntries(
+          entry.depends.filter((k) => this.bench.folder(k)).map((k) => [k, this.bench.seenVersions.get(k) ?? -1])
+        );
         this.turn.entries.push(entry);
         this.bench.entries.set(id, entry);
         this.guard();
@@ -437,7 +441,7 @@ export class ChatRun {
         for (const id of f.basis)
           if (!this.bench.entries.has(id) && working.entries.has(id)) {
             const e = working.entries.get(id)!;
-            const stub = { ...e, text: "按来源回读" };
+            const stub = { ...e, stub: true, text: "" };
             if (!stubs.some((s) => s.id === id)) stubs.push(stub);
           }
       }
