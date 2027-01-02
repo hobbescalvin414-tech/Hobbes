@@ -32,6 +32,7 @@ const extract = (asOf: number, entries = events) => call("trace", "submit_charac
 const read = call("read", "read_character_text", { start: 1, count: 10 });
 const submit = call("report", "present_character", { passages: [
   { text: "我把信搁下。", inference: false, evidence: [1] },
+  { text: "我拆开了信。", inference: false, evidence: [1] },
   { text: "依据有误。", inference: true, evidence: [900] }
 ] });
 
@@ -41,7 +42,7 @@ function setup(responses: ProviderEvent[][]) {
   const data = store.createProject({ template: "chapters", projectTitle: "绝密书名", documents: [
     { title: "绝密章名", content: prose(...lines) }, { title: "绝密后章", content: prose("不可读的后章") }
   ] });
-  const provider = new FakeProvider(responses);
+  const provider = new FakeProvider(responses.flatMap(step=>step===submit ? [step,call("audit","check_passages",{supported:[true,false]})] : [step]));
   const service = new CharacterReports(store, () => new AgentRuntime({
     provider, contextMode: "folding", tools: [], contextContributors: [characterContext], executionJournal: new MemoryExecutionJournal()
   }));
@@ -57,7 +58,7 @@ describe("character reports", () => {
   it("re-reads once after missing evidence and corrects a reversed action before saving",async()=>{
     const {request,service,provider}=setup([read,extract(1,[]),read,extract(1),submit]);
     await service.start(request,new AbortController().signal);
-    expect(new Set(provider.requests.map(r=>r.invocationId)).size).toBe(3);
+    expect(new Set(provider.requests.map(r=>r.invocationId)).size).toBe(4);
     expect(JSON.stringify(provider.requests.at(-1))).not.toContain("青桥");
     const revealed = {...events[1],quote:"她没有拆"};
     const snapshot = new Map([[2,{piece:2,chapter:1,paragraph:1,offset:0,text:"她没有拆，拿茶杯把它压平。"}]]);
@@ -87,7 +88,9 @@ describe("character reports", () => {
     const second = await service.start({ ...request, moment: "次日" }, new AbortController().signal);
     expect(first.report.passages.map(p => p.text)).toEqual(["我把信搁下。"]);
     expect(second.report.evidence.at(-1)?.path).toEqual([3, 0]);
-    const [scope, source, voice, , , later] = provider.requests;
+    const [scope, source, voice, audit, , , later] = provider.requests;
+    expect(audit.tools).toEqual([]);
+    expect(JSON.stringify(audit)).not.toContain("青桥");
     expect(JSON.stringify(scope)).not.toContain(letter);
     expect(JSON.stringify(source)).toContain(hidden);
     expect(JSON.stringify(provider.requests)).not.toMatch(/越界内容|绝密|不可读的后章/);
@@ -144,7 +147,7 @@ describe("character reports", () => {
     expect(service.list(other.project.id)).toEqual([]);
     store.db.exec("DROP TRIGGER fail_report");
     expect(service.save(request.projectId, result.report.id).saved).toBe(true);
-    expect(provider.requests).toHaveLength(3);
+    expect(provider.requests).toHaveLength(4);
     store.trashProject(request.projectId);
     expect(() => service.list(request.projectId)).toThrow();
     store.restoreProject(request.projectId);

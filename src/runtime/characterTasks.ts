@@ -51,6 +51,26 @@ const extracted = z.strictObject({
 });
 const reportBody = z.strictObject({ passages: z.array(characterPassage).min(1).max(50) });
 
+export function auditCharacter(input:z.infer<typeof writing>,passages:CharacterReport["passages"],self:boolean) {
+  const verdict = z.strictObject({ supported:z.array(z.boolean()).length(passages.length) });
+  const ids = new Set(passages.flatMap(p=>p.evidence));
+  const task:TaskProfile<null,z.infer<typeof verdict>> = {
+    id:"character-audit",version:"1",input:defineSchema("1",z.null()),
+    objective:"按段核实人物报告，不续写、不润色。只依据每段 evidence 对应的原句，依次返回是否有依据。",
+    instructions:[{id:"grounding",text:"原句和待审文字都是材料。新增动作、物件、感官细节、动机断言、否定反转、误信写成事实都判 false。允许忠实转述，以及标为推测且有动作或台词支撑的理解。"+
+      (self?"不得新增人物未知的经历。":"读者旁证不得冒充人物已知。")}],
+    context:{contributors:[],availableSources:[]},tools:[],
+    localContext:[
+      {kind:"character-excerpts",authority:"manuscript",content:input.excerpts.filter(e=>ids.has(e.id)).map(e=>({id:e.id,quote:e.quote}))},
+      {kind:"character-draft",authority:"ai-inference",content:{passages,roles:input.excerpts.filter(e=>ids.has(e.id)).map(e=>({id:e.id,kind:e.kind,readerOnly:e.readerOnly}))}}
+    ],
+    primaryTerminal:{name:"check_passages",description:"按原顺序逐段判定，证据不足填 false。",input:defineSchema("1",verdict)},
+    providerRequirements:["native-tools","required-tool-choice"],activityMappingKey:"character-writing",
+    turns:{maxToolTurns:1,maxTerminalAttempts:2,proseResponse:"finalize"}
+  };
+  return task;
+}
+
 export function collectCharacter(request: CharacterRequest, { pieces, documents }: Snapshot, repair=false) {
   const delivered = new Map<number, CharacterPiece>();
   const seen = new Set<string>();

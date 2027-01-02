@@ -124,6 +124,6 @@ export type CharacterReport = {
   events: LocatedEvent[];
   evidence: { event: number; path: number[]; readerOnly: boolean }[];
   passages: z.infer<typeof characterPassage>[];
-  provenance: { extraction: string; writing: string; provider: string; model: string };
+  provenance: { extraction: string; writing: string; audit?:string; provider: string; model: string };
 };
 export type CharacterResult = { report: CharacterReport; saved: boolean };

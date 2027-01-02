@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { characterSnapshot, type CharacterReport, type CharacterRequest, type CharacterResult } from "../domain/characterReport";
-import { collectCharacter, composeCharacter } from "../runtime/characterTasks";
+import { auditCharacter, collectCharacter, composeCharacter } from "../runtime/characterTasks";
 import type { RuntimeHandle } from "../runtime/types";
 import type { AgentRuntime } from "../runtime/runtime";
 import type { SqliteStore } from "../storage/SqliteStore";
@@ -50,7 +50,11 @@ export class CharacterReports {
     signal.throwIfAborted();
     const second = await finish(runtime.start(writing.task, writing.input, project), signal);
     const { events, evidence, asOf } = writing;
-    const passages = second.value.passages.filter(p => p.evidence.every(id => evidence[id - 1]));
+    const draft = second.value.passages.filter(p => p.evidence.every(id => evidence[id - 1]));
+    if (!draft.length) throw new Error("报告中的判断缺少有效原句，请重新生成。");
+    signal.throwIfAborted();
+    const audit = await finish(runtime.start(auditCharacter(writing.input,draft,perspective==="self"),null,project),signal);
+    const passages = draft.filter((_,i)=>audit.value.supported[i]);
     if (!passages.length) throw new Error("报告中的判断缺少有效原句，请重新生成。");
     signal.throwIfAborted();
     this.requireActive(projectId);
@@ -60,7 +64,7 @@ export class CharacterReports {
       source: { documents, capturedAt, structureRevision },
       asOf, events, evidence, passages,
       provenance: {
-        extraction: first.result.diagnostics.invocationId, writing: second.diagnostics.invocationId,
+        extraction: first.result.diagnostics.invocationId, writing: second.diagnostics.invocationId, audit:audit.diagnostics.invocationId,
         provider: second.diagnostics.provider, model: second.diagnostics.model
       }
     };
