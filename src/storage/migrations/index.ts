@@ -3,6 +3,8 @@ export type Migration = {
   sql: string;
 };
 
+import { historySql } from "./history";
+
 export const migrations: Migration[] = [
   {
     version: 1,
@@ -703,5 +705,21 @@ export const migrations: Migration[] = [
   {
     version: 18,
     sql: `ALTER TABLE project_cruise_task_state ADD COLUMN baseline_json TEXT;`
+  },
+  {
+    version: 24,
+    sql: `
+      ${historySql}
+      CREATE TABLE author_profiles(project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL, state TEXT NOT NULL);
+      CREATE TABLE library_books (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        version TEXT NOT NULL, fingerprint TEXT NOT NULL, metadata TEXT NOT NULL, paragraphs TEXT NOT NULL,
+        UNIQUE(project_id, fingerprint));
+      CREATE TABLE library_vectors(book_id TEXT PRIMARY KEY REFERENCES library_books(id) ON DELETE CASCADE,
+        version TEXT NOT NULL, model TEXT NOT NULL, vectors BLOB NOT NULL);
+      CREATE TABLE character_reports(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL, report_json TEXT NOT NULL);
+      CREATE INDEX character_reports_history ON character_reports(project_id,created_at DESC);
+    `
   }
 ];

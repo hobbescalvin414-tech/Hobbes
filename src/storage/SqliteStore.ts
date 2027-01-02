@@ -48,6 +48,7 @@ const projectRows = `
 
 export class SqliteStore implements Store, RuntimePersistence {
   readonly story: SqliteStoryStore;
+  get db() { return this.database; }
   private readonly database: DatabaseSync;
   private readonly reviewReports: SqliteReviewReportStore;
   private readonly runtime: SqliteRuntimePersistence;
