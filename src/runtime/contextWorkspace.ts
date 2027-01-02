@@ -1,3 +1,4 @@
+import { parentLinks } from "./workbench";
 import { numberedParts } from "./projectContext/readTools";
 import type { JsonObject, JsonValue } from "../shared/json";
 import { collectSourceVersions, completeToolRounds, type ContextCompactionManifest } from "./contextCompaction";
@@ -47,8 +48,8 @@ function original(m: Material): JsonObject {
 
 function parents(view: View) {
   const parent = new Map<string, string>();
-  for (const folder of view.folders.values()) {
-    for (const id of folder.children) if (view.folders.has(id)) parent.set(id, folder.id);
+  for (const [id,links] of parentLinks(view.folders.values())) {
+    if (view.folders.has(id)) parent.set(id, links.at(-1)!);
   }
   return parent;
 }

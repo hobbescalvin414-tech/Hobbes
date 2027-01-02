@@ -19,7 +19,7 @@ const reconsider = z.strictObject({ id: short, decision: z.enum(["retain","narro
   scope: short.optional(), description: short.optional() });
 const output = z.object({ observations: z.array(proposal).max(6),
   reconsider: z.array(reconsider).max(6).optional() }).strict();
-type Observation = z.infer<typeof proposal> & { id: string; revision: number; first: number; last: number; attempts?: string[] };
+type Observation = z.infer<typeof proposal> & { chat?:string; id: string; revision: number; first: number; last: number; attempts?: string[] };
 type State = {
   revision: number; generation: number; through: number; correction: string; stamp: string;
   observations: Observation[]; sampled: string[]; verified: string[]; summary: string;
@@ -150,6 +150,33 @@ export class AuthorProfiles {
     }
     if (!this.save(id,{ ...state, correction, summary: correction, observations: [], sampled: [], verified: [] })) throw new Error("画像已更新，请重试。");
     if (!correction) for (const stop of this.running.get(id) ?? []) stop();
+  }
+
+  candidate(project:string,turn:string,description:string,sources:string[]){
+    const state=this.read(project),now=Date.now();
+    const observation:Observation={id:randomUUID(),chat:turn,revision:1,first:now,last:now,
+      dimension:"交流候选",scope:"本书",description,sources};
+    this.save(project,{...state,pendingCorrection:[...state.pendingCorrection??[],observation]});
+  }
+
+  withdrawChat(project:string,removed:Set<string>,turn?:string){
+    const state=this.read(project);
+    const keep=(o:Observation)=>!o.chat||!!turn&&o.chat!==turn&&!o.sources.some(id=>removed.has(id));
+    const observations=state.observations.filter(keep);
+    const pendingCorrection=state.pendingCorrection?.filter(keep);
+    if(observations.length===state.observations.length&&pendingCorrection?.length===state.pendingCorrection?.length)return;
+    let summary=state.correction;
+    for(const o of observations){
+      if(o.withdraw||(o.attempts??o.sources).length<2||o.revision<2)continue;
+      const line=(summary?"\n":"")+o.scope+"："+o.description+(o.counterexample?"（例外："+o.counterexample+"）":"");
+      if((summary+line).length<=400)summary+=line;
+    }
+    if(!this.save(project,{...state,summary,observations,pendingCorrection}))throw Error("画像已更新");
+  }
+
+  chat(project:string){
+    const state=this.read(project);
+    return {summary:state.summary,revision:state.revision,items:state.observations.filter(o=>!o.withdraw)};
   }
 
   attach<I,R>(task: TaskProfile<I,R>, id: string): TaskProfile<I,R> {
@@ -299,9 +326,9 @@ export class AuthorProfiles {
         const roots = fresh.map(s => s.split(".")[0]);
         const attempts = roots.map(root=>groups.find(g=>g.id===root)?.attempt ?? root);
         const key = old?.id ?? randomUUID();
-        observations.set(key,{ ...update, id:key, first:old?.first ?? now, last:now, revision:(old?.revision ?? 0)+1,
+        observations.set(key,{ ...update, chat:old?.chat, id:key, first:old?.first ?? now, last:now, revision:(old?.revision ?? 0)+1,
           attempts:[...new Set([...old?.attempts ?? old?.sources ?? [], ...attempts])].slice(-16),
-          sources:[...new Set([...old?.sources ?? [], ...roots])].slice(-16) });
+          sources:[...new Set([...old?.sources ?? [], ...roots])].slice(old?.chat?0:-16) });
       }
       const next = [...observations.values()].sort((a,b) => b.last-a.last).slice(0,100);
       let summary = state.correction;

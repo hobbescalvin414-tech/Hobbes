@@ -23,7 +23,8 @@ export async function readProviderResponse(
   signal: AbortSignal,
   usage: UsageAccumulator,
   cost: CostAccumulator,
-  onProgress: (progress: ProviderProgress) => void
+  onProgress: (progress: ProviderProgress) => void,
+  onText?: (delta:string)=>void
 ): Promise<Extract<CanonicalMessage, { role: "assistant" }>> {
   const blocks = new Map<number, ResponseBlock>();
   let finishReason: ProviderFinishReason | undefined;
@@ -57,6 +58,7 @@ export async function readProviderResponse(
         usage.addUsage(event.usage);
       } else {
         consumeBlock(event, blocks);
+        if(event.type==="text-delta")onText?.(event.text);
       }
     }
     signal.throwIfAborted();
