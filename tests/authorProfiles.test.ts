@@ -43,6 +43,36 @@ beforeEach(()=>{
 afterEach(()=>store.close());
 
 describe("project author observations",()=>{
+  it("withholds old inferences during correction and restores only independently reviewed ones",async()=>{
+    group(1);
+    const proposals = ["留白","听觉","叙事"].map(dimension=>({dimension,description:dimension+"旧观察",scope:"本书",sources:["H1"]}));
+    const seed = toolCallEvents("seed","save_observations",{observations:proposals});
+    const data = store.getProject(id);
+    await profiles.observe(runtime(new FakeProvider([expand("H1"),seed])),data,signal);
+    const [a,b,c] = profiles.read(id).observations;
+    profiles.correct(id,"留白只限第一章");
+    expect(profiles.attach(reviewTask,id).tools.some(t=>t.toolName==="find_author_observations")).toBe(false);
+    const p = new FakeProvider([toolCallEvents("check","save_observations",{observations:[],reconsider:[
+      {id:a.id,decision:"narrow",scope:"第一章",description:"留白"},
+      {id:b.id,decision:"retain"},{id:c.id,decision:"withdraw"}
+    ]})]);
+    await profiles.observe(runtime(p),data,signal);
+    expect(JSON.stringify(p.requests[0])).toContain("听觉旧观察");
+    expect(profiles.read(id).observations).toEqual(expect.arrayContaining([b,expect.objectContaining({id:a.id,scope:"第一章",sources:["H1"]})]));
+    expect(profiles.read(id).observations).toHaveLength(2);
+    profiles.correct(id,"");
+    expect(profiles.read(id)).toMatchObject({pendingCorrection:[],deferred:[],observations:[],periods:[]});
+  });
+
+  it("revisits an unexpanded return without treating it as new activity",async()=>{
+    group(1);
+    const data = store.getProject(id);
+    await profiles.observe(runtime(new FakeProvider([finish()])),data,signal);
+    expect(profiles.read(id).deferred).toEqual([1]);
+    await profiles.observe(runtime(new FakeProvider([expand("H1"),finish(["H1"])])),data,signal);
+    expect(profiles.read(id)).toMatchObject({through:1,activity:[],deferred:[],verified:["H1"]});
+  });
+
   it("keeps the summary on the first stuck turn and the matching review only",async()=>{
     const other = store.createProject({template:"single",projectTitle:"乙"}).project.id;
     profiles.correct(id,"甲书独有，要先给原句");
