@@ -34,6 +34,183 @@ class TestClock {
   }
 }
 
+describe("author observation admission", () => {
+  const timing = { pauseMs: 5, cooldownMs: 20, longWorkMs: 1000, maxRunsPerSession: 3, maxProfileRunsPerSession: 4 };
+  const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  type Observer = NonNullable<ConstructorParameters<typeof CruiseController>[6]>;
+  async function setup(observe?: Observer, run?: CruiseTask["run"], limits = timing) {
+    const store = new MemoryStore();
+    const project = store.openProject();
+    const id = project.project.id;
+    const doc = project.documents[0];
+    const clock = new TestClock();
+    const tasks: CruiseTask[] = run ? [{ id: "book", version: 1, activity: "reading", trackChanges: true, shouldRun: () => true, run }] : [];
+    const controller = new CruiseController(store, tasks, limits, clock, undefined, undefined, observe);
+    await controller.activate(id);
+    await controller.updateSettings(id, "quiet", true);
+    const save = (text: string) => {
+      store.saveDocument(doc.id, manuscript(text), store.getDocument(doc.id)!.revision);
+      controller.noteSuccessfulSave(id, doc.id);
+    };
+    const advance = async (ms: number) => { clock.advance(ms); await settle(); };
+    return { store, id, doc, clock, controller, save, advance };
+  }
+
+  it("replays the same saves with identical work deadlines, consumption and baselines", async () => {
+    async function replay(enabled: boolean) {
+      const calls: string[] = [];
+      const work = async () => { calls.push("work"); return "succeeded" as const; };
+      const profile = async () => { calls.push("profile"); return true; };
+      const { store, id, clock, advance, save } = await setup(enabled ? profile : undefined, work);
+      const records = [];
+      for (const [delay, input] of [[0,"雨"], [2,"雨夜"], [5,""], [10,"雨夜的钟"], [9,""], [1,""], [20,""], [30,"后来"], [5,""]] as const) {
+        await advance(delay);
+        if (input) save(input);
+        const state = store.getCruiseState(id);
+        const task = store.getCruiseTaskState(id, "book");
+        records.push([clock.now(), state.sessionRunCount, state.nextEligibleAt, task?.lastStartedAt,
+          task?.baseline?.chapters.map(c => [c.revision, c.paragraphs])]);
+      }
+      expect(calls).toEqual(enabled ? ["work","profile","work","profile","work","profile"] : ["work","work","work"]);
+      return records;
+    }
+    expect(await replay(true)).toEqual(await replay(false));
+  });
+
+  it("waits for profile cleanup before starting the next due book task", async () => {
+    const calls: string[] = [];
+    let release!: () => void;
+    const cleanup = new Promise<void>(resolve => { release = resolve; });
+    const h = await setup(async (_, signal) => {
+      calls.push("profile");
+      signal.addEventListener("abort", () => calls.push("abort"));
+      await cleanup;
+      calls.push("clean");
+      return false;
+    }, async () => { calls.push("work"); return "no-change"; });
+    h.save("雪");
+    await h.advance(5);
+    await h.advance(20);
+    expect(calls).toEqual(["work","profile","abort"]);
+    release();
+    await settle();
+    await h.advance(20);
+    expect(calls).toEqual(["work","profile","abort","clean","work","work"]);
+  });
+
+  it("waits for fresh idle time after a save during a work invocation", async () => {
+    let release!: () => void;
+    const cleanup = new Promise<void>(resolve => { release = resolve; });
+    const profile = vi.fn(async () => true);
+    const h = await setup(profile, async () => { await cleanup; return "succeeded"; });
+    h.save("前");
+    await h.advance(5);
+    h.save("后");
+    release();
+    await settle();
+    expect(profile).not.toHaveBeenCalled();
+    await h.advance(20);
+    expect(profile).toHaveBeenCalledTimes(1);
+  });
+
+  it("debounces new material and defers it until the last observation releases its slot", async () => {
+    let release!: () => void;
+    const cleanup = new Promise<void>(resolve => { release = resolve; });
+    const profile = vi.fn(async () => { await cleanup; return true; });
+    const h = await setup(profile);
+    h.save("月光");
+    await h.advance(5);
+    h.controller.noteProfileInput(h.id);
+    await h.advance(4);
+    h.controller.noteProfileInput(h.id);
+    await h.advance(5);
+    expect(profile).toHaveBeenCalledTimes(1);
+    release();
+    await settle();
+    expect(profile).toHaveBeenCalledTimes(2);
+    await h.advance(60000);
+    expect(profile).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves the book alarm after a profile failure and stops only the profile at its quota", async () => {
+    const profile = vi.fn(async () => { throw new Error("unavailable"); });
+    const work = vi.fn(async () => "no-change" as const);
+    const h = await setup(profile, work, { ...timing, maxProfileRunsPerSession: 1 });
+    h.save("雨");
+    await h.advance(5);
+    const due = h.store.getCruiseState(h.id).nextEligibleAt;
+    h.controller.noteProfileInput(h.id);
+    await h.advance(19);
+    expect(work).toHaveBeenCalledTimes(1);
+    expect(h.store.getCruiseState(h.id).nextEligibleAt).toBe(due);
+    await h.advance(1);
+    expect(work).toHaveBeenCalledTimes(2);
+    h.save("雨停");
+    await h.advance(60000);
+    expect(work).toHaveBeenCalledTimes(3);
+    expect(profile).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["lock", "off", "interactive", "switch", "failure", "close"])("preempts and isolates observation on %s", async reason => {
+    const calls: string[] = [];
+    let release!: () => void;
+    const cleanup = new Promise<void>(resolve => { release = resolve; });
+    const h = await setup(async (data, signal) => {
+      calls.push(data.project.id);
+      signal.addEventListener("abort", () => calls.push("abort"));
+      await cleanup;
+      calls.push("clean");
+      signal.throwIfAborted();
+      return true;
+    });
+    const { id, controller } = h;
+    h.save("雨");
+    await h.advance(5);
+    const another = h.store.createProject({ template: "single", projectTitle: "另一本" });
+    const pending = reason === "lock" ? controller.setSystemBlock("locked", true)
+      : reason === "off" ? controller.updateSettings(id, "off")
+      : reason === "interactive" ? controller.beginInteractive(id)
+      : reason === "switch" ? controller.activate(another.project.id)
+      : reason === "failure" ? controller.noteSaveFailure(id, "other") : controller.deactivate(id);
+    await settle();
+    expect(calls).toEqual([id, "abort"]);
+    release();
+    await pending;
+    h.save("风");
+    await h.advance(100);
+    expect(calls).toEqual([id, "abort", "clean"]);
+    expect(h.store.getCruiseState(id).sessionRunCount).toBe(0);
+  });
+
+  it("backs off independently, checks recovery, and never drains the queue in an idle loop", async () => {
+    const profile = vi.fn(async () => true).mockRejectedValueOnce(new Error("unavailable"));
+    const h = await setup(profile, undefined, { ...timing, maxProfileRunsPerSession: 2 });
+    h.controller.noteProfileInput(h.id);
+    await h.advance(5);
+    expect(profile).not.toHaveBeenCalled();
+    h.save("晨");
+    h.store.saveDocumentRecovery(h.doc.id, h.doc.revision, h.doc.content);
+    await h.advance(5);
+    expect(profile).not.toHaveBeenCalled();
+    h.store.deleteDocumentRecovery(h.doc.id);
+    h.save("午");
+    await h.advance(5);
+    h.save("晚");
+    await h.advance(5);
+    await h.advance(60000);
+    expect(profile).toHaveBeenCalledTimes(1);
+    h.controller.noteProfileInput(h.id);
+    await h.advance(5);
+    expect(profile).toHaveBeenCalledTimes(2);
+    h.save("夜");
+    await h.advance(5);
+    await h.advance(60000);
+    expect(profile).toHaveBeenCalledTimes(2);
+    expect(h.store.getCruiseState(h.id).sessionRunCount).toBe(0);
+    expect(h.clock.timers.size).toBe(0);
+  });
+});
+
 function manuscript(...lines: string[]): DocumentContent {
   return { schemaVersion: 1, value: { type: "doc", content: lines.map(text => ({
     type: "paragraph", content: [{ type: "text", text }]

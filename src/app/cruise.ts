@@ -37,6 +37,7 @@ type Timing = {
   cooldownMs?: number;
   longWorkMs: number;
   maxRunsPerSession: number;
+  maxProfileRunsPerSession?: number;
 };
 
 const DEFAULT_TIMING: Timing = {
@@ -52,8 +53,14 @@ export class CruiseController {
   private interactiveProjectId: string | null = null;
   private readonly systemBlocks = new Set<"locked" | "suspended">();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private profileTimer: ReturnType<typeof setTimeout> | null = null;
   private longTimer: ReturnType<typeof setTimeout> | null = null;
   private running: { projectId: string; controller: AbortController; done: Promise<void> } | null = null;
+  private supplement?: { projectId: string; controller: AbortController; done: Promise<void> };
+  private readonly attempts = new Map<string, { count: number; next: number }>();
+  // An idle window is opened by author input, never by completing a background task.
+  private readonly pendingProfiles = new Map<string, number>();
+  private inputSequence = 0;
   private readonly savedProjects = new Set<string>();
   private readonly failedDocuments = new Map<string, Set<string>>();
   private readonly initializedProjects = new Set<string>();
@@ -65,7 +72,8 @@ export class CruiseController {
     private readonly timing: Timing = DEFAULT_TIMING,
     private readonly clock: Clock = { now: Date.now, setTimeout, clearTimeout },
     private readonly debug?: CruiseDebugSink,
-    private readonly modelAdmission: (confirmedAt?: string) => boolean = () => true
+    private readonly modelAdmission: (confirmedAt?: string) => boolean = () => true,
+    private readonly observe?: (data: ProjectData, signal: AbortSignal) => Promise<boolean>
   ) {}
 
   async activate(projectId: string | null): Promise<void> {
@@ -101,6 +109,7 @@ export class CruiseController {
   }
 
   modelChanged(): void {
+    this.supplement?.controller.abort();
     this.clearTimer();
     if (this.activeProjectId) {
       try { this.emit(this.view(this.activeProjectId)); } catch { /* Optional status projection. */ }
@@ -118,6 +127,7 @@ export class CruiseController {
       intervalMinutes: settings.intervalMinutes
     });
     if (mode === "off") {
+      if (this.savedProjects.has(projectId)) this.pendingProfiles.set(projectId, ++this.inputSequence);
       await this.cancel("Cruising was turned off", projectId);
       this.saveState(projectId, "disabled");
     } else {
@@ -135,6 +145,8 @@ export class CruiseController {
   status(projectId: string): CruiseStatusView { return this.view(projectId); }
 
   noteSuccessfulSave(projectId: string, documentId: string): void {
+    if (this.supplement?.projectId === projectId) this.supplement.controller.abort();
+    this.pendingProfiles.set(projectId, ++this.inputSequence);
     this.savedProjects.add(projectId);
     const failed = this.failedDocuments.get(projectId);
     failed?.delete(documentId);
@@ -144,7 +156,28 @@ export class CruiseController {
     this.schedule(projectId);
   }
 
+  noteProfileInput(projectId: string): void {
+    if (!this.observe) return;
+    this.pendingProfiles.set(projectId, ++this.inputSequence);
+    if (projectId === this.activeProjectId && !this.running && !this.timer) this.scheduleProfile(projectId);
+  }
+
+  private scheduleProfile(projectId: string): void {
+    if (!this.canObserve(projectId) || !this.savedProjects.has(projectId)) return;
+    if (this.profileTimer) this.clock.clearTimeout(this.profileTimer);
+    const sequence = this.pendingProfiles.get(projectId);
+    this.profileTimer = this.clock.setTimeout(() => {
+      this.profileTimer = null;
+      const start = () => {
+        if (!this.timer && sequence === this.pendingProfiles.get(projectId)) this.observeOnce(projectId);
+      };
+      if (this.supplement) void this.supplement.done.then(start);
+      else start();
+    }, this.timing.pauseMs);
+  }
+
   noteSaveFailure(projectId: string, documentId: string): void {
+    if (this.supplement?.projectId === projectId) this.supplement.controller.abort();
     const failed = this.failedDocuments.get(projectId) ?? new Set<string>();
     failed.add(documentId);
     this.failedDocuments.set(projectId, failed);
@@ -211,10 +244,14 @@ export class CruiseController {
   }
 
   async cancel(reason = "Cruising cancelled", projectId?: string): Promise<void> {
-    if (projectId && projectId !== this.activeProjectId && projectId !== this.running?.projectId) return;
+    if (projectId && projectId !== this.activeProjectId && projectId !== this.running?.projectId && projectId !== this.supplement?.projectId) return;
     this.clearTimer();
     const running = this.running;
-    if (!running) return;
+    if (this.supplement && (!projectId || this.supplement.projectId === projectId)) {
+      this.supplement.controller.abort();
+      await this.supplement.done;
+    }
+    if (!running || (projectId && running.projectId !== projectId)) return;
     this.log(running.projectId, "scheduler.invocation-cancelling", `取消巡航：${reason}`, undefined, "warning");
     running.controller.abort(new Error(reason));
     await running.done.catch(() => undefined);
@@ -223,8 +260,12 @@ export class CruiseController {
   private schedule(projectId: string): void {
     this.clearTimer();
     try {
-      const state = this.eligibleState(projectId);
+      const state = this.eligibleState(projectId, true);
       if (!state) return;
+      if (state.sessionRunCount >= this.timing.maxRunsPerSession) {
+        this.scheduleProfile(projectId);
+        return;
+      }
       const cooldownDelay = state.nextEligibleAt ? Math.max(0, Date.parse(state.nextEligibleAt) - this.clock.now()) : 0;
       const delayMs = Math.max(this.timing.pauseMs, cooldownDelay);
       this.saveState(projectId, "waiting");
@@ -245,8 +286,43 @@ export class CruiseController {
     this.log(projectId, "scheduler.unavailable", "巡航暂不可用，正文仍可编辑和保存", undefined, "warning");
   }
 
+  private canObserve(projectId: string): boolean {
+    const budget = this.attempts.get(projectId);
+    return !!this.observe && this.pendingProfiles.has(projectId)
+      && (budget?.count ?? 0) < (this.timing.maxProfileRunsPerSession ?? DEFAULT_TIMING.maxRunsPerSession)
+      && (budget?.next ?? 0) <= this.clock.now();
+  }
+
+  private observeOnce(projectId: string): void {
+    if (this.supplement || !this.canObserve(projectId)) return;
+    const sequence = this.pendingProfiles.get(projectId);
+    const budget = this.attempts.get(projectId) ?? { count: 0, next: 0 };
+    const controller = new AbortController();
+    const done = Promise.resolve().then(async () => {
+      if (controller.signal.aborted || !this.eligibleState(projectId, true)
+        || sequence !== this.pendingProfiles.get(projectId)) return;
+      this.pendingProfiles.delete(projectId);
+      const changed = await this.observe!(this.store.getProject(projectId), controller.signal);
+      if (changed && !controller.signal.aborted) budget.count++;
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        budget.count++;
+        budget.next = this.clock.now() + 60000;
+      }
+    }).finally(() => {
+      this.attempts.set(projectId, budget);
+      if (this.supplement?.controller === controller) this.supplement = undefined;
+    });
+    this.supplement = { projectId, controller, done };
+  }
+
   private async runNext(projectId: string): Promise<void> {
     this.timer = null;
+    if (this.supplement) {
+      this.supplement.controller.abort();
+      await this.supplement.done;
+      if (this.timer) return;
+    }
     const state = this.eligibleState(projectId);
     const ready = !state?.nextEligibleAt || Date.parse(state.nextEligibleAt) <= this.clock.now();
     if (!state || !ready) {
@@ -254,6 +330,7 @@ export class CruiseController {
       return;
     }
     const project = this.store.getProject(projectId);
+    const inputAtStart = this.pendingProfiles.get(projectId);
     let previous: CruiseTaskState | undefined;
     const task = this.tasks.find(candidate => {
       previous = this.store.getCruiseTaskState(projectId, candidate.id);
@@ -262,6 +339,7 @@ export class CruiseController {
     if (!task) {
       this.log(projectId, "scheduler.no-task", "没有需要执行的巡航任务");
       this.saveState(projectId, "idle");
+      this.observeOnce(projectId);
       return;
     }
     const baseline = task.trackChanges ? cruiseBaseline(project, previous?.baseline) : undefined;
@@ -291,6 +369,7 @@ export class CruiseController {
       try { this.emit(this.view(projectId, "thinking")); } catch { /* Optional activity projection. */ }
     }, this.timing.longWorkMs);
     await done;
+    if (!controller.signal.aborted && inputAtStart === this.pendingProfiles.get(projectId)) this.observeOnce(projectId);
   }
 
   private complete(project: ProjectData, task: CruiseTask, status: CruiseStatus, startedAt: string, invocationId?: string, baseline?: CruiseBaseline): void {
@@ -316,7 +395,7 @@ export class CruiseController {
     this.emit(this.view(project.project.id));
   }
 
-  private eligibleState(projectId: string): CruiseState | null {
+  private eligibleState(projectId: string, includeProfile = false): CruiseState | null {
     // This runs on every manuscript save. Reject cheap gates before touching
     // storage, and never deserialize the manuscript just to schedule a timer.
     if (projectId !== this.activeProjectId || !this.savedProjects.has(projectId)
@@ -325,7 +404,8 @@ export class CruiseController {
     const settings = this.store.getCruiseSettings(projectId);
     if (settings.mode !== "quiet" || !this.modelAdmission(settings.confirmedAt)) return null;
     const state = this.store.getCruiseState(projectId);
-    return state.sessionRunCount < this.timing.maxRunsPerSession && this.store.recoveryDocumentIds(projectId).length === 0 ? state : null;
+    return (includeProfile || state.sessionRunCount < this.timing.maxRunsPerSession)
+      && this.store.recoveryDocumentIds(projectId).length === 0 ? state : null;
   }
 
   private saveState(projectId: string, status: CruiseStatus): void {
@@ -360,7 +440,11 @@ export class CruiseController {
       this.debug?.({ occurredAt: new Date(this.clock.now()).toISOString(), projectId, type, summary, detail, level, invocationId });
     } catch { /* Diagnostics are best-effort. */ }
   }
-  private clearTimer(): void { if (this.timer) this.clock.clearTimeout(this.timer); this.timer = null; }
+  private clearTimer(): void {
+    if (this.timer) this.clock.clearTimeout(this.timer);
+    if (this.profileTimer) this.clock.clearTimeout(this.profileTimer);
+    this.timer = this.profileTimer = null;
+  }
   private clearLongTimer(): void { if (this.longTimer) this.clock.clearTimeout(this.longTimer); this.longTimer = null; }
 }
 
