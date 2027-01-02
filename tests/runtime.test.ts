@@ -257,6 +257,7 @@ describe("AgentRuntime", () => {
 
       await expect(agent.start(configuredTask, { topic: "x" }, project).result).resolves.toMatchObject({ value: { answer: "safe" } });
       expect(run).not.toHaveBeenCalled();
+      expect(provider.requests[0].tools.map(tool => tool.name)).not.toContain("read_context");
       expect(provider.requests[1].messages).toContainEqual(expect.objectContaining({
         role: "tool",
         callId: `approval-${approval}`,

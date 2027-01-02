@@ -1,6 +1,7 @@
 import type { SemanticCompactionInput } from "./contextCompaction";
 import { contextTool } from "./contextTool";
 import { withoutPrivateContinuation } from "./modelHistory";
+import { toolRejection } from "./runtimeTools";
 import { RuntimeError } from "./runtimeError";
 import type {
   CanonicalMessage, CanonicalRequest, ProviderCapabilities, RuntimeComponents,
@@ -24,10 +25,12 @@ export function taskRequest<Input, Result>(
 ): CanonicalRequest {
   const capabilities = provider.capabilities(provider.model);
   assertProviderRequirements(task.providerRequirements, capabilities);
-  const granted = new Set(task.tools.map((grant) => grant.toolName));
   const grantedTools = requireTerminal
     ? []
-    : tools.filter((tool) => granted.has(tool.name)).map(providerTool);
+    : tools.filter(tool => {
+      const grant = task.tools.find(g => g.toolName === tool.name);
+      return grant && !toolRejection(tool,grant);
+    }).map(providerTool);
   if (!requireTerminal && contextMode === "folding" && task.tools.length) grantedTools.push(contextTool);
   return {
     invocationId,

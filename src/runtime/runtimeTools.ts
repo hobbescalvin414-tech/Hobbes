@@ -12,7 +12,7 @@ import type {
   RuntimeToolTrace,
   SourceVersion,
   TaskProfile,
-  ToolContext,
+  ToolContext, ToolGrant, ToolDefinition,
   ToolCallBlock,
   ToolResultMessage
 } from "./types";
@@ -72,20 +72,7 @@ export class RuntimeToolExecutor {
         const invalid = validateToolCall(call, tool.input);
         if (invalid) rejection = { message: invalid, retryableByModel: true };
       }
-      if (!rejection && tool && grant) {
-        if (!grant.allowedEffects.includes(tool.effect) || tool.access.some((scope) => !grant.access.includes(scope))) {
-          rejection = { message: MODEL_TOOL_MESSAGES.forbiddenEffect, retryableByModel: false };
-        }
-        const approval = tool.approval === "explicit-author-confirmation"
-          ? tool.approval
-          : (grant.approvalOverride ?? tool.approval);
-        if (!rejection && (approval === "per-call" || approval === "explicit-author-confirmation")) {
-          rejection = {
-            message: `工具需要${approval === "per-call" ? "逐次确认" : "作者明确确认"}，但本次调用无法获得该确认。`,
-            retryableByModel: false
-          };
-        }
-      }
+      if (!rejection && tool && grant) rejection = toolRejection(tool,grant);
       if (rejection || !tool) {
         const result = this.error(
           call,
@@ -194,6 +181,20 @@ export class RuntimeToolExecutor {
     return {
       id: this.ids.next(), role: "tool", callId: call.callId, toolName: call.toolName, status: "rejected",
       content: [{ type: "json", value: { error: { code, message, retryableByModel } } }]
+    };
+  }
+}
+
+// Used both for advertised schemas and for calls returned by the provider.
+export function toolRejection(tool: ToolDefinition<unknown,unknown>, grant: ToolGrant) {
+  if (!grant.allowedEffects.includes(tool.effect) || tool.access.some(scope => !grant.access.includes(scope))) {
+    return { message: MODEL_TOOL_MESSAGES.forbiddenEffect, retryableByModel:false };
+  }
+  const approval = tool.approval === "explicit-author-confirmation" ? tool.approval : (grant.approvalOverride ?? tool.approval);
+  if (approval === "per-call" || approval === "explicit-author-confirmation") {
+    return {
+      message: `工具需要${approval === "per-call" ? "逐次确认" : "作者明确确认"}，但本次调用无法获得该确认。`,
+      retryableByModel:false
     };
   }
 }
