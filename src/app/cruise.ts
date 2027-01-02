@@ -139,7 +139,7 @@ export class CruiseController {
         : state.nextEligibleAt;
       this.store.saveCruiseState({ ...state, lastStatus: "idle", nextEligibleAt });
       this.emit(this.view(projectId));
-      if (projectId === this.activeProjectId && this.savedProjects.has(projectId)) this.schedule(projectId);
+      if (projectId === this.activeProjectId && (this.savedProjects.has(projectId) || this.reviewWaiting(projectId))) this.schedule(projectId);
     }
     return settings;
   }
@@ -264,7 +264,7 @@ export class CruiseController {
     try {
       const state = this.eligibleState(projectId, true);
       if (!state) return;
-      if (state.sessionRunCount >= this.timing.maxRunsPerSession) {
+      if (!this.savedProjects.has(projectId) || state.sessionRunCount >= this.timing.maxRunsPerSession) {
         this.scheduleProfile(projectId);
         return;
       }
