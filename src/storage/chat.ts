@@ -54,11 +54,12 @@ export class ChatStore{
         }
         const dir=this.store.getMemoryDirectory(project);
         const path="chat-"+randomUUID()+".md";
+        const index=dir.files.find(f=>f.path==="MEMORY.md")!;
         const content="# "+effect.kind+"\n\n"+effect.text;
         try{
           const result=this.store.commitMemoryChanges({projectId:project,mode:"interactive",invocationId:t.id,expectedGeneration:dir.generation,
-            changes:[{operation:"create",path,content}]});
-          if(result.status==="committed"){effect.path=path;effect.revision=1;t.base.memory[path]=1;}
+            changes:[{operation:"create",path,content},{operation:"update",path:index.path,expectedRevision:index.revision,content:index.content+"\n- ["+effect.kind+"]("+path+")"}]});
+          if(result.status==="committed"){effect.path=path;effect.revision=1;t.base.memory[path]=1;t.base.memory[index.path]=index.revision+1;}
         }catch{ /* A full Memory must not lose the reply. */ }
       }
       this.update(project,t);
@@ -100,8 +101,14 @@ export class ChatStore{
         for(const e of t.effects){
           if(!e.path||!removedPaths.has(e.path))continue;
           const current=files.files.find(f=>f.path===e.path);
-          if(current&&current.revision===e.revision)this.store.commitMemoryChanges({projectId:project,mode:"interactive",expectedGeneration:this.store.getMemoryDirectory(project).generation,
-            changes:[{operation:"delete",path:e.path,expectedRevision:current.revision}]});
+          if(current&&current.revision===e.revision){
+            const dir=this.store.getMemoryDirectory(project),index=dir.files.find(f=>f.path==="MEMORY.md")!;
+            const result=this.store.commitMemoryChanges({projectId:project,mode:"interactive",expectedGeneration:dir.generation,
+              changes:[{operation:"delete",path:e.path,expectedRevision:current.revision},
+                {operation:"update",path:index.path,expectedRevision:index.revision,
+                  content:index.content.replace("\n- ["+e.kind+"]("+e.path+")","")}]});
+            if(result.status!=="committed")throw Error("记忆已变化");
+          }
         }
         if(!id||t.id===id){db.prepare("DELETE FROM chat_turns WHERE project_id=? AND id=?").run(project,t.id);continue;}
         if(t.reference&&erased.has(t.reference))delete t.reference;

@@ -115,7 +115,7 @@ export class ChatTools {
       const entries=effect.sources.map(x=>bench.entries.get(x));
       if(effect.kind==="正文事实"&&!entries.some(e=>e?.refs.some(s=>s.kind==="正文"&&!s.partial)&&bench.current.has(e.id)))throw Error("请先读现稿");
       if((effect.kind==="作者设想"||effect.kind==="画像候选")&&!entries.some(e=>e?.role==="user"))throw Error("请附作者原话");
-      if(!turn.effects.some(e=>e.text===effect.text))turn.effects.push(effect);
+      if(!turn.effects.some(e=>e.text===effect.text&&e.kind===effect.kind))turn.effects.push(effect);
       return {value:"已暂存",temporary:true};
     });
   }
