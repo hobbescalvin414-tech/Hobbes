@@ -67,7 +67,8 @@ it("keeps report content and original source after restart and Journal expiry", 
 
 function downgradeToV11(path: string): void {
   const database = new DatabaseSync(path);
-  database.exec(`DROP TABLE library_vectors; DROP TABLE library_books; DROP TABLE character_reports;
+  database.exec(`DROP TABLE chat_index; DROP TABLE chat_turns; DROP TABLE chat_views; DROP TABLE chat_documents; DROP TABLE chat_edits;
+    DROP TABLE semantic_settings; DROP TABLE library_vectors; DROP TABLE library_books; DROP TABLE character_reports;
     DROP TABLE author_profiles; DROP TABLE writing_sessions; DROP TABLE writing_groups; DROP TABLE writing_batches;`);
   database.exec("ALTER TABLE project_cruise_task_state DROP COLUMN baseline_json;");
   database.exec("ALTER TABLE project_memory_files DROP COLUMN claims_json;");
