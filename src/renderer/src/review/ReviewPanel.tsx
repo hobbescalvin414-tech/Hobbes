@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { ManuscriptMode } from "../../../domain/project";
 import type { ReviewSource } from "../../../shared/review";
 import type { ReviewDocument, ReviewSessionController } from "./useReviewSession";
@@ -33,6 +34,11 @@ export function ReviewPanel({ session, documents, manuscriptMode }: Props): Reac
           <label htmlFor="review-focus">评稿重点</label>
           <textarea id="review-focus" value={session.focus} onChange={(event) => session.setFocus(event.target.value)} rows={3} />
         </>}
+        {session.passages.map(p => <article className="review-passage" key={p.book.version + p.paragraph}>
+          <small>《{p.book.title}》{p.book.author} · 第 {p.paragraph} 段 · 版本 {p.book.version.slice(0, 8)}</small>
+          <p>{p.text}</p>
+          <button className="secondary" onClick={() => session.setPassages(session.passages.filter(x => x !== p))}>移除选段</button>
+        </article>)}
       </fieldset>
       <div className="actions">
         {session.busy
@@ -57,6 +63,7 @@ export function ReviewPanel({ session, documents, manuscriptMode }: Props): Reac
           <summary><span>{report.title}</span><time dateTime={report.createdAt}>{new Date(report.createdAt).toLocaleDateString("zh-CN")}</time></summary>
           <ReviewSourceNote source={report.source} changed={session.sourceHasChanges(report.source)} manuscriptMode={manuscriptMode} />
           <div className="review-content">{report.content}</div>
+          {report.source.citations?.length && <Citations projectId={report.projectId} source={report.source} />}
           <div className="actions review-report-actions">
             {session.result?.sessionId !== report.id && <button className="secondary" disabled={session.busy || Boolean(session.result && !session.result.saved)} onClick={() => {
               session.selectReport(report);
@@ -70,6 +77,23 @@ export function ReviewPanel({ session, documents, manuscriptMode }: Props): Reac
       </section>}
     </section>
   );
+}
+
+function Citations({ projectId, source }: { projectId: string; source: ReviewSource }) {
+  const [versions, setVersions] = useState<string[]>();
+  useEffect(() => {
+    let active = true;
+    void window.hobbes.library(projectId, { action: "list" }).then(({ books }) => {
+      if (active) setVersions(books.map(b => b.version));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [projectId]);
+  return <>{source.citations?.map(({ book, paragraph, text, gloss }, i) => <details className="review-passage" key={i}>
+    <summary>[资料{i + 1}] 《{book.title}》{book.author} · 第 {paragraph} 段
+      {versions && !versions.includes(book.version) && " · 历史版本"}</summary>
+    <small>当时原文 · 版本 {book.version.slice(0, 8)}</small><p>{text}</p>
+    {gloss && <p>中文释义 · {gloss}</p>}
+  </details>)}</>;
 }
 
 function ReviewSourceNote({ source, changed, manuscriptMode }: { source: ReviewSource; changed: boolean; manuscriptMode: ManuscriptMode }): React.JSX.Element {

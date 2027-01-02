@@ -1,3 +1,5 @@
+import type { Library } from "./library";
+import { reviewLibrary, withLibrary } from "../runtime/libraryTools";
 import { orderedDocuments } from "../domain/project";
 import { randomUUID } from "node:crypto";
 import { reviewTask } from "../runtime/reviewTask";
@@ -15,7 +17,8 @@ export class RuntimeReviewService {
   constructor(
     private readonly store: Store,
     private readonly runtime: Pick<AgentRuntime, "start">,
-    private readonly memory?: MemoryService
+    private readonly memory?: MemoryService,
+    private readonly library?: Library
   ) {}
 
   async start(
@@ -54,7 +57,11 @@ export class RuntimeReviewService {
       documents: targetDocuments,
       contextDocuments: ordered.map(({ id, revision }) => ({ id, revision }))
     };
-    const handle = this.runtime.start(reviewTask, {
+    if (input.passages?.length && !this.library) throw new Error("文学资料不可用。");
+    const literature = this.library && reviewLibrary(this.library, input.projectId, documents.map(d => d.id), input.passages ?? []);
+    const task = literature ? withLibrary(reviewTask, literature) : reviewTask;
+    const handle = this.runtime.start(task, {
+      ...(literature?.passages.length ? { passages: literature.passages } : {}),
       scope,
       documents: targetDocuments,
       focus: previous ? "" : input.focus?.trim() ?? "",
@@ -83,15 +90,17 @@ export class RuntimeReviewService {
       try {
         const outcome = await handle.result;
         if (this.active.get(sessionId) !== handle || signal?.aborted) throw new Error("Review cancelled");
+        const citations = literature?.citations(outcome.value);
+        if (citations?.length) source.citations = citations;
         const report: ReviewReport = {
           id: sessionId, projectId: input.projectId,
           title: outcome.value.title, content: outcome.value.content,
           createdAt: new Date().toISOString(), source,
           provenance: {
             invocationId: handle.invocationId,
-            taskVersion: reviewTask.version,
-            promptVersion: reviewTask.version,
-            schemaVersion: reviewTask.primaryTerminal.input.version,
+            taskVersion: task.version,
+            promptVersion: task.version,
+            schemaVersion: task.primaryTerminal.input.version,
             provider: outcome.diagnostics.provider,
             model: outcome.diagnostics.model
           }

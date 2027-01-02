@@ -1,3 +1,4 @@
+import { passageSchema } from "../shared/library";
 import { windowIpc } from "./windowIpc";
 import type { BrowserWindow } from "electron";
 import { z } from "zod";
@@ -13,6 +14,7 @@ export const startReviewSchema = z.object({
   sessionId: z.string().min(1).max(500).optional(),
   scope: z.enum(["full", "current", "selected"]),
   documentIds: z.array(z.string().min(1).max(500)).min(1).optional(),
+  passages: z.array(passageSchema).max(12).optional(),
   focus: z.string().max(20_000).optional(),
   revision: z.object({
     reportId: z.string().min(1).max(500),

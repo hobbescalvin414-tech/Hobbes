@@ -1,3 +1,4 @@
+import type { Passage } from "../../../shared/library";
 import type { HobbesPose } from "../../../shared/hobbes";
 import { useEffect, useRef, useState } from "react";
 import type { ManuscriptMode } from "../../../domain/project";
@@ -13,6 +14,8 @@ export type ReviewSessionController = {
   focus: string;
   feedback: string;
   selectedIds: string[];
+  passages: Passage[];
+  setPassages(value: Passage[]): void;
   busy: boolean;
   error: string | null;
   activity: string | null;
@@ -58,6 +61,7 @@ export function useReviewSession(options: Options): ReviewSessionController {
   const [scope, setScope] = useState<ReviewScope>("full");
   const [focus, setFocus] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [passages, setPassages] = useState<Passage[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -116,6 +120,7 @@ export function useReviewSession(options: Options): ReviewSessionController {
     setFocus("");
     setFeedback("");
     setSelectedIds([]);
+    setPassages([]);
     setBusy(false);
     setError(null);
     setActivity(null);
@@ -157,12 +162,14 @@ export function useReviewSession(options: Options): ReviewSessionController {
     try {
       const response = await options.onStart({
         projectId, sessionId,
+        ...(passages.length ? { passages } : {}),
         scope: result?.source.scope ?? effectiveScope,
         documentIds: result ? result.source.documents?.map((document) => document.id) : documentIds,
         ...(result ? { revision: { reportId: result.sessionId, feedback: feedback.trim() } } : { focus: focus.trim() })
       }, requestId, controller.signal);
       if (pending.current?.requestId === requestId) {
         acceptResult(response);
+        setPassages([]);
         setFeedback("");
       }
     } catch (cause) {
@@ -239,7 +246,7 @@ export function useReviewSession(options: Options): ReviewSessionController {
   );
 
   return {
-    result, scope: effectiveScope, focus, feedback, selectedIds, busy, error, activity, pose, canStart,
+    result, passages, setPassages, scope: effectiveScope, focus, feedback, selectedIds, busy, error, activity, pose, canStart,
     sourceChanged: Boolean(result && sourceHasChanges(result.source)),
     reports, historyLoading, historyError, saving, reloadHistory, saveResult, removeReport, sourceHasChanges,
     setScope, setFocus, setFeedback, selectReport,
@@ -250,6 +257,7 @@ export function useReviewSession(options: Options): ReviewSessionController {
 
 export function presentReviewError(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : "";
+  if (/资料已更新|文学资料不可用/.test(message)) return "文学资料已更新或移除，请重新选择。";
   if (/Review is no longer available/i.test(message)) return "请重新选择历史报告。";
   if (/Choose one current chapter|Choose at least one chapter|Review chapter does not belong/i.test(message)) return "章节已变动，请重新选择评稿范围。";
   if (/recovery|canonical|save failed|flush/i.test(message)) return "请先完成正文保存或恢复。";

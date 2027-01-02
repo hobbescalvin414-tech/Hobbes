@@ -1,3 +1,4 @@
+import { citationSchema } from "../shared/library";
 import { z } from "zod";
 import type { ReviewSource } from "../shared/review";
 
@@ -32,6 +33,7 @@ export const reviewReportSchema = z.object({
   createdAt: timestamp,
   source: z.object({
     capturedAt: timestamp,
+    citations: z.array(citationSchema).max(12).optional(),
     scope: z.enum(["full", "current", "selected"]),
     structureRevision: revision.optional(),
     storyInfoRevision: revision.optional(),

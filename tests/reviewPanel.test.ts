@@ -6,7 +6,7 @@ import type { ReviewSessionController } from "../src/renderer/src/review/useRevi
 
 function session(): ReviewSessionController {
   return {
-    result: null, scope: "full", focus: "", feedback: "", selectedIds: [], busy: false, error: null, activity: null, pose: null,
+    passages: [], setPassages() {}, result: null, scope: "full", focus: "", feedback: "", selectedIds: [], busy: false, error: null, activity: null, pose: null,
     canStart: true, sourceChanged: false, historyLoading: false, historyError: null, saving: false,
     reports: [{
       id: "report", projectId: "project", title: "车铃为何没有带来行动", content: "迟疑的后果还没有落到人物身上。",

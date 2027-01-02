@@ -1,0 +1,16 @@
+.sidebar-content.tab-library { display: flex; min-height: 0; }
+.library-panel { width: 100%; padding: 16px; overflow-y: auto; line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
+.library-panel fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.library-panel form { display: flex; gap: 6px; }
+.library-panel input:not([type="checkbox"]) { width: 100%; min-width: 0; background: #fffdf8; border: 1px solid #dcd5c8; padding: 8px; color: inherit; }
+.library-panel input[type="checkbox"] { width: auto; margin-right: 8px; }
+.library-panel small { display: block; opacity: .72; margin-block: 5px; }
+.library-panel button { padding: 7px 10px; white-space: nowrap; color: #514a40; }
+.library-panel summary, .review-passage summary { cursor: pointer; padding: 8px 0; }
+.library-panel article, .review-passage { border-top: 1px solid #ded6c8; margin-top: 12px; padding-top: 10px; }
+.library-panel p, .review-passage p { margin: 6px 0 12px; font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.library-preview label, .library-passage { display: block; margin-bottom: 12px; }
+.library-passage small { display: inline; }
+.library-panel footer, .library-panel [role="status"] { position: sticky; bottom: -16px; background: #faf7f0; border-top: 1px solid #dcd5c8; padding: 8px 0 14px; }
+.library-panel [role="status"] { top: -16px; bottom: auto; }
+.review-passage { font-size: 13px; overflow-wrap: anywhere; }

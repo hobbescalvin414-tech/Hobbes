@@ -1,3 +1,4 @@
+import type { Citation, Passage } from "./library";
 import type { HobbesPose } from "./hobbes";
 export type ReviewScope = "full" | "current" | "selected";
 
@@ -6,12 +7,14 @@ export type ReviewStartInput = {
   scope: ReviewScope;
   documentIds?: string[];
   focus?: string;
+  passages?: Passage[];
   sessionId?: string;
   revision?: { reportId: string; feedback: string };
 };
 
 export type ReviewSource = {
     capturedAt: string;
+    citations?: Citation[];
     scope: ReviewScope;
     structureRevision?: number;
     storyInfoRevision?: number;

@@ -1,3 +1,4 @@
+import { passageSchema } from "../shared/library";
 import { z } from "zod";
 import { reviewReportSchema } from "../domain/reviewReport";
 import { PROJECT_CONTEXT_CONTRIBUTOR_IDS } from "./projectContext";
@@ -11,6 +12,7 @@ const reviewInputSchema = defineSchema("2", z.object({
   scope: z.enum(["full", "current", "selected"]),
   documents: z.array(z.object({ id: z.string().min(1), title: z.string(), revision: z.number().int().nonnegative() }).strict()).min(1),
   focus: z.string(),
+  passages: z.array(passageSchema).max(12).optional(),
   revision: z.object({
     feedback: z.string().trim().min(1),
     report: reviewReportSchema.pick({ title: true, content: true, source: true })
@@ -32,9 +34,10 @@ export const reviewContextContributor: ContextContributor = {
   version: "2",
   activity: { key: "author-input.current" },
   async contribute(input) {
-    const { revision, ...request } = reviewInputSchema.parse(input);
+    const { revision, passages, ...request } = reviewInputSchema.parse(input);
     return [
       { kind: "review-request", authority: "current-author", content: { ...request, ...(revision ? { feedback: revision.feedback } : {}) } },
+      ...(passages?.length ? [{ kind: "selected-literature", authority: "library" as const, content: passages }] : []),
       ...(revision ? [{ kind: "previous-review", authority: "ai-inference" as const, content: revision.report }] : [])
     ];
   }
