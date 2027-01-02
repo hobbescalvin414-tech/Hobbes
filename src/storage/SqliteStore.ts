@@ -62,7 +62,6 @@ export class SqliteStore implements Store, RuntimePersistence {
     this.runtime = new SqliteRuntimePersistence(this.database);
     this.memoryFiles = new SqliteMemoryFileStore(this.database);
     this.database.exec("PRAGMA foreign_keys = ON;");
-    this.database.exec("PRAGMA journal_mode = WAL;");
     try {
       runSqliteMigrations(this.database, path);
       this.memoryFiles.ensureProjects();

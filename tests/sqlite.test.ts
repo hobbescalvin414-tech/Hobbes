@@ -17,6 +17,36 @@ afterEach(() => {
 });
 
 describe("SqliteStore", () => {
+  it.each([19,20,21,22,23,24,25])("refuses incompatible V%i without writing a migration", version => {
+    const folder = mkdtempSync(join(tmpdir(),"hobbes-incompatible-"));
+    paths.push(folder);
+    const path = join(folder,"project.sqlite");
+    const database = new DatabaseSync(path);
+    database.exec(`PRAGMA user_version = ${version}`);
+    database.close();
+    expect(() => new SqliteStore(path)).toThrow("试验版");
+    const check = new DatabaseSync(path,{readOnly:true});
+    expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+    expect(check.prepare("PRAGMA journal_mode").get()?.journal_mode).toBe("delete");
+    check.close();
+  });
+
+  it("backs up V18 before creating V24 and leaves a usable prior schema",() => {
+    const folder = mkdtempSync(join(tmpdir(),"hobbes-v18-"));
+    paths.push(folder);
+    const path = join(folder,"project.sqlite");
+    const database = new DatabaseSync(path);
+    for (const step of migrations.filter(m=>m.version<=18)) database.exec(step.sql);
+    database.exec("PRAGMA user_version = 18");
+    database.close();
+    const store = new SqliteStore(path);
+    expect(store.db.prepare("PRAGMA user_version").get()?.user_version).toBe(24);
+    store.close();
+    const backup = new DatabaseSync(path+".pre-v24.sqlite",{readOnly:true});
+    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(18);
+    expect(backup.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
+    backup.close();
+  });
   it("keeps a newly migrated production database empty", () => {
     const folder = mkdtempSync(join(tmpdir(), "hobbes-empty-"));
     paths.push(folder);

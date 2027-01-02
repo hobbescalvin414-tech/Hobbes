@@ -8,6 +8,7 @@ export function runSqliteMigrations(database: DatabaseSync, path: string): void 
   if (version > 18 && (version !== 24 || !database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='author_profiles'").get())) {
     throw new Error("无法打开试验版或更新版本的项目库，请使用对应版本或独立数据目录。");
   }
+  database.exec("PRAGMA journal_mode = WAL;");
   for (const migration of migrations.filter((item) => item.version > version)) {
     if (migration.version >= 7 && version > 0) backUpBeforeMigration(database, path, migration.version);
     database.exec("BEGIN IMMEDIATE;");
