@@ -21,6 +21,7 @@ export const writingBatchSchema = z.object({
   checkpoint: z.string().optional(),
   gap: z.boolean().optional(),
   edits: z.array(edit).max(128),
+  seal: z.boolean().optional(),
   end: z.boolean().optional()
 }).strict();
 

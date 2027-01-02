@@ -60,6 +60,13 @@ export class WritingHistory {
 
   append(batch: WritingBatch): boolean {
     const { projectId, documentId, sessionId, batchId, edits } = batch;
+    if (batch.seal) {
+      const tail = this.tails.get(documentId);
+      if (edits.length || batch.end || !tail || tail.sessionId !== sessionId || tail.batchId !== batch.previous ||
+          !this.db.prepare("SELECT 1 " + active).get(projectId, documentId)) return false;
+      this.seal(projectId);
+      return true;
+    }
     if (batch.end) {
       this.seal(projectId);
       this.db.prepare("UPDATE writing_sessions SET ended=? WHERE project_id=? AND session_id=? AND ended IS NULL")

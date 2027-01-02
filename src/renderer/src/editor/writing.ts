@@ -50,6 +50,7 @@ export class WritingSession {
   private readonly sessionId = crypto.randomUUID();
   private readonly tails = new Map<string, { batchId: string; doc: Node }>();
   private current?: Pending;
+  private location?: { documentId: string; from: number; to: number };
   private timer?: ReturnType<typeof setTimeout>;
   private queue = Promise.resolve();
   private readonly composers = new Set<() => void>();
@@ -65,8 +66,26 @@ export class WritingSession {
     };
   }
 
+  leave(documentId: string, from?: number, to?: number) {
+    const last = this.location;
+    if (!last || last.documentId !== documentId ||
+        (from !== undefined && to !== undefined && from <= last.to && to >= last.from)) return;
+    this.location = undefined;
+    this.flush();
+    const previous = this.tails.get(documentId)?.batchId;
+    this.queue = this.queue.then(async () => {
+      try {
+        await window.hobbes.recordWriting({ projectId: this.projectId, documentId, sessionId: this.sessionId,
+          batchId: crypto.randomUUID(), previous, edits: [], seal: true });
+      } catch { /* The next observation or session end seals any remaining prefix. */ }
+    });
+  }
+
   add(documentId: string, before: Node, after: Node, edit: WritingEdit) {
     active.add(this);
+    if (this.location && this.location.documentId !== documentId) this.leave(this.location.documentId);
+    this.leave(documentId, edit.from, edit.to);
+    this.location = { documentId, from: edit.from, to: edit.to + after.content.size - before.content.size };
     const tail = this.tails.get(documentId);
     const gap = tail && tail.doc !== before && !tail.doc.eq(before);
     const separate = edit.source === "whole";
@@ -82,6 +101,8 @@ export class WritingSession {
     this.current.batch.edits.push(edit);
     this.tails.set(documentId, { batchId: this.current.batch.batchId, doc: after });
     if (separate || this.current.batch.edits.length >= 64) this.flush();
+    if (["replace", "paste", "drop", "cut", "paragraph", "whole"].includes(edit.source) ||
+        (edit.source === "composition" && edit.from !== edit.to)) this.leave(documentId);
   }
 
   flush() {
@@ -106,6 +127,7 @@ export class WritingSession {
 
   async finish() {
     for (const commit of this.composers) commit();
+    this.location = undefined;
     this.flush();
     const documentId = this.tails.keys().next().value;
     if (!documentId) return;
@@ -153,6 +175,9 @@ export class WritingCapture {
   };
 
   update(tr: Transaction, after: Node, composing: boolean) {
+    if (!tr.docChanged && tr.selectionSet && !this.composing && !composing && !this.timer) {
+      this.session.leave(this.documentId, tr.selection.from, tr.selection.to);
+    }
     if (!tr.docChanged || tr.getMeta("preventUpdate")) return;
     if (this.composing || composing || this.timer || tr.getMeta("composition") !== undefined) {
       this.composition = { before: this.composition?.before ?? tr.before, after };

@@ -67,9 +67,9 @@ export function applyEdits(doc: Node, edits: WritingEdit[], first: number): Chan
 }
 
 type Span = { from: number; to: number };
-export type Anchor = Span & { id: string; hash: string };
+export type Anchor = Span & { id: string; hash: string; variants?: string[] };
 export type Stroke = Span & { first: number; last: number; end: number };
-type Draft = Span & { strokes: Stroke[]; previous?: string };
+type Draft = Span & { strokes: Stroke[]; previous?: string; variants?: string[] };
 
 function text(doc: Node, from: number, to: number): string {
   const value = doc.textBetween(from, to, "\n", "\n");
@@ -164,7 +164,7 @@ export function groupChanges(changes: Change[], documentId: string, sessionId: s
     const change = bySeq.get(stroke.first)!;
     const boundary = change.source === "paragraph";
     let match: Draft | undefined;
-    let previous: string | undefined;
+    let previous: Anchor | undefined;
     for (let i = open.length - 1; i >= 0; i--) {
       const draft = open[i];
       if (!overlaps(draft, stroke)) shift(draft, stroke);
@@ -177,17 +177,19 @@ export function groupChanges(changes: Change[], documentId: string, sessionId: s
       const anchor = anchors[i];
       if (!overlaps(anchor, stroke)) shift(anchor, stroke);
       else {
-        if (!boundary && anchor.to <= change.before.content.size && contentHash(change.before, anchor) === anchor.hash) previous ??= anchor.id;
+        if (!boundary && anchor.to <= change.before.content.size && contentHash(change.before, anchor) === anchor.hash) previous ??= anchor;
         anchors.splice(i, 1);
       }
     }
     if (!match) {
-      match = { from: stroke.from, to: stroke.to, strokes: [], previous };
+      match = { from: stroke.from, to: stroke.to, strokes: [], previous: previous?.id,
+        variants: previous && previous.from === stroke.from && previous.to === stroke.to ? previous.variants : undefined };
       drafts.push(match);
     }
     const left = Math.max(0, match.from - stroke.from);
     const right = Math.max(0, stroke.to - match.to);
     if (left || right) {
+      match.variants = undefined;
       for (const earlier of match.strokes) {
         earlier.from -= left;
         earlier.to += right;
@@ -208,7 +210,7 @@ export function groupChanges(changes: Change[], documentId: string, sessionId: s
     const initial = bySeq.get(first.first)!;
     const id = "H" + first.first;
     const start = contentHash(initial.before, first);
-    const seen = new Set([start]);
+    const seen = new Set([...(draft.variants ?? []), start]);
     let final = start, returns = 0, length = 0, added = 0, removed = 0;
     for (const span of draft.strokes) {
       const begin = bySeq.get(span.first)!;
@@ -227,7 +229,8 @@ export function groupChanges(changes: Change[], documentId: string, sessionId: s
       }
       if (span.from < 0 || span.to > begin.before.content.size) throw new Error("改写范围不匹配。");
     }
-    if (open.includes(draft)) anchors.push({ id, from: draft.from, to: draft.to, hash: contentHash(lastDoc, draft) });
+    if (open.includes(draft)) anchors.push({ id, from: draft.from, to: draft.to, hash: contentHash(lastDoc, draft),
+      variants: [...seen] });
     const summary: HistoryGroup = {
       id, seq: first.first, documentId, sessionId, at: initial.at, from: first.from, to: first.to, depth: 2,
       children: draft.strokes.length, variants: seen.size, returns, added, removed, changed: final !== start,

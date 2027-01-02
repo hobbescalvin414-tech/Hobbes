@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EditorState, type Transaction } from "@tiptap/pm/state";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { history, redo, undo } from "@tiptap/pm/history";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WritingCapture, WritingSession, editBetween } from "../src/renderer/src/editor/writing";
@@ -52,6 +52,27 @@ function setup(paragraphs: string[], path = ":memory:") {
 }
 
 describe("writing history", () => {
+  it("publishes confirmed edits before session end and tracks returns across replacement boundaries", async () => {
+    const f = setup([sentence, "窗外"]);
+    vi.stubGlobal("window", { hobbes: { recordWriting: async (batch: WritingBatch) => f.log.append(batch) } });
+    const session = new WritingSession(f.projectId);
+    const capture = new WritingCapture(session, f.documentId);
+    let state = f.state;
+    const dispatch = (tr: Transaction) => {
+      state = state.apply(tr);
+      capture.update(tr, state.doc, false);
+    };
+    for (const value of versions) dispatch(state.tr.insertText(value, 1, state.doc.firstChild!.nodeSize - 1));
+    const groups = () => f.log.list(f.projectId, 0, 100).items;
+    await vi.waitFor(() => expect(groups()).toHaveLength(4));
+    expect(groups().at(-1)).toMatchObject({ previous: "H3", returns: 1, variants: 4 });
+    dispatch(state.tr.insertText("。", state.doc.content.size - 1));
+    dispatch(state.tr.setSelection(TextSelection.create(state.doc, 1)));
+    await vi.waitFor(() => expect(groups()).toHaveLength(5));
+    await session.finish();
+    expect(groups()).toHaveLength(5);
+  });
+
   it.each([sentence, ""])("remembers the return to a discarded phrasing starting from %j", initial => {
     const f = setup([initial]);
     if (!initial) for (const char of sentence) f.apply(f.state.tr.insertText(char));
