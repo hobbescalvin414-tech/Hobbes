@@ -20,9 +20,12 @@ export class ChatTools {
   readonly definitions: ProviderToolDefinition[] = [];
   readonly handlers = new Map<string, (input: unknown) => Promise<Output>>();
   readonly used = new Set<string>();
+  readonly preview: Source[] = [];
   readonly passages = new Map<string, Passage>();
   readonly locations = new Map<string, string>();
   readonly pending = new Set<string>();
+  readonly deferred = new Map<string, string[]>();
+  readonly handled = new Set<string>();
   readonly opened = new Set<string>();
   readonly pages = new Map<string, string>();
   readonly ranges = new Map<string, number>();
@@ -76,10 +79,14 @@ export class ChatTools {
       "search_context",
       "查本项目历史原话、回复、资料和目录含归档。时间用 ISO 日期。命中后 manage_context expand 回读。",
       querySchema,
-      async (q) => ({ value: await searchContext(source, bench, q, signal), temporary: true })
+      async (q) => {
+        const hits = await searchContext(source, bench, q, signal);
+        for (const hit of hits) if (!hit.status) this.used.add(hit.id);
+        return { value: hits, temporary: true };
+      }
     );
     add("read_changes", "按 offset 查看本次变化详情", page, ({ offset = 0 }) => ({
-      value: changes.slice(offset, offset + 20),
+      value: [...changes, ...source.details].slice(offset, offset + 20),
       temporary: true
     }));
     add(
@@ -90,6 +97,10 @@ export class ChatTools {
         const body = this.pages.get(id);
         if (!body) throw Error("没有可读分页");
         const value = this.page(id, body, offset);
+        if (this.ranges.get(id) === value.total) {
+          for (const key of this.deferred.get(id) ?? []) this.pending.add(key);
+          this.deferred.delete(id);
+        }
         if (this.ranges.get(id) === value.total && this.pageEvidence.has(id)) {
           const entry = bench.entries.get(id);
           if (entry) {
@@ -123,8 +134,10 @@ export class ChatTools {
             text = lines[n - 1];
           if (items.length && length + text.length > size / 2) break;
           const at = this.locations.get(JSON.stringify(ref));
-          if (at) items.push({ paragraph: n, see: at });
-          else {
+          if (at) {
+            this.used.add(at);
+            items.push({ paragraph: n, see: at });
+          } else {
             items.push({ paragraph: n, text });
             refs.push(ref);
           }
@@ -142,16 +155,25 @@ export class ChatTools {
       if (!f) throw Error("文件不存在");
       const ref = source.ref("记忆", path),
         see = this.locations.get(JSON.stringify(ref));
+      if (see) this.used.add(see);
       return see ? { value: { see }, temporary: true } : { value: f.content, refs: [ref], evidence: true };
     });
     add("search_library", "查本书获准文学资料，空 query 列书目。命中不能作引文。", librarySearch, async (input) => {
       const result = await library.search(project, input, signal, true, source.books);
+      for (const hit of result.hits) this.preview.push(source.ref("资料", hit.book.id, hit.paragraph));
       return { value: result, temporary: true };
     });
     add("read_library", "按书目 id、version、paragraph 回读原文", libraryRead, (input) => {
       if (base.books[input.id] !== input.version) throw Error("版本已变化");
       const items = library.read(project, input);
-      const fresh = items.filter((p) => !this.passages.has(passageKey(p)));
+      const fresh = items.filter((p) => {
+        const at = this.locations.get(JSON.stringify(source.ref("资料", input.id, p.paragraph)));
+        if (!at) return true;
+        this.used.add(at);
+        this.passages.set(passageKey(p), p);
+        this.verifiedPassages.add(passageKey(p));
+        return false;
+      });
       for (const p of fresh) this.passages.set(passageKey(p), p);
       return {
         value: items.map((p) =>
@@ -168,7 +190,12 @@ export class ChatTools {
       z.strictObject({ id, version: id, paragraph: z.int().positive(), quote: z.string().min(1).max(400) }),
       (q) => {
         const p = this.passages.get([q.id, q.version, q.paragraph].join("/"));
-        if (!p || !this.verifiedPassages.has(passageKey(p)) || !library.verify(project, p).text.includes(q.quote))
+        if (
+          !p ||
+          !bench.delivered.has(this.locations.get(JSON.stringify(source.ref("资料", q.id, q.paragraph))) ?? "") ||
+          !this.verifiedPassages.has(passageKey(p)) ||
+          !library.verify(project, p).text.includes(q.quote)
+        )
           throw Error("请先回读并核对引文");
         let index = turn.citations.findIndex((c) => passageKey(c) === passageKey(p) && c.text === q.quote);
         if (index < 0) index = turn.citations.push({ ...p, text: q.quote }) - 1;
@@ -256,6 +283,7 @@ export class ChatTools {
           throw Error("请先读现稿");
         if ((effect.kind === "作者设想" || effect.kind === "画像候选") && !entries.some((e) => e?.role === "user"))
           throw Error("请附作者原话");
+        effect.sources = [...new Set([...effect.sources, ...bench.repeated(effect.text)])];
         if (!turn.effects.some((e) => e.text === effect.text && e.kind === effect.kind)) turn.effects.push(effect);
         return { value: "已暂存", temporary: true };
       }
@@ -289,8 +317,7 @@ export class ChatTools {
         : [id];
     b.view.access[id] = this.turn.id;
     if (f) {
-      this.pending.add(id);
-      this.opened.add(id);
+      this.used.add(id);
     }
     return keys
       .slice(offset, offset + 20)
@@ -301,7 +328,8 @@ export class ChatTools {
         if (!f && result) {
           this.pending.add(k);
           this.opened.add(k);
-          if (!this.organizing && !b.state(k).stale) b.view.levels[k] = "full";
+          if (!this.organizing && !b.state(k).stale && JSON.stringify(result).length <= this.size)
+            b.view.levels[k] = "full";
         }
         return result;
       })
@@ -311,6 +339,7 @@ export class ChatTools {
     const name = call.toolName!,
       id = "M" + randomUUID(),
       callId = call.callId!;
+    const previous = new Set(this.pending);
     const result: ToolResultMessage = { id, role: "tool", callId, toolName: name, status: "ok", content: [] };
     try {
       const handler = this.handlers.get(name);
@@ -320,6 +349,11 @@ export class ChatTools {
       const text = JSON.stringify(out.value);
       const long = text.length > this.size * 1.4 && name !== "read_page";
       const refs = out.refs ?? [];
+      if (long && name === "manage_context") {
+        const waiting = [...this.pending].filter((key) => !previous.has(key));
+        this.deferred.set(id, waiting);
+        for (const key of waiting) this.pending.delete(key);
+      }
       if (!out.temporary) {
         const entry = {
           id,
@@ -333,8 +367,10 @@ export class ChatTools {
         };
         this.bench.entries.set(id, entry);
         if (!this.organizing) this.turn.entries.push(entry);
-        this.pending.add(id);
+        if (long) this.deferred.set(id, [id]);
+        else this.pending.add(id);
         this.used.add(id);
+        this.handled.add(id);
         if (out.evidence && long) this.pageEvidence.add(id);
         if (out.evidence && !long) {
           for (const s of refs) if (s.kind === "资料") this.verifiedPassages.add([s.key, s.version, s.start].join("/"));

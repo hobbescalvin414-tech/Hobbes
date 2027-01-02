@@ -41,7 +41,8 @@ export type PublicTurn = {
   error?: string;
   activity: string[];
   cards: Card[];
-  citations: Passage[];
+  citations: (Passage & { number?: number })[];
+  unavailable?: string[];
 };
 export type ChatPage = {
   turns: PublicTurn[];

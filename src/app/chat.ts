@@ -12,7 +12,7 @@ import { ChatSources, localTime } from "./chatSources";
 import type { CruiseController } from "./cruise";
 import type { Library } from "./library";
 
-type Job = { controller: AbortController; turn?: Turn; phase: string; stream: string };
+type Job = { release?: () => void; controller: AbortController; turn?: Turn; phase: string; stream: string };
 function visible(t: Turn): PublicTurn {
   const { id, text, selection, reference, at, status, activity, error, attempt } = t;
   return {
@@ -47,6 +47,7 @@ export class Chat {
       if (project && project !== id) continue;
       this.jobs.delete(id);
       job.controller.abort();
+      job.release?.();
       if (job.turn?.status === "pending") {
         job.turn.status = "stopped";
         this.storage.update(id, job.turn);
@@ -56,10 +57,31 @@ export class Chat {
   private page(project: string): ChatPage {
     const job = this.jobs.get(project);
     const books = this.library.list(project).books;
-    const turns = this.storage.turns(project).map(visible);
-    for (const t of turns)
-      t.citations = t.citations.filter((p) => books.some((b) => b.id === p.book.id && b.version === p.book.version));
+    const records = this.storage.turns(project);
+    const turns = records.map(visible);
+    for (const [i, t] of turns.entries()) {
+      t.unavailable = ["U" + t.id, "A" + t.id].filter(
+        (key) => t.status !== "done" || !records[i].entries.some((e) => e.id === key)
+      );
+      t.citations = t.citations
+        .map((p, i) => ({ ...p, number: i + 1 }))
+        .filter((p) => books.some((b) => b.id === p.book.id && b.version === p.book.version));
+    }
     return { turns, busy: !!job?.turn, stream: job?.stream, phase: job?.phase };
+  }
+  revoke(id: string) {
+    this.stop(id);
+    this.storage.revoke(
+      id,
+      new ChatSources(
+        this.store.db,
+        this.store.getProject(id),
+        this.library,
+        0,
+        this.profiles.read(id).revision,
+        localTime()
+      )
+    );
   }
   private snapshot(id: string) {
     if (this.store.recoveryDocumentIds(id).length) throw Error("请先恢复正文");
@@ -85,6 +107,7 @@ export class Chat {
     }
     if (this.jobs.get(project)?.turn) throw Error("正在回复");
     this.stop(project);
+    this.revoke(project);
     const previous = this.storage.turns(project);
     const old = input.action === "retry" ? previous.find((t) => t.id === input.id) : undefined;
     if (input.action === "retry" && (!old || old.status === "done" || old.status === "pending"))
@@ -92,8 +115,7 @@ export class Chat {
     const job: Job = { controller: new AbortController(), phase: "正在阅读", stream: "" };
     this.jobs.set(project, job);
     const { signal } = job.controller;
-    let run: ChatRun | undefined,
-      admitted = false;
+    let run: ChatRun | undefined;
     try {
       const source = this.snapshot(project);
       const sel = input.action === "send" ? input.selection : old?.selection;
@@ -124,7 +146,10 @@ export class Chat {
       };
       emit(job.phase, "");
       await this.cruise.beginInteractive(project);
-      admitted = true;
+      job.release = () => {
+        job.release = undefined;
+        this.cruise.endInteractive(project);
+      };
       signal.throwIfAborted();
       const { version, state } = this.storage.view(project);
       run = new ChatRun(
@@ -133,7 +158,7 @@ export class Chat {
         this.history,
         this.provider(),
         t,
-        previous.filter((v) => v.status === "done"),
+        previous.filter((v) => v.status === "done").sort((a, b) => a.completed! - b.completed!),
         state,
         version,
         signal,
@@ -164,14 +189,17 @@ export class Chat {
       }
     } finally {
       if (run) run.provider.invalidateTokenCount?.(run.invocation);
-      if (admitted) this.cruise.endInteractive(project);
+      job.release?.();
       if ((job.turn || !run) && this.jobs.get(project) === job) this.jobs.delete(project);
     }
     return this.page(project);
   }
   private async maintain(project: string, job: Job, previous: ChatRun) {
     const { state, version } = this.storage.view(project);
-    const prior = this.storage.turns(project).filter((t) => t.status === "done");
+    const prior = this.storage
+      .turns(project)
+      .filter((t) => t.status === "done")
+      .sort((a, b) => a.completed! - b.completed!);
     const t = prior.at(-1)!;
     const temp = { ...t, id: randomUUID(), selection: undefined, reference: undefined, entries: [], text: "" };
     const run = new ChatRun(

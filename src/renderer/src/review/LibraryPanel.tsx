@@ -109,6 +109,15 @@ export function LibraryPanel({ projectId, busy, selected, onReview }: Props) {
             if (alive()) { setCatalogue(next); setPage(undefined); }
           });
         }}/>本项目语义索引</label>
+      {catalogue.enabled&&catalogue.provider&&<label><input type="checkbox" role="switch" checked={!!catalogue.chatEnabled}
+        onChange={event=>{
+          const enabled=event.target.checked;
+          if(enabled&&!window.confirm("允许对话语义检索？主动查找时，检索词、历史消息和摘要片段会发送至 "+catalogue.service+"，可能产生费用。"))return;
+          void run("切换对话检索",async alive=>{
+            const next=await api.library(projectId,{action:"chatSemantic",provider:catalogue.provider!,enabled});
+            if(alive())setCatalogue(next);
+          });
+        }}/>允许对话语义检索</label>}
       <small>{catalogue.service ?? "在“模型与隐私”中配置并验证通义千问，或配置专用向量服务。"}</small>
     </div>
     {activity && <div role="status">{activity}… {progress > 0 && progress + "%"}

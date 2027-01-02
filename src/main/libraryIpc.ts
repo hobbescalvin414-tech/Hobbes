@@ -22,6 +22,7 @@ export function registerLibraryIpc(window: BrowserWindow, library: Library, curr
     switch (input.action) {
       case "cancel": return cancel();
       case "list": return library.list(projectId);
+      case "chatSemantic": return library.setChatSemantic(projectId,input.enabled,input.provider);
       case "semantic": return library.setSemantic(projectId,input.enabled,input.provider);
       case "read": return library.read(projectId, input);
       case "remove": {

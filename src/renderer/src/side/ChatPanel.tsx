@@ -61,7 +61,7 @@ export function useChat(project: string, open: boolean, props: ChatProps) {
       if (result.annotation) props.onTag(result.annotation);
       if (seq !== epoch.current) return;
       setPage(result);
-      if (input.action === "send") {
+      if (input.action === "send" || input.action === "clear" || (input.action === "stop" && !!progress)) {
         setDraft("");
         attach(undefined);
         quote(undefined);
@@ -191,13 +191,13 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
     find("");
     void c.run({ action: "send", text: c.draft, selection: c.attached, reference: c.reference });
   }
-  function actions(text: string, id: string) {
+  function actions(text: string, id: string, unavailable?: string[]) {
     return (
       <div className="chat-actions">
         <button onClick={() => void navigator.clipboard.writeText(text).catch(() => c.setError("复制失败"))}>
           复制
         </button>
-        <button disabled={c.busy} onClick={() => c.quote(id)}>
+        <button disabled={c.busy || unavailable?.includes(id)} onClick={() => c.quote(id)}>
           引用
         </button>
       </div>
@@ -290,12 +290,12 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
               </button>
             )}
             <div className="chat-user">{t.text}</div>
-            {actions(t.text, "U" + t.id)}
+            {actions(t.text, "U" + t.id, t.unavailable)}
             <Activity items={t.activity} />
             {t.answer ? (
               <>
                 <Markdown text={t.answer} />
-                {actions(t.answer, "A" + t.id)}
+                {actions(t.answer, "A" + t.id, t.unavailable)}
               </>
             ) : (
               <div>
@@ -307,7 +307,7 @@ export function ChatPanel({ chat: c, locate }: { chat: ReturnType<typeof useChat
             )}
             {t.citations.map((p, i) => (
               <button key={i} className="chat-excerpt" onClick={() => void open(p)}>
-                [资料{i + 1}]《{p.book.title}》第{p.paragraph}段<br />
+                [资料{p.number ?? i + 1}]《{p.book.title}》第{p.paragraph}段<br />
                 {p.text}
               </button>
             ))}

@@ -77,16 +77,72 @@ export const durableOperations = z.strictObject({
 });
 export type Operations = z.infer<typeof durableOperations>["operations"];
 
-export function parentLinks(folders: Iterable<{ id: string; children: string[] }>) {
-  const links = new Map<string, string[]>();
-  for (const folder of folders) for (const id of folder.children) links.set(id, [...(links.get(id) ?? []), folder.id]);
-  return links;
+// Both invocation-local tools and durable conversations use the same directory graph.
+// The task profile chooses whether an original may be discarded and which bodies are visible.
+export class Directory<F extends { id: string; children: string[] }> {
+  readonly folders = new Map<string, F>();
+  readonly parents = new Map<string, string[]>();
+  constructor(folders: Iterable<F>) {
+    for (const folder of folders) {
+      this.folders.set(folder.id, folder);
+      for (const id of folder.children) {
+        const links = this.parents.get(id) ?? [];
+        links.push(folder.id);
+        this.parents.set(id, links);
+      }
+    }
+  }
+  paths(id: string, limit = Infinity) {
+    const result: string[][] = [];
+    const visit = (key: string, path: string[]) => {
+      if (result.length >= limit) return;
+      const parents = this.parents.get(key);
+      if (!parents) result.push(path);
+      else for (const p of parents) visit(p, [p, ...path]);
+    };
+    visit(id, []);
+    return result;
+  }
+  members(root: string) {
+    const members = new Set<string>();
+    const visit = (id: string) => {
+      if (members.has(id)) return;
+      members.add(id);
+      this.folders.get(id)?.children.forEach(visit);
+    };
+    visit(root);
+    return members;
+  }
+  validate() {
+    const depths = new Map<string, number>();
+    const depth = (id: string, path = new Set<string>()): number => {
+      if (path.has(id) || path.size > 24) throw Error("目录嵌套无效");
+      if (depths.has(id)) return depths.get(id)!;
+      let max = 0;
+      for (const child of this.folders.get(id)?.children ?? [])
+        max = Math.max(max, depth(child, new Set([...path, id])));
+      if (max >= 24) throw Error("目录过深");
+      depths.set(id, max + 1);
+      return max + 1;
+    };
+    this.folders.forEach((f) => depth(f.id));
+  }
 }
 
 export class Workbench {
   readonly entries = new Map<string, Entry>();
   readonly delivered = new Set<string>();
   readonly current = new Set<string>();
+  readonly seenVersions = new Map<string, number>();
+  deliver(id: string) {
+    this.delivered.add(id);
+    const f = this.folder(id);
+    if (f) this.seenVersions.set(id, f.revision);
+  }
+  archived(id: string) {
+    if (this.view.levels[id] === "archive") return true;
+    return this.paths(id).every((path) => path.some((p) => this.view.levels[p] === "archive"));
+  }
   readonly fresh = new Set<string>();
   constructor(
     public view: View,
@@ -95,20 +151,42 @@ export class Workbench {
   ) {
     for (const e of entries) this.entries.set(e.id, e);
   }
+  // Only generated content inherits verbatim reuse. A later author message stays independent.
+  repeated(text: string) {
+    const matches: string[] = [];
+    const grams = new Set<string>();
+    for (let i = 0; i <= text.length - 6; i++) grams.add(text.slice(i, i + 6));
+    for (const id of this.delivered) {
+      const e = this.entries.get(id);
+      const f = this.folder(id);
+      const body = e?.text ?? f?.summary;
+      if (!body || body.length < 4) continue;
+      if (body.length < 6) {
+        if (text.includes(body)) matches.push(id);
+        continue;
+      }
+      for (let i = 0; i <= body.length - 6; i++)
+        if (grams.has(body.slice(i, i + 6))) {
+          matches.push(id);
+          break;
+        }
+    }
+    return matches;
+  }
+  private graph?: Directory<Folder>;
+  private graphState?: View;
+  private directory() {
+    if (!this.graph || this.graphState !== this.view || this.graph.folders.size !== this.view.folders.length) {
+      this.graphState = this.view;
+      this.graph = new Directory(this.view.folders);
+    }
+    return this.graph;
+  }
   folder(id: string) {
-    return this.view.folders.find((f) => f.id === id);
+    return this.directory().folders.get(id);
   }
   paths(id: string) {
-    const links = parentLinks(this.view.folders);
-    const paths: string[][] = [];
-    const visit = (key: string, path: string[]) => {
-      if (paths.length >= 8) return;
-      const parents = links.get(key);
-      if (!parents) paths.push(path);
-      else for (const p of parents) visit(p, [p, ...path]);
-    };
-    visit(id, []);
-    return paths;
+    return this.directory().paths(id, 8);
   }
   state(id: string) {
     const changes = new Map<string, { source: Source; check: Check }>();
@@ -183,15 +261,15 @@ export class Workbench {
     return { ...head, text: e.text, sources: e.refs.map((s) => ({ ...s, currentStart: this.check(s).start })) };
   }
   visible(recent: string[], omit = new Set<string>(), compact = false) {
-    const ids = new Set<string>(recent);
+    const ids = new Set<string>(recent.filter((id) => !this.archived(id)));
     if (!compact) {
-      const nested = parentLinks(this.view.folders);
+      const nested = this.directory().parents;
       for (const f of this.view.folders) if (!nested.has(f.id) && this.view.levels[f.id] !== "archive") ids.add(f.id);
       for (const [id, level] of Object.entries(this.view.levels)) {
         if (level === "archive") continue;
         if (this.folder(id) && nested.has(id) && level !== "full") continue;
         if (!this.folder(id) && level !== "full") continue;
-        ids.add(id);
+        if (!this.archived(id)) ids.add(id);
       }
     }
     const out: unknown[] = [];
@@ -243,12 +321,15 @@ export class Workbench {
           (x) =>
             (!this.delivered.has(x) && !created.includes(x)) ||
             draft.state(x).stale ||
-            draft.entries.get(x)?.refs.some((s) => s.partial && s.kind !== "正文")
+            draft.entries.get(x)?.refs.some((s) => s.partial) ||
+            (draft.folder(x) && !created.includes(x) && this.seenVersions.get(x) !== draft.folder(x)?.revision)
         )
       )
         throw Error("需附本次已读且有效的编号");
       if (op.op === "fold") {
-        for (const ref of refs) if (v.levels[ref] === "full") delete v.levels[ref];
+        for (const ref of refs)
+          for (const member of new Directory(v.folders).members(ref))
+            if (v.levels[member] === "full") delete v.levels[member];
         v.folders.push({
           id: key,
           title: op.title,
@@ -279,8 +360,12 @@ export class Workbench {
       if (
         op.op === "summarize" &&
         prior.stale &&
-        !prior.items.length &&
-        !refs.some((id) => this.current.has(id) || (draft.folder(id) && this.delivered.has(id)))
+        f.basis.some(
+          (id) =>
+            draft.folder(id)?.revision !== undefined &&
+            f.versions[id] !== draft.folder(id)?.revision &&
+            (!refs.includes(id) || this.seenVersions.get(id) !== draft.folder(id)?.revision)
+        )
       )
         throw Error("需重新核对下层依据");
       f.children = [...new Set([...f.children, ...refs])];
@@ -294,6 +379,7 @@ export class Workbench {
             prior.items.some(
               ({ source: s, check: c }) =>
                 c.status === "revoked" ||
+                c.status === "unknown" ||
                 !reads.some(
                   (r) =>
                     !r.partial &&
@@ -320,16 +406,7 @@ export class Workbench {
       }
       f.note = op.note;
     }
-    const depths = new Map<string, number>();
-    function depth(id: string, path = new Set<string>()): number {
-      if (path.has(id) || path.size > 24) throw Error("目录嵌套无效");
-      if (depths.has(id)) return depths.get(id)!;
-      const d = 1 + Math.max(0, ...(draft.folder(id)?.children ?? []).map((x) => depth(x, new Set([...path, id]))));
-      if (d > 24) throw Error("目录过深");
-      depths.set(id, d);
-      return d;
-    }
-    v.folders.forEach((f) => depth(f.id));
+    new Directory(v.folders).validate();
     this.view = v;
     return created;
   }

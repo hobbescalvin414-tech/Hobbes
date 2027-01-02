@@ -36,6 +36,26 @@ export class ChatSources {
   readonly books;
   readonly text = new Map<string, string[]>();
   readonly project: string;
+  readonly details: string[] = [];
+  private bookLines = new Map<string, { lines: string[]; times: Record<number, string | null>; at?: string }>();
+  private bookSource(key: string, start: number) {
+    let stored = this.bookLines.get(key);
+    if (!stored) {
+      const row = this.db
+        .prepare("SELECT modified_at,paragraphs,paragraph_times FROM library_books WHERE project_id=? AND id=?")
+        .get(this.project, key)!;
+      stored = {
+        lines: JSON.parse(String(row.paragraphs)),
+        times: JSON.parse(String(row.paragraph_times ?? "{}")),
+        at: local(row.modified_at)
+      };
+      this.bookLines.set(key, stored);
+    }
+    return {
+      hash: fingerprint(stored.lines[start - 1] ?? null),
+      at: Object.hasOwn(stored.times, start) ? local(stored.times[start]) : stored.at
+    };
+  }
   private checks = new Map<string, Check>();
   constructor(
     readonly db: DatabaseSync,
@@ -103,12 +123,19 @@ export class ChatSources {
               : kind === "批注"
                 ? b.notes
                 : b.through;
-    const at =
-      kind === "资料"
-        ? this.bookTime(key)
-        : kind === "记忆"
-          ? local(this.data.memory.files.find((f) => f.path === key)?.updatedAt)
-          : undefined;
+    if (kind === "资料" && start)
+      return { kind, key, start, end, version: String(version), ...this.bookSource(key, start) };
+    if (kind === "记忆") {
+      const file = this.data.memory.files.find((f) => f.path === key);
+      return {
+        kind,
+        key,
+        version: String(version),
+        hash: fingerprint([file?.content, file?.claims]),
+        at: local(file?.updatedAt)
+      };
+    }
+    const at = kind === "资料" ? this.bookTime(key) : undefined;
     return { kind, key, start, end, version: String(version), at };
   }
   private bookTime(key: string) {
@@ -134,12 +161,6 @@ export class ChatSources {
       if (!trace) return { status: "unknown" };
       const { start, end } = trace;
       if (fingerprint(list.slice(start - 1, end)) === s.hash) return { status: "current", start, end };
-      const length = s.end! - s.start! + 1;
-      if (length <= 8) {
-        const matches = list.flatMap((_, i) => (fingerprint(list.slice(i, i + length)) === s.hash ? [i + 1] : []));
-        if (matches.length === 1) return { status: "current", start: matches[0], end: matches[0] + length - 1 };
-        if (matches.length > 1) return { status: "unknown" };
-      }
       if (end < start) return { status: "unknown", at: local(trace.at) };
       const now = list.slice(start - 1, end).join("\n");
       return { status: "changed", start, end, at: local(trace.at), now: now.length <= 350 ? now : undefined };
@@ -150,7 +171,8 @@ export class ChatSources {
       (s.kind === "资料" && !b.books[key])
     )
       return { status: "revoked" };
-    const next = this.ref(s.kind, key);
+    const next = this.ref(s.kind, key, s.start, s.end);
+    if (s.hash && next.hash === s.hash) return { status: "current", start: s.start, end: s.end };
     if (next.version === s.version) return { status: "current" };
     if (s.kind === "画像" || s.kind === "批注") return { status: "revoked" };
     return { status: "changed", at: next.at ?? (s.kind === "故事" ? local(this.data.storyInfo.updatedAt) : undefined) };
@@ -175,7 +197,7 @@ export class ChatSources {
         continue;
       }
       const prev: string[] = row ? JSON.parse(inflateSync(row.body as Uint8Array).toString()) : [];
-      const summary = diffText(prev, this.text.get(id) ?? []);
+      const summary = diffText(prev, this.text.get(id) ?? [], (loc) => this.details.push(label + loc));
       if (summary) changes.push(label + summary);
     }
     for (const [field, name, unit] of [
@@ -205,7 +227,7 @@ export class ChatSources {
 function counts(add: number, del: number, change = 0) {
   return [add && "+" + add, del && "-" + del, change && "~" + change].filter(Boolean).join(" ");
 }
-export function diffText(before: string[], after: string[]) {
+export function diffText(before: string[], after: string[], detail?: (location: string) => void) {
   const clean = (s: string) => s.replace(/<\/?del>|[\r\n]/gu, "");
   const a = before.map(clean),
     b = after.map(clean);
@@ -242,6 +264,7 @@ export function diffText(before: string[], after: string[]) {
     i += removed.length;
     j += added.length;
   }
+  for (const location of places) detail?.(location);
   return add || del
     ? counts(add, del) +
         " 字 " +

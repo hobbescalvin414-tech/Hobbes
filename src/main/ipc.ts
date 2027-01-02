@@ -106,21 +106,22 @@ type Services = {
 export function registerIpc(window: BrowserWindow, services: Services, closeWindow: (quit: boolean) => void): void {
   if (services.developerLog) observeWindow(window, services.developerLog, () => services.project.lastOpened());
   const handle = windowIpc(window);
+  let chatProject:string|null=null;
   if(services.chat)handle(channels.chat,async value=>{
     const {projectId,input}=chatCommand.parse(value);
-    if(services.project.lastOpened()!==projectId)throw Error("项目已切换");
+    if(chatProject!==projectId||services.project.lastOpened()!==projectId)throw Error("项目已切换");
     const result=await services.chat!.command(projectId,input,event=>{
       if(!window.webContents.isDestroyed()&&services.project.lastOpened()===projectId)window.webContents.send(channels.chatProgress,event);
     });
-    if(services.project.lastOpened()!==projectId)throw Error("项目已切换");
+    if(chatProject!==projectId||services.project.lastOpened()!==projectId)throw Error("项目已切换");
     if(result.annotation)services.cruise.noteProfileInput(projectId);
     return result;
   });
   if (services.modelSettings) registerModelSettingsIpc(window, services.modelSettings);
-  const stopLibrary = services.library && registerLibraryIpc(window, services.library, () => services.project.lastOpened(), id => {services.chat?.stop(id); services.cruise.noteProfileInput(id);});
+  const stopLibrary = services.library && registerLibraryIpc(window, services.library, () => services.project.lastOpened(), id => {services.chat?.revoke(id); services.cruise.noteProfileInput(id);});
   const stopReviews = registerReviewIpc(window, services.review, services.cruise);
   const cancelCharacter = registerCharacterIpc(window, services.characters, services.cruise, () => services.project.lastOpened());
-  const cancelReviews = () => { services.chat?.stop(); stopLibrary?.(); return Promise.all([stopReviews(), cancelCharacter()]); };
+  const cancelReviews = () => { chatProject=null; services.chat?.stop(); stopLibrary?.(); return Promise.all([stopReviews(), cancelCharacter()]); };
   let storyTask: { requestId: string; controller: AbortController; done: Promise<void> } | undefined;
   const cancelStory = async () => {
     const task = storyTask;
@@ -225,7 +226,9 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     const projectId = openProjectSchema.parse(value).projectId;
     await Promise.all([cancelReviews(), cancelStory(), projectId !== services.project.lastOpened() ? cancelStucks() : Promise.resolve()]);
     await services.cruise.activate(projectId);
-    return services.project.open(projectId);
+    const opened=services.project.open(projectId);
+    chatProject=projectId;
+    return opened;
   });
   let pendingImport: Awaited<ReturnType<typeof chooseManuscript>> = null;
   handle(channels.previewImport, async () => {
@@ -247,6 +250,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     if (documents) services.writingHistory?.baseline(result.documents, "import");
     pendingImport = null;
     await services.cruise.activate(result.project.id);
+    chatProject=result.project.id;
     return result;
   });
   handle(channels.recordWriting, (value) => {
@@ -450,6 +454,7 @@ export function registerIpc(window: BrowserWindow, services: Services, closeWind
     const input = clearMemorySchema.parse(value);
     services.chat?.stop(input.projectId);
     const cleared = services.memory.clear(input.projectId, input.expectedGeneration, input.expectedFiles);
+    services.chat?.revoke(input.projectId);
     services.library?.cancelProject(input.projectId,true);
     return cleared;
   });

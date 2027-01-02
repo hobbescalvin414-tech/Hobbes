@@ -1,3 +1,4 @@
+import { diffArrays } from "diff";
 import type { JsonObject } from "../shared/json";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, extname } from "node:path";
@@ -85,6 +86,18 @@ export class Library {
     return this.list(projectId);
   }
 
+  setChatSemantic(projectId:string,enabled:boolean,provider:string){
+    if(!this.semanticService(projectId)||provider!==this.embedding?.model)throw Error("语义服务已变化。");
+    this.db.prepare("UPDATE semantic_settings SET chat=? WHERE project_id=? AND provider=?").run(+enabled,projectId,provider);
+    this.cancelProject(projectId);
+    return this.list(projectId);
+  }
+
+  chatService(projectId:string){
+    if(this.db.prepare("SELECT 1 FROM semantic_settings WHERE project_id=? AND chat=1").get(projectId))
+      return this.semanticService(projectId);
+  }
+
   semanticService(projectId:string) {
     const service = this.embedding;
     if (!service || !this.db.prepare(`SELECT 1 FROM semantic_settings s JOIN projects p ON p.id=s.project_id
@@ -99,7 +112,7 @@ export class Library {
     const books = found.map(row => bookSchema.parse(JSON.parse(String(row.metadata))));
     const enabled = !!this.semanticService(projectId);
     const indexed = books.filter((_, i) => enabled && found[i].model === this.embedding?.model).map(b => b.id);
-    return { books, indexed, canIndex: enabled,enabled,provider:this.embedding?.model,service:this.embedding?.label ?? this.embedding?.model };
+    return { books, indexed, canIndex: enabled,enabled,...(enabled&&this.chatService(projectId)?{chatEnabled:true}:{}),provider:this.embedding?.model,service:this.embedding?.label ?? this.embedding?.model };
   }
 
   confirm(projectId: string, draft: Draft, fields: BookFields, replace?: Locator): Book {
@@ -112,12 +125,29 @@ export class Library {
       words: draft.preview.words, fingerprint: draft.fingerprint, count: draft.paragraphs.length
     });
     if (active.some(b => b.fingerprint === book.fingerprint)) throw new Error("这本资料已经导入。");
+    let retained:string|null=null;
+    if(previous){
+      const old=this.db.prepare("SELECT modified_at,paragraph_times FROM library_books WHERE project_id=? AND id=?").get(projectId,previous.id)!;
+      const times=JSON.parse(String(old.paragraph_times??"{}"));
+      const pieces=diffArrays(this.paragraphs(projectId,previous),draft.paragraphs,{maxEditLength:2000,timeout:80});
+      if(pieces){
+        let from=1,to=1;
+        const unchanged:Record<number,string|null>={};
+        for(const piece of pieces){
+          if(!piece.added&&!piece.removed)for(let i=0;i<piece.count;i++)
+            unchanged[to+i]=Object.hasOwn(times,from+i)?times[from+i]:old.modified_at;
+          if(!piece.added)from+=piece.count;
+          if(!piece.removed)to+=piece.count;
+        }
+        retained=JSON.stringify(unchanged);
+      }
+    }
     const values = [book.version, book.fingerprint, JSON.stringify(book), JSON.stringify(draft.paragraphs)];
     this.db.exec("SAVEPOINT import_library_book");
     try {
       const result = replace
-        ? this.db.prepare("UPDATE library_books SET version=?,fingerprint=?,metadata=?,paragraphs=? WHERE id=? AND project_id=? AND version=?")
-          .run(...values, replace.id, projectId, replace.version)
+        ? this.db.prepare("UPDATE library_books SET version=?,fingerprint=?,metadata=?,paragraphs=?,paragraph_times=? WHERE id=? AND project_id=? AND version=?")
+          .run(...values, retained,replace.id, projectId, replace.version)
         : this.db.prepare(`INSERT INTO library_books(version,fingerprint,metadata,paragraphs,id,project_id)
           SELECT ?,?,?,?,?,id FROM projects WHERE id=? AND deleted_at IS NULL`).run(...values, book.id, projectId);
       if (!result.changes) throw new Error(stale);

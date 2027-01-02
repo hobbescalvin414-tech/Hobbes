@@ -4,7 +4,7 @@ import { chatInstructions, deepInstructions, organizeInstructions } from "../run
 import { readProviderResponse } from "../runtime/providerResponse";
 import { createCostAccumulator, createUsageAccumulator } from "../runtime/usage";
 import type { CanonicalMessage, CanonicalRequest, ProviderAdapter, ToolCallBlock } from "../runtime/types";
-import { Workbench, type View, type Entry } from "../runtime/workbench";
+import { Directory, Workbench, type View, type Entry } from "../runtime/workbench";
 import { messageId, type Turn, type ChatStore } from "../storage/chat";
 import type { WritingHistory } from "../storage/writingHistory";
 import type { DeveloperLog } from "../main/developerLog";
@@ -19,6 +19,12 @@ const calls = (m: Extract<CanonicalMessage, { role: "assistant" }>) =>
   m.content.filter((b): b is ToolCallBlock => b.type === "tool_call");
 const overflow = "本轮输入和必要材料超过模型窗口，请缩小附件或读取范围后重试。原问题已保留。";
 
+function completeItems(items: unknown[]) {
+  return items.flatMap((x) => {
+    const item = x as { id: string; text?: string; summary?: string };
+    return item && (item.text !== undefined || item.summary !== undefined) ? [item.id] : [];
+  });
+}
 export class ChatRun {
   readonly limit: number;
   readonly deepLimit: number;
@@ -68,7 +74,7 @@ export class ChatRun {
     const id = messageId("user", turn.id);
     this.author = { id, turn: turn.id, at: turn.at, text: turn.text, role: "user", refs: [], depends: [] };
     this.bench.entries.set(id, this.author);
-    this.bench.current.add(id);
+
     turn.entries.push(this.author);
     const sel = turn.selection;
     if (sel) {
@@ -92,14 +98,15 @@ export class ChatRun {
           at: turn.at
         };
         this.bench.entries.set(record.id, record);
-        this.tools.pending.add(record.id);
+        if (sel.quote.length <= this.tools.size) this.tools.pending.add(record.id);
         this.tools.used.add(record.id);
+        this.tools.handled.add(record.id);
         turn.entries.push(record);
       }
       this.attachments.push({
         ...sel,
         id: "S" + turn.id,
-        quote: sel.quote.length > this.tools.size ? this.tools.page(id, sel.quote) : sel.quote,
+        quote: sel.quote.length > this.tools.size ? this.tools.page("S" + turn.id, sel.quote) : sel.quote,
         sources: this.author.refs
       });
     }
@@ -197,7 +204,7 @@ export class ChatRun {
   private render(bench = this.bench, compact = this.compact) {
     const visible = bench.visible(
       this.recent,
-      new Set([...this.omit, ...this.tools.opened, ...this.tools.used, this.author.id]),
+      new Set([...this.omit, ...this.tools.opened, ...this.tools.handled, this.author.id]),
       compact
     );
     this.matches ??= this.prior.length
@@ -219,7 +226,7 @@ export class ChatRun {
     if (matches.length) messages.push(message(JSON.stringify({ 历史线索: matches })));
     if (this.attachments.length) messages.push(message(JSON.stringify({ 明确附件: this.attachments })));
     messages.push(message("[" + this.author.id + "]\n" + this.turn.text), ...this.tail);
-    return { request: this.request(this.tools, messages, this.invocation), shown: visible.shown };
+    return { request: this.request(this.tools, messages, this.invocation), shown: completeItems(visible.out) };
   }
   async answer() {
     for (let step = 0; step < 32; step++) {
@@ -243,7 +250,8 @@ export class ChatRun {
       this.before = tokens;
       const response = await this.send(current.request, this.tools, this.limit);
       for (const id of [...current.shown, this.author.id, ...this.omit, ...this.tools.pending]) {
-        this.bench.delivered.add(id);
+        if (this.tools.pages.has(id) && this.tools.ranges.get(id)! < [...this.tools.pages.get(id)!].length) continue;
+        this.bench.deliver(id);
         if (this.bench.fresh.has(id)) this.bench.current.add(id);
         const e = this.bench.entries.get(id);
         if (e?.role === "tool" && !this.bench.state(id).stale)
@@ -271,8 +279,10 @@ export class ChatRun {
           role: "assistant",
           at: new Date().toISOString(),
           text,
-          refs: [],
-          depends: [...new Set([this.author.id, ...this.tools.used, ...this.tools.opened])]
+          refs: this.tools.preview,
+          depends: [
+            ...new Set([this.author.id, ...this.tools.used, ...this.tools.opened, ...this.bench.repeated(text)])
+          ]
         };
         this.turn.entries.push(entry);
         this.bench.entries.set(id, entry);
@@ -323,10 +333,11 @@ export class ChatRun {
     const through = this.prior.length;
     if (last && last.deep === deep && last.after > this.limit * 0.6 && before - last.after < this.limit * 0.08) return;
     const working = new Workbench(
-      structuredClone(this.bench.view),
+      structuredClone(this.original),
       this.prior.flatMap((t) => t.entries),
       this.source.check
     );
+    working.view.serial = this.bench.view.serial;
     const tools = this.makeTools(working, true),
       limit = deep ? this.deepLimit : this.limit;
     const invocation = randomUUID();
@@ -336,11 +347,10 @@ export class ChatRun {
       this.source.base.through,
       40
     ).items;
-    const entries = working.visible(this.recent).out;
-    const shown = new Set(working.visible(this.recent).shown);
+    const { out: entries, shown } = working.visible(this.recent);
     for (const t of this.prior.slice(-2))
       for (const e of t.entries)
-        if (e.role === "tool" && !shown.has(e.id) && working.view.levels[e.id] !== "archive") {
+        if (e.role === "tool" && !shown.has(e.id) && !working.archived(e.id)) {
           const item = working.describe(e.id, "title");
           if (item) entries.push(item);
         }
@@ -378,11 +388,17 @@ export class ChatRun {
           queue.unshift(items.slice(0, mid), items.slice(mid));
           continue;
         }
+        working.delivered.clear();
+        working.seenVersions.clear();
+        working.current.clear();
+        tools.pending.clear();
+        tools.locations.clear();
+        tools.opened.clear();
         for (let i = 0; i < 6; i++) {
           const response = await this.send(this.request(tools, prompt, invocation), tools, limit);
-          for (const x of items) working.delivered.add((x as { id: string }).id);
+          for (const id of completeItems(items)) working.deliver(id);
           for (const id of tools.pending) {
-            working.delivered.add(id);
+            working.deliver(id);
             if (working.fresh.has(id)) working.current.add(id);
           }
           const batch = calls(response);
@@ -446,6 +462,18 @@ export class ChatRun {
           this.bench.entries.set(stub.id, stub);
           this.turn.entries.push(stub);
         }
+        // Local operations made while answering take precedence over overlapping maintenance.
+        for (const f of this.bench.view.folders) {
+          if (JSON.stringify(f) === JSON.stringify(this.original.folders.find((o) => o.id === f.id))) continue;
+          working.view.folders = working.view.folders.filter((x) => x.id !== f.id);
+          working.view.folders.push(f);
+        }
+        for (const id of new Set([...Object.keys(this.original.levels), ...Object.keys(this.bench.view.levels)])) {
+          if (this.original.levels[id] === this.bench.view.levels[id]) continue;
+          if (this.bench.view.levels[id]) working.view.levels[id] = this.bench.view.levels[id];
+          else delete working.view.levels[id];
+        }
+        new Directory(working.view.folders).validate();
         this.bench.view = working.view;
         after = before - saved;
       }

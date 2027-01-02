@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import type { Baseline, ChatSources } from "../app/chatSources";
 import type { AuthorProfiles } from "../app/authorProfiles";
@@ -14,6 +15,7 @@ export type Effect = {
   revision?: number;
 };
 export type Turn = PublicTurn & {
+  completed?: number;
   base: Baseline;
   entries: Entry[];
   effects: Effect[];
@@ -31,6 +33,21 @@ export function transaction<T>(store: SqliteStore, work: () => T) {
     throw error;
   }
 }
+// Encode adjacent Unicode code points as single FTS terms, including CJK and punctuation.
+export function pairs(value: string) {
+  const chars = [...value.toLowerCase()];
+  const terms = new Set<string>();
+  for (let i = 1; i < chars.length; i++)
+    terms.add(chars[i - 1].codePointAt(0)!.toString(36) + "z" + chars[i].codePointAt(0)!.toString(36));
+  return [...terms];
+}
+function turnState(t: Turn) {
+  return JSON.stringify({
+    ...t,
+    calls: [],
+    entries: t.status === "done" ? t.entries.map((e) => (e.role === "tool" ? { ...e, text: "" } : e)) : t.entries
+  });
+}
 export class ChatStore {
   constructor(
     readonly store: SqliteStore,
@@ -44,7 +61,23 @@ export class ChatStore {
     return this.store.db
       .prepare("SELECT state FROM chat_turns WHERE project_id=? ORDER BY seq")
       .all(project)
-      .map((r) => JSON.parse(String(r.state)));
+      .map((r) => {
+        const t: Turn = JSON.parse(String(r.state));
+        if (t.status === "done")
+          for (const e of t.entries)
+            if (e.role === "tool") {
+              let cached: string | undefined;
+              Object.defineProperty(e, "text", {
+                enumerable: false,
+                get: () =>
+                  (cached ??= String(
+                    this.store.db.prepare("SELECT body FROM chat_index WHERE turn_id=? AND id=?").get(t.id, e.id)
+                      ?.body ?? "按来源回读"
+                  ))
+              });
+            }
+        return t;
+      });
   }
   view(project: string): { version: number; state: View } {
     const row = this.store.db.prepare("SELECT version,state FROM chat_views WHERE project_id=?").get(project);
@@ -68,15 +101,20 @@ export class ChatStore {
       if (t.attempt === 1)
         this.store.db
           .prepare("INSERT INTO chat_turns(project_id,id,state) VALUES (?,?,?)")
-          .run(project, t.id, JSON.stringify(t));
+          .run(project, t.id, turnState(t));
       else this.update(project, t);
     });
   }
   update(project: string, t: Turn) {
+    const call = t.calls.at(-1);
+    if (call)
+      this.store.db
+        .prepare("INSERT OR IGNORE INTO chat_traces VALUES (?,?,?,?)")
+        .run(t.id, call.attempt, call.id, deflateSync(JSON.stringify(call)));
     if (
       !this.store.db
         .prepare("UPDATE chat_turns SET state=? WHERE project_id=? AND id=?")
-        .run(JSON.stringify(t), project, t.id).changes
+        .run(turnState(t), project, t.id).changes
     )
       throw Error("该轮已删除");
   }
@@ -85,9 +123,16 @@ export class ChatStore {
       for (const e of t.entries)
         if (e.role !== "tool" && !bench.view.levels[e.id] && !bench.view.folders.some((f) => f.children.includes(e.id)))
           bench.view.levels[e.id] = "full";
+      t.completed = version + 1;
       this.commit(project, version, bench.view);
-      for (const entry of t.entries)
-        this.store.db.prepare("INSERT INTO chat_index VALUES (?,?,?,?)").run(t.id, entry.id, entry.role, entry.text);
+      for (const entry of t.entries) {
+        const row = this.store.db
+          .prepare("INSERT INTO chat_index(turn_id,id,role,body) VALUES (?,?,?,?)")
+          .run(t.id, entry.id, entry.role, entry.text);
+        this.store.db
+          .prepare("INSERT INTO chat_terms(rowid,pairs) VALUES (?,?)")
+          .run(row.lastInsertRowid, pairs(entry.text).join(" "));
+      }
       for (const effect of t.effects) {
         if (effect.sources.some((id) => bench.state(id).stale)) continue;
         if (effect.kind === "画像候选") {
@@ -146,11 +191,20 @@ export class ChatStore {
       return tag;
     });
   }
-  remove(project: string, id?: string) {
+  revoke(project: string, source: ChatSources) {
+    const entries = this.turns(project).flatMap((t) => t.entries);
+    const blocked = entries
+      .filter((e) => e.refs.some((ref) => source.check(ref).status === "revoked"))
+      .map((e) => e.id);
+    if (blocked.length) this.remove(project, undefined, blocked);
+  }
+  remove(project: string, id?: string, blocked?: string[]) {
     transaction(this.store, () => {
       const turns = this.turns(project),
         { state, version } = this.view(project);
-      const erased = new Set(turns.filter((t) => !id || t.id === id).flatMap((t) => t.entries.map((e) => e.id)));
+      const erased = new Set(
+        blocked ?? turns.filter((t) => !id || t.id === id).flatMap((t) => t.entries.map((e) => e.id))
+      );
       const bench = new Workbench(
         state,
         turns.flatMap((t) => t.entries),
@@ -164,7 +218,7 @@ export class ChatStore {
         bench.remove(erased);
         for (const t of turns) {
           for (const effect of t.effects)
-            if ((!id || t.id === id || effect.sources.some((x) => erased.has(x))) && effect.path)
+            if (((!id && !blocked) || t.id === id || effect.sources.some((x) => erased.has(x))) && effect.path)
               removedPaths.add(effect.path);
           for (const e of t.entries)
             if (
@@ -199,7 +253,7 @@ export class ChatStore {
             if (result.status !== "committed") throw Error("记忆已变化");
           }
         }
-        if (!id || t.id === id) {
+        if ((!id && !blocked) || t.id === id) {
           db.prepare("DELETE FROM chat_turns WHERE project_id=? AND id=?").run(project, t.id);
           continue;
         }
@@ -216,14 +270,14 @@ export class ChatStore {
         db.prepare(
           "DELETE FROM chat_index WHERE id=? AND turn_id IN (SELECT id FROM chat_turns WHERE project_id=?)"
         ).run(key, project);
-      this.profiles.withdrawChat(project, erased, id);
-      this.commit(project, version, id ? bench.view : emptyView());
+      this.profiles.withdrawChat(project, erased, blocked ? "revoked" : id);
+      this.commit(project, version, id || blocked ? bench.view : emptyView());
       db.prepare(
         `DELETE FROM chat_documents WHERE project_id=? AND NOT EXISTS(
         SELECT 1 FROM chat_turns t,json_each(t.state,'$.base.docs') d WHERE t.project_id=chat_documents.project_id
         AND json_extract(d.value,'$.id')=document_id AND json_extract(d.value,'$.revision')=revision)`
       ).run(project);
-      if (!id)
+      if (!id && !blocked)
         db.prepare("DELETE FROM chat_edits WHERE document_id IN (SELECT id FROM documents WHERE project_id=?)").run(
           project
         );

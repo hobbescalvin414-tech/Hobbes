@@ -732,7 +732,13 @@ export const migrations: Migration[] = [
   {
     version: 26,
     sql: `
+      ALTER TABLE semantic_settings ADD COLUMN chat INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE library_books ADD COLUMN paragraph_times TEXT;
       ALTER TABLE library_books ADD COLUMN modified_at TEXT;
+      CREATE TRIGGER memory_content_time AFTER UPDATE OF content ON project_memory_files
+        WHEN old.content=new.content AND old.status=new.status AND old.claims_json IS new.claims_json BEGIN
+          UPDATE project_memory_files SET updated_at=old.updated_at WHERE project_id=new.project_id AND path=new.path;
+      END;
       CREATE TRIGGER library_insert_time AFTER INSERT ON library_books BEGIN
         UPDATE library_books SET modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=new.id;
       END;
@@ -744,9 +750,15 @@ export const migrations: Migration[] = [
       CREATE TABLE chat_turns(seq INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         id TEXT UNIQUE NOT NULL, state TEXT NOT NULL);
       CREATE INDEX chat_order ON chat_turns(project_id,seq);
-      CREATE TABLE chat_index(turn_id TEXT NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
-        id TEXT PRIMARY KEY, role TEXT NOT NULL, body TEXT NOT NULL);
+      CREATE TABLE chat_index(row_id INTEGER PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
+        id TEXT NOT NULL UNIQUE, role TEXT NOT NULL, body TEXT NOT NULL);
       CREATE INDEX chat_lookup ON chat_index(turn_id,role);
+      CREATE VIRTUAL TABLE chat_terms USING fts5(pairs,content='',contentless_delete=1,detail=none);
+      CREATE TRIGGER chat_unindex AFTER DELETE ON chat_index BEGIN
+        DELETE FROM chat_terms WHERE rowid=old.rowid;
+      END;
+      CREATE TABLE chat_traces(turn_id TEXT NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
+        attempt INTEGER NOT NULL, call_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(turn_id,attempt,call_id));
       CREATE TABLE chat_documents(project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         document_id TEXT NOT NULL, revision INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY(project_id,document_id,revision));
       CREATE TABLE chat_edits(document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,

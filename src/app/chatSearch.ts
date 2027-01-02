@@ -1,3 +1,4 @@
+import { pairs } from "../storage/chat";
 import { z } from "zod";
 import type { Workbench } from "../runtime/workbench";
 import type { ChatSources } from "./chatSources";
@@ -36,13 +37,25 @@ function cosine(a: number[], b: number[]) {
 export async function searchContext(source: ChatSources, bench: Workbench, q: Query, signal: AbortSignal) {
   const words = q.query.toLowerCase().trim().split(/\s+/u).filter(Boolean);
   const parts = words.flatMap((w) => (w.length > 2 ? [...w].slice(1).map((c, i) => w[i] + c) : []));
+  const terms = words.flatMap(pairs);
+  const indexed = terms.length > 0 && words.every((w) => [...w].length > 1);
   const candidates = source.db
     .prepare(
       `SELECT i.id FROM chat_index i JOIN chat_turns t ON t.id=i.turn_id
-    WHERE t.project_id=? AND (? IS NULL OR i.role=?) ORDER BY t.seq DESC`
+    WHERE t.project_id=? AND (? IS NULL OR i.role=?)
+      ${indexed ? "AND i.rowid IN (SELECT rowid FROM chat_terms WHERE chat_terms MATCH ?)" : ""} ORDER BY t.seq DESC`
     )
-    .all(source.project, q.role ?? null, q.role ?? null)
+    .all(source.project, q.role ?? null, q.role ?? null, ...(indexed ? [terms.join(" OR ")] : []))
     .map((r) => String(r.id));
+  const access = source.library.chatService(source.project);
+  if (access && indexed) {
+    const more = source.db
+      .prepare(
+        "SELECT i.id FROM chat_index i JOIN chat_turns t ON t.id=i.turn_id WHERE t.project_id=? AND i.role!='tool' AND (? IS NULL OR i.role=?) ORDER BY t.seq DESC LIMIT 24"
+      )
+      .all(source.project, q.role ?? null, q.role ?? null);
+    for (const e of more) if (!candidates.includes(String(e.id))) candidates.push(String(e.id));
+  }
   if (!q.role || q.role === "summary") candidates.push(...bench.view.folders.map((f) => f.id));
   const rows = [];
   for (const id of candidates) {
@@ -89,9 +102,9 @@ export async function searchContext(source: ChatSources, bench: Workbench, q: Qu
       snippet: state.stale ? "当时版本，按编号回读" : text.slice(start, start + 100)
     });
   }
-  const access = source.library.semanticService(source.project);
+
   if (words.length && access && rows.length) {
-    const sample = rows.filter((r) => r.body && !r.score).slice(0, 24);
+    const sample = rows.filter((r) => r.body && !r.score && r.role !== "tool").slice(0, 24);
     if (sample.length)
       try {
         const [query, ...vectors] = await access.service.embed(

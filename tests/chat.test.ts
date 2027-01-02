@@ -436,3 +436,165 @@ it("paginates explicit attachments, denies write and discard, and reuses same-ve
   expect(model.requests[4].messages.at(-1)).toMatchObject({ status: "error" });
   expect(store.getDocument(doc.id)?.revision).toBe(2);
 });
+
+it("never restores archived recent entries or trusts missing, partial or unrelated replacement evidence", () => {
+  const source = { kind: "正文" as const, key: "doc", version: "1", start: 1, end: 1 };
+  const entries: Entry[] = ["M1", "M2", "U"].map((id) => ({
+    id,
+    role: id === "U" ? "user" : "tool",
+    at: localTime(),
+    turn: "T",
+    depends: [],
+    text: "必须隐藏",
+    refs: id === "U" ? [] : [{ ...source, version: id.slice(1) }]
+  }));
+  let changed = false;
+  const w = new Workbench(emptyView(), entries, (s) => ({
+    status: changed && s.version === "1" ? "unknown" : "current"
+  }));
+  for (const e of entries) w.deliver(e.id);
+  w.apply(
+    [
+      { op: "visibility", id: "U", level: "archive" },
+      { op: "fold", ids: ["M1"], title: "子", summary: "旧" },
+      { op: "fold", ids: ["F1"], title: "父", summary: "旧" }
+    ],
+    false
+  );
+  expect(JSON.stringify(w.visible(["U"]).out)).not.toContain("必须隐藏");
+  changed = true;
+  w.current.add("M2");
+  const review = () => w.apply([{ op: "summarize", id: "F1", ids: ["M2"], summary: "新" }], false);
+  expect(review).toThrow();
+  changed = false;
+  entries[1].refs[0].partial = true;
+  expect(review).toThrow();
+  delete entries[1].refs[0].partial;
+  review();
+  w.current.add("U");
+  expect(w.state("F2").stale).toBe(true);
+  expect(() => w.apply([{ op: "summarize", id: "F2", ids: ["U"], summary: "旧" }], false)).toThrow();
+  w.deliver("F1");
+  w.apply([{ op: "summarize", id: "F2", ids: ["F1"], summary: "新" }], false);
+  expect(w.state("F2").stale).toBe(false);
+});
+
+it("keeps independent later user words but drops auto echoes and their search records after deletion", async () => {
+  const { model, chat, id, send, store } = fixture();
+  model.say(
+    "蓝色秘密纸船不可用",
+    "当时我说蓝色秘密纸船不可用",
+    () => toolCallEvents("query", "search_context", { query: "纸船" }),
+    "不再有依据"
+  );
+  const result = await send("蓝色秘密纸船不可用");
+  await send("我另外要保留的原句");
+  await chat.command(id, { action: "delete", id: result.turns[0].id });
+  await send("后来呢");
+  expect(body(model.requests.at(-1)!)).not.toContain("蓝色秘密");
+  expect(body(model.requests.at(-1)!)).toContain("我另外要保留的原句");
+  expect(store.db.prepare("SELECT count(*) n FROM chat_index WHERE body LIKE '%蓝色秘密%'").get()?.n).toBe(0);
+});
+
+it("binds auto memories to material revocation and preserves independent edits", async () => {
+  const { library, model, chat, id, send, store } = fixture();
+  const draft = await prepareBook("evidence.txt", Buffer.from("une citation"), new AbortController().signal, () => {});
+  const book = library.confirm(id, draft, draft.preview.fields);
+  model.say(
+    () => toolCallEvents("r", "read_library", { id: book.id, version: book.version, paragraph: 1 }),
+    (r) => toolCallEvents("w", "remember", { kind: "讨论假设", text: "与资料一起撤回", sources: [material(r)] }),
+    "好",
+    (r) => toolCallEvents("w", "remember", { kind: "作者设想", text: "独立记录", sources: [author(r)] }),
+    "独立保留"
+  );
+  await send("查一下");
+  await send("留个想法");
+  expect(store.getMemoryDirectory(id).files).toHaveLength(3);
+  library.remove(id, book);
+  chat.revoke(id);
+  const dir = store.getMemoryDirectory(id);
+  expect(JSON.stringify(dir)).not.toContain("与资料一起撤回");
+  const f = dir.files.find((f) => f.content.includes("独立记录"))!;
+  store.commitMemoryChanges({
+    projectId: id,
+    mode: "author",
+    expectedGeneration: dir.generation,
+    changes: [{ operation: "update", path: f.path, content: "独立改过", expectedRevision: f.revision }]
+  });
+  await chat.command(id, { action: "clear" });
+  expect(JSON.stringify(store.getMemoryDirectory(id))).toContain("独立改过");
+});
+
+it("compares book paragraphs and unchanged Memory by content; no implied chat embedding consent", async () => {
+  const { library, id, store, model, send } = fixture();
+  const embed = vi.fn(async () => {
+    throw Error("offline");
+  });
+  library.setEmbedding({ model: "test", embed });
+  library.setSemantic(id, true, "test");
+  const book = async (value: string, replace?: { id: string; version: string }) => {
+    const draft = await prepareBook("book.txt", Buffer.from(value), new AbortController().signal, () => {});
+    return library.confirm(id, draft, draft.preview.fields, replace);
+  };
+  const one = await book("Une ligne\nAutre ligne");
+  const snapshot = () => new ChatSources(store.db, store.getProject(id), library, 0, 0, localTime());
+  const initial = snapshot(),
+    a = initial.ref("资料", one.id, 1),
+    m = initial.ref("记忆", "MEMORY.md");
+  const two = await book("Une ligne\nNouveau", one);
+  const dir = store.getMemoryDirectory(id);
+  store.commitMemoryChanges({
+    projectId: id,
+    mode: "interactive",
+    expectedGeneration: dir.generation,
+    changes: [{ operation: "update", path: "MEMORY.md", expectedRevision: 1, content: dir.files[0].content }]
+  });
+  const current = snapshot();
+  expect(current.check(a).status).toBe("current");
+  expect(current.check(m).status).toBe("current");
+  expect(current.ref("资料", two.id, 1).at).toBe(a.at);
+  const search = () => toolCallEvents("s", "search_context", { query: "分离授权" });
+  model.say("私聊备选", search, "本地结果", search, "断网仍可用");
+  await send("分离授权");
+  await send("找一下");
+  expect(embed).not.toHaveBeenCalled();
+  library.setChatSemantic(id, true, "test");
+  await send("再找");
+  expect(embed).toHaveBeenCalled();
+  expect(model.requests.at(-1)!.messages.at(-1)).toMatchObject({ status: "ok" });
+});
+it("keeps a late retry as the last success and releases interactive admission before a stopped stream returns", async () => {
+  const { chat, id, model, send, store, doc } = fixture();
+  let release!: () => void,
+    active = false;
+  chat.cruise.beginInteractive = async () => {
+    if (active) throw Error("occupied");
+    active = true;
+  };
+  chat.cruise.endInteractive = () => {
+    active = false;
+  };
+  model.say(
+    async () => {
+      await new Promise<void>((r) => {
+        release = r;
+      });
+      return text("过迟");
+    },
+    "另一次成功",
+    "重试成功",
+    "新消息"
+  );
+  const pending = send("原来的话");
+  await vi.waitFor(() => expect(release).toBeDefined());
+  const stopped = await chat.command(id, { action: "stop" });
+  expect(active).toBe(false);
+  await send("第二轮");
+  release();
+  await pending;
+  store.saveDocument(doc.id, content("现在改了"), 1);
+  await chat.command(id, { action: "retry", id: stopped.turns[0].id });
+  await send("最后");
+  expect(body(model.requests.at(-1)!)).toContain("无变化");
+  expect(body(model.requests.at(-1)!)).not.toContain("过迟");
+});

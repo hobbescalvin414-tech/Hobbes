@@ -1,4 +1,4 @@
-import { parentLinks } from "./workbench";
+import { Directory } from "./workbench";
 import { numberedParts } from "./projectContext/readTools";
 import type { JsonObject, JsonValue } from "../shared/json";
 import { collectSourceVersions, completeToolRounds, type ContextCompactionManifest } from "./contextCompaction";
@@ -48,7 +48,7 @@ function original(m: Material): JsonObject {
 
 function parents(view: View) {
   const parent = new Map<string, string>();
-  for (const [id,links] of parentLinks(view.folders.values())) {
+  for (const [id,links] of new Directory(view.folders.values()).parents) {
     if (view.folders.has(id)) parent.set(id, links.at(-1)!);
   }
   return parent;
@@ -102,12 +102,8 @@ export class ContextWorkspace {
     const present = new Set(messages.map(m => m.id));
     const native = new Map<string, ToolResultMessage>();
     const seen = new Map<string, { id: string; location: string; visible: boolean }>();
-    const parent = parents(view);
-    const paths = (id: string) => [...view.folders.values()].filter(f => f.children.includes(id)).map(f => {
-      const path = [f.id];
-      while (parent.has(path[0])) path.unshift(parent.get(path[0])!);
-      return path.join("/");
-    });
+    const directory = new Directory(view.folders.values());
+    const paths = (id:string)=>directory.paths(id).filter(p=>p.length).map(p=>p.join("/"));
     const ranges: { documentId: string; revision: number; start: number; end: number; id: string }[] = [];
     for (const m of view.materials.values()) {
       const location = view.visible.get(m.id);
@@ -291,17 +287,12 @@ export class ContextWorkspace {
       view.folders.set(folder.id, folder);
     }
     const keep = new Set(op.op === "fold" ? op.keep : []);
-    const members = new Set<string>();
-    const close = (id: string) => {
-      members.add(id);
+    const members=new Directory(view.folders.values()).members(folder.id);
+    for(const id of members){
       touched.add(id);
-      const branch = view.folders.get(id);
-      if (branch) {
-        view.open.delete(id);
-        branch.children.forEach(close);
-      } else if (!keep.has(id)) view.visible.delete(id);
-    };
-    close(folder.id);
+      if(view.folders.has(id))view.open.delete(id);
+      else if(!keep.has(id))view.visible.delete(id);
+    }
     for (const id of keep) {
       if (!view.materials.has(id) || !members.has(id) || !view.visible.has(id)) {
         throw new Error("keep 只能保留本次折叠中可见的材料，请用 expand 回读其他材料。");
